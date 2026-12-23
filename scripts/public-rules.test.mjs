@@ -267,6 +267,17 @@ describe('the hooks refuse a commit that breaks a rule', () => {
     refused(commit(), /private/);
   });
 
+  it('binary content where text belongs, which would hide from the other rules', () => {
+    r.stage('packages/core/src/a.ts', Buffer.from(`// ${privateWord}\n`, 'utf16le'));
+    refused(commit(), /a\.ts:0 file/);
+  });
+
+  it('but passes an icon', () => {
+    r.stage('packages/web/public/icons/app.png', Buffer.from([0x89, 0x50, 0, 0, 1, 2]));
+    const result = commit();
+    assert.equal(result.status, 0, result.out);
+  });
+
   it('a symbolic link', () => {
     mkdirSync(join(r.repo, 'packages/core/src'), { recursive: true });
     symlinkSync('/etc/hostname', join(r.repo, 'packages/core/src/link.ts'));

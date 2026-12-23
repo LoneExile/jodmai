@@ -40,9 +40,10 @@ const FILES = new Set([
   'scripts/allowed-hosts.txt',
 ]);
 
+const ICON = /^packages\/web\/public\/icons\/[^/]+\.(png|svg|ico|webp)$/;
 const PLACES = [
   /^packages\/(core|providers|worker|server|web)\/(.+\/)?[^/]+\.(ts|tsx|js|mjs|json|jsonc|css|html|sql|webmanifest)$/,
-  /^packages\/web\/public\/icons\/[^/]+\.(png|svg|ico|webp)$/,
+  ICON,
   /^test\/corpus\/(.+\/)?[^/]+\.(eml|json|ts)$/,
   /^test\/e2e\/(.+\/)?[^/]+\.(ts|json)$/,
 ];
@@ -207,14 +208,15 @@ function checkEntries(entries, patterns) {
   const blobs = readBlobs([...new Set(regular.map((e) => e.sha))]);
   return unique.flatMap((entry) => {
     const inName = checkText('file name', entry.path, patterns);
-    const isFile = regular.includes(entry);
+    const content = regular.includes(entry) ? blobs.get(entry.sha) : null;
     const found = [
       ...checkTree([entry.path]),
       ...inName,
-      ...(isFile ? checkText(entry.path, blobs.get(entry.sha), patterns) : []),
+      ...(content === null ? [] : checkText(entry.path, content, patterns)),
     ];
-    // Symbolic links and submodules point outside what is checked here.
-    if (!isFile && !found.some((f) => f.rule === 'file')) {
+    // Symbolic links, submodules and binary "text" hold what is not checked here.
+    const opaque = content === null || (content.includes('\0') && !ICON.test(entry.path));
+    if (opaque && !found.some((f) => f.rule === 'file')) {
       found.push({ path: entry.path, line: 0, rule: 'file' });
     }
     if (inName.length === 0) return found;
