@@ -79,6 +79,7 @@ const mail = (
   from,
   recipients,
   own: false,
+  mine: from === me,
   failed: false,
   subject: 'Lunch',
   at: new Date(Date.UTC(2026, 11, 1) + day * 86_400_000),
@@ -145,9 +146,13 @@ describe('who takes part', () => {
     expect(view(late)).toEqual({ threads: ['ann bo'], new: [] });
   });
 
-  it('reads the owner’s address arriving from outside like any other member’s', () => {
-    const self = [mail('ann', 0, ann, [me]), mail('self', 1, me, [ann], re('ann'))];
-    expect(view(self)).toEqual({ threads: ['ann self'], new: [] });
+  it('never marks a genuine mail from the owner’s address, nor lets it bring anyone in', () => {
+    const note = [
+      mail('ann', 0, ann, [bo]),
+      mail('self', 1, me, [ann, dee], re('ann')),
+      mail('dee', 2, dee, [ann, me], re('self')),
+    ];
+    expect(view(note)).toEqual({ threads: ['ann dee self'], new: ['dee'] });
   });
 });
 
@@ -168,6 +173,16 @@ describe('what cannot be done to a conversation', () => {
   it('is not merged or left unmarked by a forged own address', () => {
     const forged = mail('forged', 2, me, [me], { ...re('friend', 'bank'), failed: true });
     expect(view([...two, forged])).toEqual({ threads: ['bank', 'forged friend'], new: ['forged'] });
+  });
+
+  // Every reply is written to the owner, so the owner's address is no proof of an answer.
+  it('is not gathered by a forged own mail that claims an id others cite', () => {
+    const replies = [
+      mail('r1', 1, ann, [me], { ...re('gone'), subject: 'Re: A' }),
+      mail('r2', 2, cy, [me], { ...re('gone'), subject: 'Re: B' }),
+    ];
+    const claim = mail('claim', 0, me, [me], { ids: ['gone@id'], failed: true });
+    expect(threads([...replies, claim])).toEqual(['claim', 'r1', 'r2']);
   });
 
   it('is not gathered by a mail that only claims an id others cite', () => {
@@ -261,6 +276,7 @@ describe('any order of arrival', () => {
       const from = pick(people);
       const own = from === me && random(2) === 0;
       return mail(`m${i}`, random(40), from, own ? some().filter((p) => p !== me) : some(), {
+        mine: from === me,
         ids: [random(8) === 0 ? 'shared@id' : `m${i}@id`],
         cites: random(3) === 0 ? [] : [pick(['shared@id', `m${random(16)}@id`, 'gone@id'])],
         subject: pick(['Lunch', 'Re: Lunch', 'Re: Trip', '']),

@@ -18,6 +18,11 @@ export type ThreadMail = {
   recipients: string[];
   /** Jodmai sent it, or it is from the Sent folder of an import. A From line is a claim. */
   own: boolean;
+  /**
+   * Its From is one of the owner's addresses. Without `own` that gives it no rights: it
+   * brings nobody into a conversation.
+   */
+  mine: boolean;
   /** It failed the sender check: who it is from is not known. */
   failed: boolean;
   subject: string;
@@ -56,16 +61,33 @@ type Conversation = {
 const written = (a: Mail, b: Mail) =>
   a.at.getTime() - b.at.getTime() || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 
+/** Claims the owner's address, and nothing but the From line says so. */
+const claimsOwner = (mail: Mail) => mail.mine && !mail.own;
+
 /**
  * Whether a mail that cites another really answers it, as far as the two can tell: it was
  * written to the other's sender, or to nobody whom the other had not reached. So a mail
- * that claims an id others cite cannot gather their conversations under it.
+ * that claims an id others cite cannot gather their conversations under it. Every reply is
+ * written to the owner, so a mail claiming the owner's address gets no such benefit, and
+ * one that also failed the sender check is answered by the owner alone.
  */
-const answers = (mail: Mail, cited: Mail) =>
-  mail.own ||
-  cited.own ||
-  (cited.from !== null && (cited.from === mail.from || mail.reached.has(cited.from))) ||
-  mail.recipients.every((address) => cited.reached.has(address));
+const answers = (mail: Mail, cited: Mail) => {
+  if (mail.own || cited.own) return true;
+  if (claimsOwner(cited)) {
+    // Genuine, it reached those it names and whoever wrote it.
+    return (
+      !cited.failed &&
+      mail.recipients.every((address) => address === cited.from || cited.reached.has(address))
+    );
+  }
+  return (
+    (cited.from !== null && (cited.from === mail.from || mail.reached.has(cited.from))) ||
+    mail.recipients.every((address) => cited.reached.has(address))
+  );
+};
+
+/** A mail that failed the check, or only claims to be the owner's, brings nobody in. */
+const bringsIn = (mail: Mail) => !mail.failed && !claimsOwner(mail);
 
 /**
  * The mail each one hangs from: the first cited that `holds`, and one at most, so that no
@@ -125,8 +147,7 @@ function admit(conversation: Conversation, address: string, admitted?: string[])
     conversation.members.add(next);
     admitted?.push(next);
     for (const mail of conversation.sent.get(next) ?? []) {
-      // A mail that failed the check brings nobody in.
-      if (!mail.failed) for (const to of mail.recipients) waiting.push(to);
+      if (bringsIn(mail)) for (const to of mail.recipients) waiting.push(to);
     }
   }
 }
@@ -265,7 +286,7 @@ function absorb(into: Conversation, from: Conversation): string[] {
     into.sent.set(address, sent);
     for (const mail of mails) {
       sent.push(mail);
-      if (into.members.has(address) && !mail.failed) {
+      if (into.members.has(address) && bringsIn(mail)) {
         for (const to of mail.recipients) admit(into, to, admitted);
       }
     }
@@ -292,7 +313,8 @@ export function threadMail(mail: ThreadMail[]): Map<string, Threaded> {
   return new Map(
     all.map((one) => {
       const { starter, members } = of(one);
-      const takesPart = !one.failed && one.from !== null && members.has(one.from);
+      // A genuine mail from one of the owner's addresses is the owner's, never a newcomer's.
+      const takesPart = !one.failed && (one.mine || (one.from !== null && members.has(one.from)));
       return [
         one.key,
         { thread: starter.key, newcomer: !one.own && one !== starter && !takesPart },
