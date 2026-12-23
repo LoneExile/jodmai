@@ -1,4 +1,5 @@
 /** The environment, checked once at start. Messages name variables, never their values. */
+import { BlockList, isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 export class ConfigError extends Error {
@@ -27,8 +28,11 @@ export type Config = {
   /** The built web page. */
   webDir: string;
   setupCode?: string;
-  /** Lower-case header holding the client address, set only behind a proxy that writes it. */
-  trustedProxyHeader?: string;
+  /**
+   * The proxy in front of the server: the addresses it connects from, and the lower-case
+   * header it writes the client's address to. Nobody else's header is believed.
+   */
+  trustedProxy?: { header: string; peers: BlockList };
 };
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/;
@@ -43,6 +47,23 @@ function appUrl(value: string, problems: string[]): URL {
     problems.push('APP_URL must use https for anything but localhost');
   }
   return url ?? new URL('http://localhost');
+}
+
+/** Addresses and CIDR ranges, comma separated. */
+function peerList(value: string, problems: string[]): BlockList {
+  const list = new BlockList();
+  for (const entry of value.split(',').map((e) => e.trim())) {
+    const [address = '', prefix, ...rest] = entry.split('/');
+    const family = isIP(address) === 6 ? 'ipv6' : 'ipv4';
+    const bits = prefix === undefined ? (family === 'ipv6' ? 128 : 32) : Number(prefix);
+    const max = family === 'ipv6' ? 128 : 32;
+    if (!isIP(address) || rest.length > 0 || !Number.isInteger(bits) || bits < 0 || bits > max) {
+      problems.push('TRUSTED_PROXY must list addresses or ranges such as 10.0.0.0/8');
+      break;
+    }
+    list.addSubnet(address, bits, family);
+  }
+  return list;
 }
 
 export function loadConfig(env: Record<string, string | undefined>): Config {
@@ -90,10 +111,13 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     port,
     webDir: env.WEB_DIR || fileURLToPath(new URL('../../web/dist', import.meta.url)),
     ...(env.SETUP_CODE && { setupCode: env.SETUP_CODE }),
-    ...(env.TRUSTED_PROXY_HEADER && {
-      trustedProxyHeader: env.TRUSTED_PROXY_HEADER.toLowerCase(),
-    }),
   };
+  const { TRUSTED_PROXY: peers, TRUSTED_PROXY_HEADER: header } = env;
+  if (peers && header) {
+    config.trustedProxy = { header: header.toLowerCase(), peers: peerList(peers, problems) };
+  } else if (peers || header) {
+    problems.push('TRUSTED_PROXY and TRUSTED_PROXY_HEADER must be set together');
+  }
   if (problems.length > 0) throw new ConfigError(`configuration: ${problems.join('; ')}`);
   return config;
 }

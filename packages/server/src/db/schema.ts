@@ -42,9 +42,12 @@ export interface DB {
     created_at: Created;
     last_used_at: Date | null;
   };
+  auth_attempts: { id: Generated<number>; key: string; at: Date };
+  spent_challenges: { hash: string; expires_at: Date };
   sessions: {
     token_hash: string;
     user_id: string;
+    passkey_id: string | null;
     created_at: Created;
     last_seen_at: Created;
     expires_at: Date;

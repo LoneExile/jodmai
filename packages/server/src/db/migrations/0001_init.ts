@@ -55,12 +55,29 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     create table sessions (
       token_hash text primary key,
       user_id uuid not null references users on delete cascade,
+      -- The passkey that signed in; removing it ends what it started.
+      passkey_id text references passkeys on delete cascade,
       created_at timestamptz not null default now(),
       last_seen_at timestamptz not null default now(),
       expires_at timestamptz not null,
       user_agent text not null default ''
     );
     create index sessions_user on sessions (user_id);
+
+    -- Attempts that count against a limit, kept here so that requests arriving together
+    -- cannot each see room for one more.
+    create table auth_attempts (
+      id bigserial primary key,
+      key text not null,
+      at timestamptz not null
+    );
+    create index auth_attempts_key on auth_attempts (key, at);
+
+    -- Sign-in challenges already answered: each is good for one answer.
+    create table spent_challenges (
+      hash text primary key,
+      expires_at timestamptz not null
+    );
 
     -- One-time links made on the server for an owner who lost their passkey.
     create table sign_in_links (
@@ -80,6 +97,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       signature text not null default ''
     );
     create index addresses_owner on addresses (owner_id);
+    create unique index addresses_one_primary on addresses (owner_id) where kind = 'primary';
 
     create table blobs (
       sha256 text primary key,

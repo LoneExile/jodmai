@@ -79,16 +79,28 @@ describe('loadConfig', () => {
       DATA_DIR: '/srv/mail',
       SETUP_CODE: 'abcd-1234',
       TRUSTED_PROXY_HEADER: 'X-Forwarded-For',
+      TRUSTED_PROXY: '10.0.0.0/8, 192.168.0.1',
       HOST: '0.0.0.0',
       PORT: '8080',
     });
     expect(config).toMatchObject({
       storage: { kind: 'fs', dataDir: '/srv/mail' },
       setupCode: 'abcd-1234',
-      trustedProxyHeader: 'x-forwarded-for',
       host: '0.0.0.0',
       port: 8080,
     });
+    expect(config.trustedProxy?.header).toBe('x-forwarded-for');
+    expect(config.trustedProxy?.peers.check('10.9.9.9')).toBe(true);
+    expect(config.trustedProxy?.peers.check('192.168.0.2')).toBe(false);
+    expect(() => loadConfig({ ...env, TRUSTED_PROXY_HEADER: 'x' })).toThrow(/TRUSTED_PROXY/);
+    expect(() => loadConfig({ ...env, TRUSTED_PROXY: '10.0.0.0/8' })).toThrow(
+      /TRUSTED_PROXY_HEADER/,
+    );
+    for (const peers of ['nonsense', '10.0.0.0/33', '10.0.0.0/x']) {
+      expect(() => loadConfig({ ...env, TRUSTED_PROXY_HEADER: 'x', TRUSTED_PROXY: peers })).toThrow(
+        /TRUSTED_PROXY/,
+      );
+    }
     expect(() => loadConfig({ ...env, PORT: '70000' })).toThrow(/PORT/);
     expect(() => loadConfig({ ...env, SETUP_CODE: '1234-56' })).toThrow(/SETUP_CODE/);
   });

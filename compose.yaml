@@ -12,6 +12,7 @@ services:
       APP_KEY: ${APP_KEY:?set APP_KEY in .env (openssl rand -base64 32)}
       DATABASE_URL: postgres://jodmai:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/jodmai
       SETUP_CODE: ${SETUP_CODE:-}
+      TRUSTED_PROXY: ${TRUSTED_PROXY:-}
       TRUSTED_PROXY_HEADER: ${TRUSTED_PROXY_HEADER:-}
     volumes:
       - data:/data

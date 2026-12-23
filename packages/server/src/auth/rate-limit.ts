@@ -1,23 +1,41 @@
-/** Ten failed attempts per client in 15 minutes; the next is refused. In memory. */
+/**
+ * Ten counted attempts in 15 minutes, per key. An attempt is counted before anything is
+ * checked, one request at a time for its key, so a burst cannot slip past; one that
+ * succeeds is given back.
+ */
+import { sql } from 'kysely';
+import type { Db } from '../db/client.ts';
+
 const WINDOW = 15 * 60_000;
 const LIMIT = 10;
-const MAX_CLIENTS = 10_000;
 
-export function attemptLimiter(clock: () => Date) {
-  const failures = new Map<string, number[]>();
-  const recent = (client: string): number[] => {
-    const since = clock().getTime() - WINDOW;
-    return (failures.get(client) ?? []).filter((time) => time > since);
-  };
-  return {
-    blocked: (client: string): boolean => recent(client).length >= LIMIT,
-    failed(client: string): void {
-      const times = recent(client);
-      times.push(clock().getTime());
-      // Re-inserted, so that the first key is the one longest quiet.
-      failures.delete(client);
-      failures.set(client, times);
-      if (failures.size > MAX_CLIENTS) failures.delete(failures.keys().next().value as string);
-    },
-  };
+/** The attempt's id, or null when the key has none left. */
+export async function takeAttempt(db: Db, key: string, now: Date): Promise<number | null> {
+  return db.transaction().execute(async (trx) => {
+    await sql`select pg_advisory_xact_lock(hashtext(${key}))`.execute(trx);
+    const since = new Date(now.getTime() - WINDOW);
+    await trx.deleteFrom('auth_attempts').where('key', '=', key).where('at', '<=', since).execute();
+    const { count } = await trx
+      .selectFrom('auth_attempts')
+      .select((eb) => eb.fn.countAll<number>().as('count'))
+      .where('key', '=', key)
+      .executeTakeFirstOrThrow();
+    if (count >= LIMIT) return null;
+    const { id } = await trx
+      .insertInto('auth_attempts')
+      .values({ key, at: now })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return id;
+  });
+}
+
+export async function giveBack(db: Db, attempt: number | null): Promise<void> {
+  if (attempt !== null) await db.deleteFrom('auth_attempts').where('id', '=', attempt).execute();
+}
+
+/** Forgets attempts of keys that stopped trying. */
+export async function forgetOldAttempts(db: Db, now: Date): Promise<void> {
+  const since = new Date(now.getTime() - WINDOW);
+  await db.deleteFrom('auth_attempts').where('at', '<=', since).execute();
 }

@@ -27,7 +27,8 @@ export type Harness = {
   clock: { now: Date };
   config: Config;
   logged: string[];
-  browser(headers?: Record<string, string>): Browser;
+  /** `peer` is the address the connection comes from. */
+  browser(headers?: Record<string, string>, peer?: string): Browser;
   close(): Promise<void>;
 };
 
@@ -58,22 +59,27 @@ export async function harness(env: Record<string, string> = {}): Promise<Harness
   });
 
   /** A browser: keeps the session cookie and sends the page's origin. */
-  function browser(headers: Record<string, string> = {}): Browser {
+  function browser(headers: Record<string, string> = {}, peer?: string): Browser {
+    const env = peer ? { incoming: { socket: { remoteAddress: peer } } } : undefined;
     let cookie = '';
     const request = async (path: string, init: RequestInit & { json?: unknown } = {}) => {
       const method = init.method ?? (init.json === undefined ? 'GET' : 'POST');
-      const response = await app.request(`${ORIGIN}${path}`, {
-        ...init,
-        method,
-        headers: {
-          ...(method !== 'GET' && { origin: ORIGIN }),
-          ...(init.json !== undefined && { 'content-type': 'application/json' }),
-          ...(cookie && { cookie }),
-          ...headers,
-          ...init.headers,
+      const response = await app.request(
+        `${ORIGIN}${path}`,
+        {
+          ...init,
+          method,
+          headers: {
+            ...(method !== 'GET' && { origin: ORIGIN }),
+            ...(init.json !== undefined && { 'content-type': 'application/json' }),
+            ...(cookie && { cookie }),
+            ...headers,
+            ...init.headers,
+          },
+          ...(init.json !== undefined && { body: JSON.stringify(init.json) }),
         },
-        ...(init.json !== undefined && { body: JSON.stringify(init.json) }),
-      });
+        env,
+      );
       const set = response.headers.get('set-cookie');
       if (set) cookie = set.includes('Max-Age=0') ? '' : (set.split(';')[0] as string);
       return response;

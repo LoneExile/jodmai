@@ -24,14 +24,18 @@ test('claims a new server with a passkey, signs out and back in', async ({ page 
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('Your name').fill('Arin Example');
   await page.getByRole('button', { name: 'Create passkey' }).click();
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   expect((await (await page.request.get('/api/me')).json()).name).toBe('Arin Example');
 
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   expect((await page.request.get('/api/me')).status()).toBe(401);
 
   await page.getByRole('button', { name: 'Use a passkey' }).click();
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Sign out all other devices' }).click();
+  await expect(page.getByRole('status')).toHaveText('Every other device is signed out.');
+  expect((await page.request.get('/api/me')).status()).toBe(200);
   expect(problems).toEqual([]);
 });

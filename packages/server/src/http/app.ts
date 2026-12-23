@@ -25,6 +25,7 @@ function api(deps: Deps): Hono<Env> {
 
   routes.use(async (c, next) => {
     c.header('Cache-Control', 'no-store');
+    if (c.req.url.includes('%00')) return c.json({ error: 'not an acceptable path' }, 400);
     // Browsers name the page a change comes from; only ours may make one.
     if (
       !SAFE_METHODS.includes(c.req.method) &&

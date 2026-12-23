@@ -55,13 +55,18 @@ export function Recover({ onDone }: { onDone: () => void }) {
                 </Button>
               </>
             ) : (
-              <Button
-                className="h-11 w-full"
-                disabled={signIn.isPending || !token}
-                onClick={() => signIn.mutate()}
-              >
-                Sign in with this link
-              </Button>
+              <>
+                <p className="text-small text-text-muted">
+                  Using this link signs out every other device.
+                </p>
+                <Button
+                  className="h-11 w-full"
+                  disabled={signIn.isPending || !token}
+                  onClick={() => signIn.mutate()}
+                >
+                  Sign in with this link
+                </Button>
+              </>
             )}
           </>
         )}

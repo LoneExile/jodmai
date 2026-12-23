@@ -75,7 +75,7 @@ describe('addresses', () => {
       .returning('id')
       .executeTakeFirstOrThrow();
     const bo = h.browser();
-    bo.setCookie(`__Host-session=${await createSession(h.db, other.id, '', h.clock.now)}`);
+    bo.setCookie(`__Host-session=${await createSession(h.db, other.id, '', h.clock.now, null)}`);
     expect(await (await bo.request('/api/addresses')).json()).toEqual([]);
     const patch = await bo.request('/api/addresses/me%40example.org', {
       method: 'PATCH',
@@ -126,6 +126,28 @@ describe('the command line', () => {
       const link = await run('recover');
       expect(link.out).toMatch(/http:\/\/localhost:3000\/recover#[\w-]{43}/);
       expect(await run('nonsense')).toMatchObject({ code: 2 });
+      await db
+        .insertInto('passkeys')
+        .values({
+          id: 'key-one',
+          user_id: (await db.selectFrom('users').select('id').executeTakeFirstOrThrow()).id,
+          public_key: Buffer.from([1]),
+          counter: 0,
+          name: 'Passkey',
+          last_used_at: null,
+        })
+        .execute();
+      const user = await db.selectFrom('users').select('id').executeTakeFirstOrThrow();
+      await createSession(db, user.id, 'phone', new Date(), 'key-one');
+      await createSession(db, user.id, 'laptop', new Date(), null);
+      const count = async () => (await db.selectFrom('sessions').selectAll().execute()).length;
+
+      expect((await run('passkey', 'list')).out).toMatch(/key-one/);
+      expect(await run('passkey', 'remove', 'missing')).toMatchObject({ code: 1 });
+      expect((await run('passkey', 'remove', 'key-one')).code).toBe(0);
+      expect(await count()).toBe(1);
+      expect((await run('sessions', 'end')).out).toContain('1');
+      expect(await count()).toBe(0);
       const rows = await db
         .selectFrom('addresses')
         .select(['address', 'kind', 'can_send'])

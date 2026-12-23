@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import { serve } from '@hono/node-server';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRecoveryLink } from '../../src/auth/sessions.ts';
 import { type Browser, CODE, type Harness, harness, jsonOf, ORIGIN } from './app.ts';
@@ -245,26 +247,225 @@ describe('limits', () => {
     expect((await attempt(CODE)).status).toBe(200);
   });
 
-  it('counts failed sign-ins and recovery tokens too', async () => {
-    await open();
-    await h.browser().claim();
-    const browser = h.browser();
-    for (let i = 0; i < 5; i++) {
-      expect((await signIn(browser, authenticator(ORIGIN))).status).toBe(403);
-      expect((await browser.post('/api/auth/recover', { token: 'no' })).status).toBe(403);
+  it('does not count attempts that succeed', async () => {
+    const browser = (await open()).browser();
+    for (let i = 0; i < 30; i++) {
+      expect((await browser.post('/api/setup/register/options', { code: CODE })).status).toBe(200);
     }
-    expect((await signIn(browser, authenticator(ORIGIN))).status).toBe(429);
-    expect((await browser.post('/api/auth/recover', { token: 'no' })).status).toBe(429);
   });
 
-  it('counts each client by the header of the trusted proxy', async () => {
-    await open({ TRUSTED_PROXY_HEADER: 'X-Forwarded-For' });
-    const guess = (chain: string) =>
-      h.browser({ 'x-forwarded-for': chain }).post('/api/setup/register/options', { code: 'no' });
-    for (let i = 0; i < 10; i++) await guess(`198.51.100.${i}, 203.0.113.7`);
+  /** A listening server, so that requests arrive at the same moment over their own sockets. */
+  async function listening() {
+    await open();
+    const server = serve({ fetch: h.app.fetch, port: 0, hostname: '127.0.0.1' });
+    await new Promise((resolve) => server.once('listening', resolve));
+    const { port } = server.address() as AddressInfo;
+    const post = async (path: string, json: unknown) =>
+      (
+        await fetch(`http://127.0.0.1:${port}${path}`, {
+          method: 'POST',
+          headers: { origin: ORIGIN, 'content-type': 'application/json' },
+          body: JSON.stringify(json),
+        })
+      ).status;
+    return { post, close: () => new Promise((resolve) => server.close(resolve)) };
+  }
+  const tally = (statuses: number[]) => {
+    const counts: Record<number, number> = {};
+    for (const status of statuses) counts[status] = (counts[status] ?? 0) + 1;
+    return counts;
+  };
+
+  it('lets exactly ten of 200 simultaneous wrong codes be checked', async () => {
+    const server = await listening();
+    const statuses = await Promise.all(
+      Array.from({ length: 200 }, () =>
+        server.post('/api/setup/register/options', { code: 'WRONG-CODE-0000' }),
+      ),
+    );
+    expect(tally(statuses)).toEqual({ 403: 10, 429: 190 });
+    await server.close();
+  });
+
+  it('counts a burst of wrong recovery tokens and still honours a right one among them', async () => {
+    const server = await listening();
+    await h.browser().claim();
+    const owner = await h.db.selectFrom('users').select('id').executeTakeFirstOrThrow();
+    const link = await createRecoveryLink(h.db, owner.id, h.config.appUrl, h.clock.now);
+    const tokens = Array.from({ length: 100 }, (_, i) => `wrong-${i}`);
+    tokens.splice(90, 0, new URL(link).hash.slice(1));
+    const statuses = await Promise.all(
+      tokens.map((token) => server.post('/api/auth/recover', { token })),
+    );
+    expect(statuses[90]).toBe(200);
+    expect(tally(statuses)).toEqual({ 200: 1, 403: 10, 429: 90 });
+    await server.close();
+  });
+
+  it('never keeps the owner out: junk from their own address does not stop them', async () => {
+    await open();
+    const { key } = await h.browser().claim();
+    const owner = await h.db.selectFrom('users').select('id').executeTakeFirstOrThrow();
+    const shared = h.browser({}, '203.0.113.7');
+    for (let i = 0; i < 15; i++) {
+      await signIn(shared, authenticator(ORIGIN));
+      await shared.post('/api/auth/recover', { token: 'junk' });
+      await shared.post('/api/setup/register/options', { code: 'junk' });
+    }
+    expect((await signIn(shared, authenticator(ORIGIN))).status).toBe(429);
+    expect((await signIn(shared, key)).status).toBe(200);
+    const link = await createRecoveryLink(h.db, owner.id, h.config.appUrl, h.clock.now);
+    const token = new URL(link).hash.slice(1);
+    expect((await h.browser({}, '203.0.113.7').post('/api/auth/recover', { token })).status).toBe(
+      200,
+    );
+  });
+
+  it('gives the recovery link a limit of its own', async () => {
+    await open();
+    await h.browser().claim();
+    const browser = h.browser({}, '203.0.113.7');
+    for (let i = 0; i < 10; i++) await signIn(browser, authenticator(ORIGIN));
+    expect((await browser.post('/api/auth/recover', { token: 'junk' })).status).toBe(403);
+  });
+
+  it('keeps the owner’s pending challenge through a flood of requests for new ones', async () => {
+    await open();
+    const { key } = await h.browser().claim();
+    const owner = h.browser();
+    const options = await jsonOf(await owner.post('/api/auth/passkey/options'));
+    const stranger = h.browser();
+    for (let i = 0; i < 101; i++) {
+      await Promise.all(
+        Array.from({ length: 100 }, () => stranger.post('/api/auth/passkey/options')),
+      );
+    }
+    const response = await owner.post('/api/auth/passkey/verify', {
+      response: key.signIn(options.challenge),
+    });
+    expect(response.status).toBe(200);
+  }, 60_000);
+
+  it('accepts no challenge it did not sign', async () => {
+    await open();
+    const { key } = await h.browser().claim();
+    const browser = h.browser();
+    const options = await jsonOf(await browser.post('/api/auth/passkey/options'));
+    const bytes = Buffer.from(options.challenge, 'base64url');
+    bytes[0] = (bytes[0] as number) ^ 1;
+    for (const challenge of [bytes.toString('base64url'), 'AAAA', '']) {
+      const response = await browser.post('/api/auth/passkey/verify', {
+        response: key.signIn(challenge),
+      });
+      expect(response.status).toBe(403);
+    }
+  });
+
+  it('believes the client address only from the configured proxy', async () => {
+    await open({ TRUSTED_PROXY_HEADER: 'X-Forwarded-For', TRUSTED_PROXY: '10.0.0.0/8, ::1' });
+    const guess = (chain: string, peer: string) =>
+      h
+        .browser({ 'x-forwarded-for': chain }, peer)
+        .post('/api/setup/register/options', { code: 'no' });
+    for (let i = 0; i < 10; i++) await guess(`198.51.100.${i}, 203.0.113.7`, '10.1.2.3');
     // The proxy appends the address it saw: what the client wrote before it is not believed.
-    expect((await guess('198.51.100.99, 203.0.113.7')).status).toBe(429);
-    expect((await guess('203.0.113.8')).status).toBe(403);
+    expect((await guess('198.51.100.99, 203.0.113.7', '::ffff:10.1.2.3')).status).toBe(429);
+    expect((await guess('203.0.113.8', '10.1.2.3')).status).toBe(403);
+    // Someone connecting directly cannot choose who they are.
+    for (let i = 0; i < 10; i++) await guess(`198.51.100.${i}`, '192.0.2.1');
+    expect((await guess('198.51.100.200', '192.0.2.1')).status).toBe(429);
+  });
+
+  it('says once that a proxy header arrives and no proxy is configured', async () => {
+    await open();
+    for (let i = 0; i < 3; i++) {
+      await h
+        .browser({ 'x-forwarded-for': '203.0.113.7' })
+        .post('/api/setup/register/options', { code: 'no' });
+    }
+    expect(h.logged.filter((line) => line.includes('TRUSTED_PROXY'))).toHaveLength(1);
+  });
+});
+
+describe('a lost or stolen device', () => {
+  const claimed = async () => {
+    await open();
+    const lost = h.browser();
+    const { key } = await lost.claim();
+    return { lost, key };
+  };
+  const me = async (browser: Browser) => (await browser.request('/api/me')).status;
+  const link = async () => {
+    const owner = await h.db.selectFrom('users').select('id').executeTakeFirstOrThrow();
+    return new URL(
+      await createRecoveryLink(h.db, owner.id, h.config.appUrl, h.clock.now),
+    ).hash.slice(1);
+  };
+
+  it('is shut out by “sign out all other devices”', async () => {
+    const { lost, key } = await claimed();
+    const mine = h.browser();
+    await signIn(mine, key);
+    expect((await mine.post('/api/sessions/end-others')).status).toBe(204);
+    expect([await me(lost), await me(mine)]).toEqual([401, 200]);
+    expect((await h.browser().post('/api/sessions/end-others')).status).toBe(401);
+  });
+
+  it('is shut out when a recovery link is used, which also voids other links', async () => {
+    const { lost } = await claimed();
+    const [first, second] = [await link(), await link()];
+    const mine = h.browser();
+    expect((await mine.post('/api/auth/recover', { token: first })).status).toBe(200);
+    expect([await me(lost), await me(mine)]).toEqual([401, 200]);
+    expect((await h.browser().post('/api/auth/recover', { token: second })).status).toBe(403);
+  });
+
+  it('cannot plant a passkey of its own with an old session', async () => {
+    const { lost } = await claimed();
+    minutes(11);
+    const response = await lost.post('/api/passkeys/register/options');
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: 'sign in again to add a passkey' });
+  });
+
+  it('is signed out for good after half a year, however much it is used', async () => {
+    const { lost } = await claimed();
+    for (let day = 20; day < 180; day += 20) {
+      minutes(20 * 24 * 60);
+      expect(await me(lost)).toBe(200);
+    }
+    minutes(21 * 24 * 60);
+    expect(await me(lost)).toBe(401);
+  });
+});
+
+describe('input', () => {
+  it('refuses control characters where they would break something', async () => {
+    const browser = (await open()).browser();
+    await browser.claim();
+    const nul = await browser.post('/api/auth/passkey/verify', { response: { id: 'a\u0000b' } });
+    expect(nul.status).toBe(400);
+    await browser.post('/api/addresses', { address: 'me@example.org' });
+    for (const displayName of ['A\r\nBcc: x@example.com', 'A\u0000', 'A\tb']) {
+      const patch = await browser.request('/api/addresses/me%40example.org', {
+        method: 'PATCH',
+        json: { displayName },
+      });
+      expect(patch.status, JSON.stringify(displayName)).toBe(400);
+    }
+    expect((await browser.request('/api/addresses/a%00', { method: 'DELETE' })).status).toBe(400);
+  });
+
+  it('keeps one primary address when two are added at once', async () => {
+    const browser = (await open()).browser();
+    await browser.claim();
+    await Promise.all(
+      ['a@example.org', 'b@example.org', 'c@example.org'].map((address) =>
+        browser.post('/api/addresses', { address }),
+      ),
+    );
+    const listed = await jsonOf<{ kind: string }[]>(await browser.request('/api/addresses'));
+    expect(listed.map((a) => a.kind).sort()).toEqual(['alias', 'alias', 'primary']);
   });
 });
 

@@ -1,10 +1,12 @@
+import { isIP, isIPv6 } from 'node:net';
 import { type Context, Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { passkeys } from '../../auth/passkeys.ts';
-import { attemptLimiter } from '../../auth/rate-limit.ts';
+import { forgetOldAttempts, giveBack, takeAttempt } from '../../auth/rate-limit.ts';
 import {
   createSession,
   endSession,
+  endSessions,
   SESSION_COOKIE,
   SESSION_LIFETIME,
   useRecoveryLink,
@@ -17,39 +19,73 @@ import type { Env } from '../env.ts';
 const COOKIE = { path: '/', secure: true, httpOnly: true, sameSite: 'Lax' } as const;
 const userName = (value: unknown): string | null => {
   const name = typeof value === 'string' ? value.trim() : '';
-  return name && name.length <= 100 ? name : null;
+  return name && name.length <= 100 && !/\p{Cc}/u.test(name) ? name : null;
 };
+/** Adding a passkey needs a sign-in this recent: an old stolen session cannot plant one. */
+const FRESH = 10 * 60_000;
 
 export function authRoutes(deps: Deps): Hono<Env> {
-  const { db, config, clock } = deps;
-  const webauthn = passkeys(config.appUrl, clock);
-  const attempts = attemptLimiter(clock);
+  const { db, config, clock, log } = deps;
+  const webauthn = passkeys(db, config.appUrl, config.appKey, clock);
   const routes = new Hono<Env>();
+  let warned = false;
 
-  /** The address a failed attempt is counted against. */
+  /**
+   * The address attempts are counted against. A header is believed only on a connection
+   * from the configured proxy, which appends the address it saw: whatever stands before
+   * that came from the client.
+   */
   const client = (c: Context<Env>): string => {
-    const header = config.trustedProxyHeader && c.req.header(config.trustedProxyHeader);
-    // A proxy appends the address it saw; whatever stands before it came from the client.
-    if (header) return header.split(',').at(-1)?.trim() ?? '';
-    return c.env?.incoming?.socket.remoteAddress ?? 'unknown';
+    const peer = c.env?.incoming?.socket.remoteAddress ?? 'unknown';
+    const proxy = config.trustedProxy;
+    if (proxy && isIP(peer) && proxy.peers.check(peer, isIPv6(peer) ? 'ipv6' : 'ipv4')) {
+      return c.req.header(proxy.header)?.split(',').at(-1)?.trim() || peer;
+    }
+    if (!proxy && !warned && c.req.header('x-forwarded-for')) {
+      warned = true;
+      log.info(
+        'requests carry X-Forwarded-For: behind a proxy, set TRUSTED_PROXY and ' +
+          'TRUSTED_PROXY_HEADER, or all clients share one attempt limit',
+      );
+    }
+    return peer;
   };
   const tooMany = (c: Context<Env>) =>
     c.json({ error: 'too many attempts, try again in 15 minutes' }, 429);
-  const refuse = (c: Context<Env>) => {
-    attempts.failed(client(c));
-    return c.json({ error: 'not accepted' }, 403);
-  };
+  const refused = (c: Context<Env>) => c.json({ error: 'not accepted' }, 403);
 
-  const signIn = async (c: Context<Env>, userId: string) => {
-    const token = await createSession(db, userId, c.req.header('user-agent') ?? '', clock());
+  const signIn = async (c: Context<Env>, userId: string, passkeyId: string | null) => {
+    const userAgent = c.req.header('user-agent') ?? '';
+    const token = await createSession(db, userId, userAgent, clock(), passkeyId);
     setCookie(c, SESSION_COOKIE, token, { ...COOKIE, maxAge: SESSION_LIFETIME / 1000 });
+    await forgetOldAttempts(db, clock());
     return c.json({ ok: true });
   };
 
-  /** Setup answers only while nobody owns the server, and only to the code. */
+  /**
+   * For what cannot be guessed, a passkey's signature or a link's token: a right one is
+   * always honoured, so that nobody else's failures can keep the owner out. Failures are
+   * counted and, past the limit, answered with 429.
+   */
+  const unguessable = async <T>(c: Context<Env>, kind: string, check: () => Promise<T | null>) => {
+    const attempt = await takeAttempt(db, `${kind}:${client(c)}`, clock());
+    const found = await check();
+    if (found !== null) {
+      await giveBack(db, attempt);
+      return { found };
+    }
+    return { response: attempt === null ? tooMany(c) : refused(c) };
+  };
+
+  /**
+   * Setup answers only while nobody owns the server, and only to the code, which can be
+   * guessed: past the limit it is not even looked at.
+   */
   const setup = async (c: Context<Env>, code: unknown) => {
-    if (attempts.blocked(client(c))) return tooMany(c);
-    if ((await isClaimed(db)) || !sameCode(deps.setupCode, code)) return refuse(c);
+    const attempt = await takeAttempt(db, `setup:${client(c)}`, clock());
+    if (attempt === null) return tooMany(c);
+    if ((await isClaimed(db)) || !sameCode(deps.setupCode, code)) return refused(c);
+    await giveBack(db, attempt);
     return null;
   };
 
@@ -65,43 +101,44 @@ export function authRoutes(deps: Deps): Hono<Env> {
 
   routes.post('/setup/register/verify', async (c) => {
     const { code, name, response } = await jsonBody(c);
-    const refused = await setup(c, code);
-    if (refused) return refused;
+    const rejected = await setup(c, code);
+    if (rejected) return rejected;
     const owner = userName(name);
     if (!owner) return c.json({ error: 'a name of 1 to 100 characters is needed' }, 400);
     const passkey = await webauthn.verifyRegistration(response);
     const userId = passkey && (await claim(db, owner, passkey));
-    return userId ? signIn(c, userId) : refuse(c);
+    return userId ? signIn(c, userId, passkey.id) : refused(c);
   });
 
-  routes.post('/auth/passkey/options', async (c) => {
-    if (attempts.blocked(client(c))) return tooMany(c);
-    return c.json(await webauthn.authenticationOptions());
-  });
+  routes.post('/auth/passkey/options', async (c) => c.json(await webauthn.authenticationOptions()));
 
   routes.post('/auth/passkey/verify', async (c) => {
-    if (attempts.blocked(client(c))) return tooMany(c);
     const { response } = await jsonBody(c);
-    const id = (response as { id?: unknown } | null | undefined)?.id;
-    const stored =
-      typeof id === 'string'
-        ? await db.selectFrom('passkeys').selectAll().where('id', '=', id).executeTakeFirst()
-        : undefined;
-    const counter = stored ? await webauthn.verifyAuthentication(response, stored) : null;
-    if (!stored || counter === null) return refuse(c);
+    const result = await unguessable(c, 'passkey', async () => {
+      const id = (response as { id?: unknown } | null | undefined)?.id;
+      const stored =
+        typeof id === 'string'
+          ? await db.selectFrom('passkeys').selectAll().where('id', '=', id).executeTakeFirst()
+          : undefined;
+      const counter = stored ? await webauthn.verifyAuthentication(response, stored) : null;
+      return stored && counter !== null ? { ...stored, counter } : null;
+    });
+    if (!result.found) return result.response;
+    const { id, user_id, counter } = result.found;
     await db
       .updateTable('passkeys')
       .set({ counter, last_used_at: clock() })
-      .where('id', '=', stored.id)
+      .where('id', '=', id)
       .execute();
-    return signIn(c, stored.user_id);
+    return signIn(c, user_id, id);
   });
 
   routes.post('/auth/recover', async (c) => {
-    if (attempts.blocked(client(c))) return tooMany(c);
     const { token } = await jsonBody(c);
-    const userId = typeof token === 'string' ? await useRecoveryLink(db, token, clock()) : null;
-    return userId ? signIn(c, userId) : refuse(c);
+    const result = await unguessable(c, 'recover', async () =>
+      typeof token === 'string' ? useRecoveryLink(db, token, clock()) : null,
+    );
+    return result.found ? signIn(c, result.found, null) : result.response;
   });
 
   routes.post('/auth/logout', async (c) => {
@@ -113,7 +150,19 @@ export function authRoutes(deps: Deps): Hono<Env> {
 
   routes.get('/me', (c) => c.json(c.var.user));
 
+  routes.post('/sessions/end-others', async (c) => {
+    await endSessions(db, c.var.user.id, c.var.session.hash);
+    return c.body(null, 204);
+  });
+
+  const stale = (c: Context<Env>) =>
+    clock().getTime() - c.var.session.createdAt.getTime() > FRESH
+      ? c.json({ error: 'sign in again to add a passkey' }, 403)
+      : null;
+
   routes.post('/passkeys/register/options', async (c) => {
+    const rejected = stale(c);
+    if (rejected) return rejected;
     const known = await db
       .selectFrom('passkeys')
       .select('id')
@@ -128,9 +177,11 @@ export function authRoutes(deps: Deps): Hono<Env> {
   });
 
   routes.post('/passkeys/register/verify', async (c) => {
+    const rejected = stale(c);
+    if (rejected) return rejected;
     const { response } = await jsonBody(c);
     const passkey = await webauthn.verifyRegistration(response);
-    if (!passkey) return c.json({ error: 'not accepted' }, 403);
+    if (!passkey) return refused(c);
     await db
       .insertInto('passkeys')
       .values({ ...passkey, user_id: c.var.user.id, last_used_at: null })

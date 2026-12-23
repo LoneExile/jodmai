@@ -1,24 +1,57 @@
 /** Commands run on the server, next to the app: `jodmai <command>`. */
 import { parseArgs } from 'node:util';
 import { addressAdd } from './cli/address.ts';
+import { passkeyList, passkeyRemove } from './cli/passkey.ts';
 import { recover } from './cli/recover.ts';
-import { ConfigError, loadConfig } from './config.ts';
-import { createDb } from './db/client.ts';
+import { sessionsEnd } from './cli/sessions.ts';
+import { type Config, ConfigError, loadConfig } from './config.ts';
+import { createDb, type Db } from './db/client.ts';
 import { migrate } from './db/migrate.ts';
 import { consoleLog as log } from './log.ts';
 
 const USAGE = `usage:
   jodmai recover                            a one-time sign-in link for the owner
+  jodmai sessions end                       sign out every device
+  jodmai passkey list                       the passkeys that can sign in
+  jodmai passkey remove <id>                forget a passkey and end what it signed in
   jodmai address add <address> [--external] add one of your addresses`;
+
+type Command = {
+  /** How many arguments follow the command's words. */
+  args: number;
+  run(
+    db: Db,
+    ownerId: string,
+    config: Config,
+    argument: string,
+    external: boolean,
+  ): Promise<number>;
+};
+
+const COMMANDS = new Map<string, Command>([
+  ['recover', { args: 0, run: (db, owner, config) => recover(db, config, owner, log) }],
+  ['sessions end', { args: 0, run: (db, owner) => sessionsEnd(db, owner, log) }],
+  ['passkey list', { args: 0, run: (db, owner) => passkeyList(db, owner, log) }],
+  ['passkey remove', { args: 1, run: (db, owner, _, id) => passkeyRemove(db, owner, id, log) }],
+  [
+    'address add',
+    {
+      args: 1,
+      run: (db, owner, _, address, external) => addressAdd(db, owner, address, external, log),
+    },
+  ],
+]);
 
 async function run(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: { external: { type: 'boolean', default: false } },
   });
-  const [command, ...rest] = positionals;
-  const adding = command === 'address' && rest[0] === 'add' && rest[1] !== undefined;
-  if (!(command === 'recover' && rest.length === 0) && !(adding && rest.length === 2)) {
+  // A command is one or two words.
+  const words = COMMANDS.has(positionals[0] ?? '') ? 1 : 2;
+  const command = COMMANDS.get(positionals.slice(0, words).join(' '));
+  const args = positionals.slice(words);
+  if (!command || args.length !== command.args) {
     log.error(USAGE);
     return 2;
   }
@@ -35,9 +68,7 @@ async function run(): Promise<number> {
       log.error(`no account yet: open ${config.appUrl.origin} and finish setup first`);
       return 1;
     }
-    return adding
-      ? await addressAdd(db, owner.id, rest[1] as string, values.external, log)
-      : await recover(db, config, owner.id, log);
+    return await command.run(db, owner.id, config, args[0] ?? '', values.external);
   } finally {
     await db.destroy();
   }

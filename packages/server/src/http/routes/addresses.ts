@@ -31,6 +31,10 @@ export function addressRoutes({ db }: Deps): Hono<Env> {
 
   routes.patch('/:address', async (c) => {
     const { displayName, signature, enabled } = await jsonBody(c);
+    // A name goes into a header line later: no line ends or other control characters.
+    if (typeof displayName === 'string' && /\p{Cc}/u.test(displayName)) {
+      return c.json({ error: 'a display name is one line of text' }, 400);
+    }
     const change: AddressChange = {
       ...(text(displayName, 200) && { display_name: displayName }),
       ...(text(signature, 10_000) && { signature }),

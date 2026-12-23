@@ -35,12 +35,23 @@ export async function addAddress(db: Db, ownerId: string, input: string, externa
     .where('kind', '=', 'primary')
     .executeTakeFirst();
   const kind: AddressKind = external ? 'external' : primary ? 'alias' : 'primary';
-  const added = await db
-    .insertInto('addresses')
-    .values({ address: addressKey(parsed.address), owner_id: ownerId, kind, can_send: !external })
-    .onConflict((conflict) => conflict.column('address').doNothing())
-    .returning(COLUMNS)
-    .executeTakeFirst();
+  const insert = (as: AddressKind) =>
+    db
+      .insertInto('addresses')
+      .values({
+        address: addressKey(parsed.address),
+        owner_id: ownerId,
+        kind: as,
+        can_send: !external,
+      })
+      .onConflict((conflict) => conflict.column('address').doNothing())
+      .returning(COLUMNS)
+      .executeTakeFirst();
+  const added = await insert(kind).catch((error: { constraint?: string }) => {
+    // Another address became the primary one a moment ago.
+    if (error.constraint === 'addresses_one_primary') return insert('alias');
+    throw error;
+  });
   return added ? { status: 'added' as const, address: added } : { status: 'exists' as const };
 }
 

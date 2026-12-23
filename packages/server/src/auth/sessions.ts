@@ -5,21 +5,33 @@ import type { Role } from '../db/schema.ts';
 
 export const SESSION_COOKIE = '__Host-session';
 const DAY = 24 * 60 * 60_000;
+/** A session ends after 30 days without use, and after 180 days however much it is used. */
 export const SESSION_LIFETIME = 30 * DAY;
+const SESSION_MAX_AGE = 180 * DAY;
 const LINK_LIFETIME = 10 * 60_000;
 
 export type User = { id: string; name: string; role: Role };
+/** The session a request came with: its stored hash and when it began. */
+export type Session = { hash: string; createdAt: Date };
 
 const newToken = () => randomBytes(32).toString('base64url');
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 
-export async function createSession(db: Db, userId: string, userAgent: string, now: Date) {
+export async function createSession(
+  db: Db,
+  userId: string,
+  userAgent: string,
+  now: Date,
+  passkeyId: string | null,
+) {
   const token = newToken();
+  await db.deleteFrom('sessions').where('expires_at', '<=', now).execute();
   await db
     .insertInto('sessions')
     .values({
       token_hash: hash(token),
       user_id: userId,
+      passkey_id: passkeyId,
       created_at: now,
       last_seen_at: now,
       expires_at: new Date(now.getTime() + SESSION_LIFETIME),
@@ -30,33 +42,59 @@ export async function createSession(db: Db, userId: string, userAgent: string, n
 }
 
 /** The signed-in user. Use pushes the end of a session out again, at most once a day. */
-export async function findSession(db: Db, token: string, now: Date): Promise<User | null> {
+export async function findSession(
+  db: Db,
+  token: string,
+  now: Date,
+): Promise<{ user: User; session: Session } | null> {
   const token_hash = hash(token);
   const found = await db
     .selectFrom('sessions')
     .innerJoin('users', 'users.id', 'sessions.user_id')
-    .select(['users.id', 'users.name', 'users.role', 'sessions.last_seen_at'])
+    .select([
+      'users.id',
+      'users.name',
+      'users.role',
+      'sessions.last_seen_at',
+      'sessions.created_at',
+    ])
     .where('token_hash', '=', token_hash)
     .where('expires_at', '>', now)
     .executeTakeFirst();
   if (!found) return null;
   if (now.getTime() - found.last_seen_at.getTime() >= DAY) {
+    const latest = found.created_at.getTime() + SESSION_MAX_AGE;
     await db
       .updateTable('sessions')
-      .set({ last_seen_at: now, expires_at: new Date(now.getTime() + SESSION_LIFETIME) })
+      .set({
+        last_seen_at: now,
+        expires_at: new Date(Math.min(now.getTime() + SESSION_LIFETIME, latest)),
+      })
       .where('token_hash', '=', token_hash)
       .execute();
   }
-  return { id: found.id, name: found.name, role: found.role };
+  return {
+    user: { id: found.id, name: found.name, role: found.role },
+    session: { hash: token_hash, createdAt: found.created_at },
+  };
 }
 
 export async function endSession(db: Db, token: string): Promise<void> {
   await db.deleteFrom('sessions').where('token_hash', '=', hash(token)).execute();
 }
 
+/** Ends a user's sessions, all or all but one, and returns how many. */
+export async function endSessions(db: Db, userId: string, keep?: string): Promise<number> {
+  let ending = db.deleteFrom('sessions').where('user_id', '=', userId);
+  if (keep) ending = ending.where('token_hash', '!=', keep);
+  const { numDeletedRows } = await ending.executeTakeFirst();
+  return Number(numDeletedRows);
+}
+
 /** A link that signs its user in once, within ten minutes. The token stays in the fragment. */
 export async function createRecoveryLink(db: Db, userId: string, appUrl: URL, now: Date) {
   const token = newToken();
+  await db.deleteFrom('sign_in_links').where('expires_at', '<=', now).execute();
   await db
     .insertInto('sign_in_links')
     .values({
@@ -68,12 +106,21 @@ export async function createRecoveryLink(db: Db, userId: string, appUrl: URL, no
   return `${appUrl.origin}/recover#${token}`;
 }
 
+/**
+ * Spends a link and returns its user. A device may be lost: every other session and link
+ * of that user ends with it.
+ */
 export async function useRecoveryLink(db: Db, token: string, now: Date): Promise<string | null> {
-  const used = await db
-    .deleteFrom('sign_in_links')
-    .where('token_hash', '=', hash(token))
-    .where('expires_at', '>', now)
-    .returning('user_id')
-    .executeTakeFirst();
-  return used?.user_id ?? null;
+  return db.transaction().execute(async (trx) => {
+    const used = await trx
+      .deleteFrom('sign_in_links')
+      .where('token_hash', '=', hash(token))
+      .where('expires_at', '>', now)
+      .returning('user_id')
+      .executeTakeFirst();
+    if (!used) return null;
+    await trx.deleteFrom('sign_in_links').where('user_id', '=', used.user_id).execute();
+    await trx.deleteFrom('sessions').where('user_id', '=', used.user_id).execute();
+    return used.user_id;
+  });
 }
