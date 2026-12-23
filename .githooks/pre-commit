@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+node scripts/public-rules.mjs --staged
+command -v gitleaks >/dev/null 2>&1 || {
+  echo 'gitleaks 8.30 or newer is required on PATH' >&2
+  exit 1
+}
+gitleaks git --pre-commit --staged --redact --no-banner

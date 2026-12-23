@@ -1,0 +1,16 @@
+#!/bin/sh
+# Checks every commit about to be published, including those made without the other hooks.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+command -v gitleaks >/dev/null 2>&1 || {
+  echo 'gitleaks 8.30 or newer is required on PATH' >&2
+  exit 1
+}
+zero=0000000000000000000000000000000000000000
+while read -r _ local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue
+  range="$local_sha"
+  [ "$remote_sha" = "$zero" ] || range="$remote_sha..$local_sha"
+  BRANCH_NAME="$remote_ref" node scripts/public-rules.mjs --all --range "$range"
+  gitleaks git --redact --no-banner --log-opts="$range"
+done

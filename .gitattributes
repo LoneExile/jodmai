@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# Mail samples are bytes: line ends and legacy charsets must survive a checkout.
+test/corpus/** -text
