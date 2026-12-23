@@ -6,4 +6,6 @@ command -v gitleaks >/dev/null 2>&1 || {
   echo 'gitleaks 8.30 or newer is required on PATH' >&2
   exit 1
 }
-gitleaks git --pre-commit --staged --redact --no-banner
+# `--text`: a `-diff` attribute must not turn a file into "Binary files differ".
+staged=$(git diff --cached --text --no-textconv --no-ext-diff -U0)
+printf '%s\n' "$staged" | sed -n 's/^+//p' | gitleaks stdin --redact --no-banner -c .gitleaks.toml

@@ -66,7 +66,7 @@ jobs:
             set -- "$head"
           fi
           node scripts/public-rules.mjs --all --range "$@"
-          gitleaks git --redact --no-banner --log-opts="-m $*"
+          gitleaks git --redact --no-banner --log-opts="--text --no-textconv --no-ext-diff -m $*"
           messages=$(git log --format=%B "$@")
           printf '%s\n' "$messages" "$PR_TITLE" "$PR_BODY" | gitleaks stdin --redact --no-banner -c .gitleaks.toml
 

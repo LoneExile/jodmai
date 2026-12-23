@@ -18,8 +18,8 @@ while read -r _ local_sha remote_ref remote_sha; do
     set -- "$@" "$remote_sha"
   fi
   BRANCH_NAME="$remote_ref" node scripts/public-rules.mjs --all --range "$@"
-  # `-m`: a merge commit shows no diff without it.
-  gitleaks git --redact --no-banner --log-opts="-m $*"
+  # `-m`: a merge commit shows no diff without it. `--text`: an attribute must not hide one.
+  gitleaks git --redact --no-banner --log-opts="--text --no-textconv --no-ext-diff -m $*"
   messages=$(git log --format=%B "$@")
   printf '%s\n' "$messages" | gitleaks stdin --redact --no-banner -c .gitleaks.toml
 done

@@ -352,6 +352,12 @@ describe('the hooks refuse a commit that breaks a rule', () => {
     refused(commit(), /leaks found/);
   });
 
+  it('a secret that an attribute would keep out of the diff', () => {
+    r.stage('.gitattributes', 'packages/** -diff\n');
+    r.stage('packages/core/src/key.ts', `export const key = \`${fakeKey}\`;\n`);
+    refused(commit(), /leaks found/);
+  });
+
   it('an author without a no-reply address', () => {
     r.stage('packages/core/src/a.ts', 'export const a = 1;\n');
     refused(commit('feat: change', ['--author', 'Someone <someone@example.com>']), /author/);
@@ -576,6 +582,12 @@ describe('pre-push and CI refuse history that skipped the commit hooks', () => {
     r.git('replace', '-d', private_);
     refused(pushed, /private/);
     refused(checked, /private/);
+  });
+
+  it('a secret behind an attribute that hides its diff', () => {
+    sneak('.gitattributes', '* binary\n');
+    sneak('packages/core/src/key.ts', `export const key = \`${fakeKey}\`;\n`);
+    refused(push(), /leaks found/);
   });
 
   it('a secret in a commit message', () => {
