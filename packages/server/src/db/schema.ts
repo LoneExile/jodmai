@@ -106,6 +106,10 @@ export interface DB {
     seen: Generated<boolean>;
     starred: Generated<boolean>;
     imported: Generated<boolean>;
+    verified: boolean;
+    newcomer: Generated<boolean>;
+    unreadable: Generated<boolean>;
+    topic: string;
     index_version: number;
     created_seq: number;
   };
@@ -121,6 +125,8 @@ export interface DB {
     dkim: Verdict;
     dmarc: Verdict;
     spam: Verdict | null;
+    folder: Generated<string | null>;
+    from_sent: Generated<boolean>;
     state: Generated<'pending' | 'indexed' | 'error'>;
     error: string | null;
     message_ref: string | null;

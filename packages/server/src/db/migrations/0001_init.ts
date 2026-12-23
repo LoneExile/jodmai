@@ -151,6 +151,14 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       seen boolean not null default false,
       starred boolean not null default false,
       imported boolean not null default false,
+      -- It passed the sender check, or is imported and exempt.
+      verified boolean not null,
+      -- Its sender takes no part in the thread it is in.
+      newcomer boolean not null default false,
+      -- The bytes could not be read: listed, and there to download.
+      unreadable boolean not null default false,
+      -- The subject without reply and forward marks.
+      topic text not null,
       index_version integer not null,
       created_seq bigint not null,
       unique (owner_id, fingerprint)
@@ -159,6 +167,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     create index messages_thread on messages (thread_id, received_at);
     create index messages_wire_id on messages (owner_id, wire_id);
     create index messages_message_id on messages (owner_id, message_id);
+    create index messages_refs on messages using gin (refs);
+    create index messages_replies on messages using gin (in_reply_to);
+    create index messages_topic on messages (owner_id, topic);
 
     create table deliveries (
       id uuid primary key default gen_random_uuid(),
@@ -172,6 +183,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       dkim text not null check (dkim in ('pass', 'fail', 'none', 'unknown')),
       dmarc text not null check (dmarc in ('pass', 'fail', 'none', 'unknown')),
       spam text check (spam in ('pass', 'fail', 'none', 'unknown')),
+      -- Null for mail that arrived; for imported mail, the folder it was found in.
+      folder text,
+      from_sent boolean not null default false,
       state text not null default 'pending' check (state in ('pending', 'indexed', 'error')),
       error text,
       message_ref uuid references messages on delete set null
@@ -196,9 +210,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       owner_id uuid not null references users on delete cascade,
       name text not null,
       color text,
-      system text check (system in ('inbox', 'junk', 'trash')),
-      unique (owner_id, name)
+      system text check (system in ('inbox', 'junk', 'trash'))
     );
+    create unique index labels_name on labels (owner_id, name) where system is null;
     create unique index labels_system on labels (owner_id, system) where system is not null;
 
     create table message_labels (

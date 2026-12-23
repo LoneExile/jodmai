@@ -1,0 +1,134 @@
+/**
+ * What is stored of a parsed message. Every field is the sender's to choose: nothing goes
+ * on that the database or one of its indexes would refuse, so no message can get stuck.
+ */
+import { addressKey } from '@jodmai/core/address';
+import { fingerprint } from '@jodmai/core/fingerprint';
+import { splitText, visibleText } from '@jodmai/core/quote';
+import { isAuthentic } from '@jodmai/core/sender';
+import { normalizeSubject } from '@jodmai/core/subject';
+import type { Addr, AuthVerdicts, ParsedMail } from '@jodmai/core/types';
+import type { ParticipantRole } from '../db/schema.ts';
+
+export const INDEX_VERSION = 1;
+
+/** What is known of a message besides its bytes. */
+export type Arrival = {
+  blob: string;
+  receivedAt: Date;
+  /** The verdicts that came with the delivery, apart from the message. */
+  auth: AuthVerdicts;
+  imported: boolean;
+  /** Found in the Sent folder of an import. */
+  fromSent: boolean;
+  unreadable: boolean;
+};
+
+const MAX_ID = 998;
+const MAX_ADDRESS = 320;
+const MAX_SUBJECT = 2000;
+const MAX_TOPIC = 500;
+const MAX_NAME = 200;
+const MAX_FIELD = 500;
+const MAX_DOMAIN = 253;
+const PREVIEW = 200;
+
+const cut = (value: string, max: number) => value.replaceAll('\0', '').slice(0, max).toWellFormed();
+const optional = (value: string | null | undefined, max: number) =>
+  value ? cut(value, max) : null;
+/** An id or address is kept whole or not at all: a shortened one would be another one. */
+const whole = (value: string, max: number) => value.length <= max && !value.includes('\0');
+const ids = (values: string[]) => values.filter((id) => whole(id, MAX_ID));
+const address = (value: Addr | null) => (value && whole(value.address, MAX_ADDRESS) ? value : null);
+
+/** Dates a mail can have been written on; anything else is nonsense. */
+const plausible = (date: Date | null) =>
+  date && date.getUTCFullYear() >= 1970 && date.getUTCFullYear() <= 9999 ? date : null;
+
+function participants(mail: ParsedMail) {
+  const roles: [ParticipantRole, (Addr | null)[]][] = [
+    ['from', [mail.from]],
+    ['to', mail.to],
+    ['cc', mail.cc],
+    ['bcc', mail.bcc],
+    ['reply-to', mail.replyTo],
+  ];
+  return roles.flatMap(([role, list]) =>
+    list
+      .flatMap((entry) => address(entry) ?? [])
+      .map((entry, position) => ({
+        role,
+        position,
+        address: cut(entry.address, MAX_ADDRESS),
+        address_key: cut(addressKey(entry.address), MAX_ADDRESS),
+        name: optional(entry.name, MAX_NAME),
+      })),
+  );
+}
+
+export async function prepare(
+  mail: ParsedMail,
+  arrival: Arrival,
+  mine: (address: string) => boolean,
+  now: Date,
+) {
+  const from = address(mail.from);
+  const read = mail.authResults;
+  const silent = read.spf === 'unknown' && read.dkim === 'unknown' && read.dmarc === 'unknown';
+  // The receiving server's header counts first; without one, what came with the delivery.
+  const auth = silent ? arrival.auth : read;
+  const date = plausible(mail.date);
+  const subject = cut(mail.subject, MAX_SUBJECT);
+  const text = mail.text.replaceAll('\0', '');
+  const split = splitText(text, subject);
+  const preview = visibleText(text, split).slice(0, 1000).replace(/\s+/g, ' ').trim();
+
+  const message = {
+    blob: arrival.blob,
+    // The owner sent it: a From line alone does not say so.
+    direction: arrival.fromSent && from && mine(from.address) ? ('out' as const) : ('in' as const),
+    // Copies of one message share this; what cannot be read is told apart by its bytes.
+    fingerprint: arrival.unreadable ? `raw:${arrival.blob}` : await fingerprint(mail),
+    wire_id: null,
+    message_id: mail.messageId && whole(mail.messageId, MAX_ID) ? mail.messageId : null,
+    in_reply_to: ids(mail.inReplyTo),
+    refs: ids(mail.references),
+    from_addr: from ? from.address : null,
+    from_name: optional(from?.name, MAX_NAME),
+    subject,
+    topic: cut(normalizeSubject(subject), MAX_TOPIC),
+    sent_at: date,
+    // Imported history arrived when it was written; no date puts it in the future.
+    received_at: !arrival.imported ? arrival.receivedAt : date && date < now ? date : now,
+    body_text: text.toWellFormed(),
+    preview: cut(preview, PREVIEW),
+    quote_start: split.quoteStart,
+    signature_start: split.signatureStart,
+    has_html: mail.html !== null,
+    has_layout: mail.html !== null && /<(table|style)\b/i.test(mail.html),
+    list_id: optional(mail.listId, MAX_FIELD),
+    list_post: optional(mail.listPost, MAX_FIELD),
+    list_unsubscribe: mail.listUnsubscribe,
+    precedence: optional(mail.precedence, MAX_FIELD),
+    auto_submitted: optional(mail.autoSubmitted, MAX_FIELD),
+    spf: auth.spf,
+    dkim: auth.dkim,
+    dmarc: auth.dmarc,
+    spf_domain: optional(auth.spfDomain, MAX_DOMAIN),
+    dkim_domains: (auth.dkimDomains ?? []).map((domain) => cut(domain, MAX_DOMAIN)),
+    // Imported mail is exempt from the sender check.
+    verified: arrival.imported || (from !== null && isAuthentic(auth, from.address)),
+    imported: arrival.imported,
+    unreadable: arrival.unreadable,
+    index_version: INDEX_VERSION,
+  };
+  const attachments = mail.parts.map((part) => ({
+    part_id: part.partId,
+    filename: cut(part.filename, MAX_FIELD),
+    content_type: cut(part.contentType, MAX_NAME),
+    size: part.size,
+    content_id: optional(part.contentId, MAX_ID),
+    inline: part.inline,
+  }));
+  return { message, participants: participants(mail), attachments };
+}

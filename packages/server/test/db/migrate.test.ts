@@ -121,6 +121,8 @@ describe('the schema', () => {
     spf: 'unknown' as const,
     dkim: 'unknown' as const,
     dmarc: 'unknown' as const,
+    verified: false,
+    topic: '',
     index_version: 1,
     created_seq: 1,
   });
