@@ -7,6 +7,15 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: ['packages/{core,providers}/test/**/*.test.ts'],
+          exclude: ['packages/core/test/complexity.test.ts'],
+        },
+      },
+      {
+        test: {
+          name: 'complexity',
+          include: ['packages/core/test/complexity.test.ts'],
+          // Timings: after the others, with the machine to itself.
+          sequence: { groupOrder: 1 },
         },
       },
       {

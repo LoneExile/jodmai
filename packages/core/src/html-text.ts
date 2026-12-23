@@ -9,16 +9,16 @@ const MAX_TEXT = 1_000_000;
 /** Deeper quoting keeps this many `>` marks. */
 const MAX_QUOTE_MARKS = 8;
 
-/** Their content is not text of the message. */
+/**
+ * Their content is not text of the message. A head is not listed: it is often left open,
+ * and what it may hold is skipped by name.
+ */
 const SKIPPED = new Set([
   'script',
   'style',
-  'head',
   'title',
   'template',
-  'noscript',
   'iframe',
-  'object',
   'svg',
   'math',
   'select',
@@ -95,14 +95,21 @@ function readTag(html: string, at: number): Tag | null {
   return { ...tag, end: html.length };
 }
 
-/** Where the content of a skipped element ends; a head also ends where a body starts. */
-function endOfSkipped(html: string, name: string, from: number): number {
-  const end = new RegExp(
-    name === 'head' ? '</head(?=[\\s/>])|<body(?=[\\s/>])' : `</${name}(?=[\\s/>])`,
-    'gi',
-  );
-  end.lastIndex = from;
-  return end.exec(html)?.index ?? html.length;
+/**
+ * Finds where the content of a skipped element ends. An element that is never closed
+ * hides nothing: the rest of a message must not vanish because one tag was left open.
+ */
+function skipper(html: string): (name: string, from: number) => number {
+  // Searched to the end once: asking again for every opening tag would be quadratic.
+  const unclosed = new Set<string>();
+  return (name, from) => {
+    if (unclosed.has(name)) return from;
+    const end = new RegExp(`</${name}(?=[\\s/>])`, 'gi');
+    end.lastIndex = from;
+    const found = end.exec(html);
+    if (!found) unclosed.add(name);
+    return found?.index ?? from;
+  };
 }
 
 /** Collects lines, each with the quote depth it was written at. */
@@ -110,12 +117,18 @@ class Lines {
   private readonly done: { depth: number; text: string }[] = [];
   private current = '';
   private currentDepth = 0;
+  /** Kept beside the line: asking the string would copy all of it each time. */
+  private spaced = false;
   private breaks = 0;
   private size = 0;
   depth = 0;
 
+  private get room(): number {
+    return Math.max(0, MAX_TEXT - this.size - this.current.length);
+  }
+
   get full(): boolean {
-    return this.size >= MAX_TEXT;
+    return this.room === 0;
   }
 
   /** Asks for 1 (new line) or 2 (blank line) before the next text. */
@@ -143,11 +156,17 @@ class Lines {
     this.breaks = 0;
   }
 
+  private append(text: string): void {
+    const kept = text.slice(0, this.room);
+    if (!kept) return;
+    this.current += kept;
+    this.spaced = kept.endsWith(' ');
+  }
+
   add(text: string): void {
     this.flush();
     if (!this.current) this.currentDepth = this.depth;
-    const joined = !this.current || this.current.endsWith(' ') ? text.replace(/^ +/, '') : text;
-    this.current += joined.slice(0, MAX_TEXT - this.size);
+    this.append(!this.current || this.spaced ? text.replace(/^ +/, '') : text);
   }
 
   /** Text as written, line ends and all. */
@@ -162,28 +181,48 @@ class Lines {
       }
       this.flush();
       if (!this.current) this.currentDepth = this.depth;
-      this.current += line.slice(0, MAX_TEXT - this.size);
+      this.append(line);
     }
   }
 
   space(): void {
-    if (this.current && this.breaks === 0 && !this.current.endsWith(' ')) this.current += ' ';
+    if (this.current && this.breaks === 0 && !this.spaced) this.append(' ');
   }
 
   toString(): string {
     if (this.current) this.push(this.currentDepth, this.current);
     this.current = '';
-    return this.done
-      .map(({ depth, text }) => '> '.repeat(Math.min(depth, MAX_QUOTE_MARKS)) + text.trimEnd())
-      .join('\n')
-      .replace(/^\n+|\n+$/g, '')
-      .slice(0, MAX_TEXT);
+    const written = this.done.map(
+      ({ depth, text }) => '> '.repeat(Math.min(depth, MAX_QUOTE_MARKS)) + text.trimEnd(),
+    );
+    const first = written.findIndex((line) => line !== '');
+    const last = written.findLastIndex((line) => line !== '');
+    return first < 0
+      ? ''
+      : written
+          .slice(first, last + 1)
+          .join('\n')
+          .slice(0, MAX_TEXT);
   }
+}
+
+/** More than a browser lays out quickly: such a body is not rendered. */
+const MAX_SHOWN = 5_000_000;
+const MAX_ELEMENTS = 30_000;
+
+export function tooComplexToShow(html: string): boolean {
+  if (html.length > MAX_SHOWN) return true;
+  const opening = /<[a-z]/gi;
+  for (let elements = 0; opening.test(html); ) {
+    if (++elements > MAX_ELEMENTS) return true;
+  }
+  return false;
 }
 
 /** Quoted blocks become `> ` lines. */
 export function htmlToText(html: string): string {
   const lines = new Lines();
+  const endOfSkipped = skipper(html);
   let preformatted = 0;
 
   const text = (raw: string) => {
@@ -212,8 +251,9 @@ export function htmlToText(html: string): string {
     }
     i = tag.end;
     const { name, closing } = tag;
-    if (!closing && SKIPPED.has(name)) {
-      i = endOfSkipped(html, name, i);
+    // `<svg/>` opens nothing.
+    if (!closing && SKIPPED.has(name) && html[tag.end - 2] !== '/') {
+      i = endOfSkipped(name, i);
       continue;
     }
     if (name === 'br') lines.lineBreak();

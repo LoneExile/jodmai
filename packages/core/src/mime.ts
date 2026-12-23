@@ -15,6 +15,11 @@ export class UnreadableMail extends Error {
   override name = 'UnreadableMail';
 }
 
+/** A message beyond what is read: kept as it is, and offered for download. */
+export class MailTooComplex extends UnreadableMail {
+  override name = 'MailTooComplex';
+}
+
 /** Far above any mail a person sends, far below what hurts the server. */
 const LIMITS = { maxNestingDepth: 100, maxPartCount: 2000, maxHeadersSize: 1024 * 1024 };
 const MAX_IDS = 100;
@@ -72,6 +77,13 @@ function isAttachedFile(node: Node): boolean {
   );
 }
 
+// postal-mime makes further parsers for forwarded messages, so the hook goes on the class.
+const hooks = PostalMime.prototype as unknown as Pick<Internals, 'isInlineTextNode'>;
+const inlineText = hooks.isInlineTextNode;
+hooks.isInlineTextNode = function (this: Internals, node: Node) {
+  return inlineText.call(this, node) && !isAttachedFile(node);
+};
+
 type Parsed = {
   email: Email;
   own: (type: 'plain' | 'html') => boolean;
@@ -89,8 +101,6 @@ function withoutLead(raw: Uint8Array): Uint8Array {
 async function read(raw: Uint8Array): Promise<Parsed> {
   const parser = new PostalMime(LIMITS);
   const internals = parser as unknown as Internals;
-  const inline = internals.isInlineTextNode.bind(parser);
-  internals.isInlineTextNode = (node) => inline(node) && !isAttachedFile(node);
   const email = await parser.parse(raw);
   const named = email.headerLines.some(({ line }) => /^[\x21-\x39\x3b-\x7e]+[ \t]*:/.test(line));
   if (!named) throw new UnreadableMail('the message has no headers');
@@ -121,6 +131,11 @@ async function readable<T>(work: () => Promise<T>): Promise<T> {
     return await work();
   } catch (cause) {
     if (cause instanceof UnreadableMail) throw cause;
+    // postal-mime's limits (`EMAX…`), and running out of stack or string length.
+    const { code } = cause as { code?: string };
+    if (code?.startsWith('EMAX') || cause instanceof RangeError) {
+      throw new MailTooComplex('the message is too complex to read', { cause });
+    }
     throw new UnreadableMail('the message cannot be read', { cause });
   }
 }
@@ -150,10 +165,13 @@ function messageIds(value: string | undefined): string[] {
 
 /** The value of one parameter of a structured header, as written. */
 function parameter(header: string, name: string): string | undefined {
-  const found = new RegExp(`;\\s*${name}\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^;\\s]+))`, 'i').exec(
-    header,
-  );
-  return found?.[1] ?? found?.[2];
+  // The name first, its value once: an unfinished quote must not be read from each name.
+  const opening = new RegExp(`;\\s*${name}\\s*=\\s*`, 'i').exec(header);
+  if (!opening) return undefined;
+  const value = header.slice(opening.index + opening[0].length);
+  return value.startsWith('"')
+    ? /^"((?:[^"\\]|\\.)*)"/.exec(value)?.[1]
+    : /^[^;\s]+/.exec(value)?.[0];
 }
 
 /** postal-mime decodes each word of a name by itself, which breaks a cut character. */
@@ -185,7 +203,8 @@ function fileName(attachment: Attachment, node: Node | undefined): string {
     .split(/[/\\]/)
     .at(-1)
     ?.replace(RESERVED_IN_NAMES, '_')
-    .replace(/^[.\s]+|[.\s]+$/g, '');
+    // The lookbehind: without it a run of dots is read again from each of them.
+    .replace(/^[.\s]+|(?<![.\s])[.\s]+$/g, '');
   if (!base) return DEFAULT_NAMES.get(attachment.mimeType) ?? 'attachment';
   if (new TextEncoder().encode(base).length <= MAX_NAME_BYTES) return base;
   const extension = /\.[^.]{1,16}$/.exec(base)?.[0] ?? '';
@@ -321,6 +340,28 @@ export async function parseMail(
   opts: { trustedAuthServId?: string } = {},
 ): Promise<ParsedMail> {
   return readable(() => parse(withoutLead(raw), opts.trustedAuthServId));
+}
+
+/** As much of a header block as is read when the rest of a message cannot be. */
+const MAX_LONE_HEADERS = 64 * 1024;
+
+/** What the header block alone says, to list a message whose body cannot be read. */
+export async function parseHeaders(
+  raw: Uint8Array,
+  opts: { trustedAuthServId?: string } = {},
+): Promise<ParsedMail> {
+  const start = withoutLead(raw).subarray(0, MAX_LONE_HEADERS);
+  let end = start.indexOf(10);
+  // Up to the first blank line, or the last whole line that fits.
+  while (end >= 0) {
+    const next = start.indexOf(10, end + 1);
+    if (next < 0 || next - end === 1 || (next - end === 2 && start[end + 1] === 13)) break;
+    end = next;
+  }
+  const block = new Uint8Array(end + 2);
+  block.set(start.subarray(0, end + 1));
+  block[end + 1] = 10;
+  return parseMail(block, opts);
 }
 
 /** The decoded bytes of one attachment, addressed by the `partId` `parseMail` gave it. */

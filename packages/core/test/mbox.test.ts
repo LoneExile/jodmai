@@ -52,6 +52,11 @@ describe('splitMbox', () => {
 });
 
 describe('splitMbox on hostile archives', () => {
+  it('keeps a last line of one byte', async () => {
+    expect(await split('From x\nSubject: s\n\nlast line\n}')).toEqual([
+      'Subject: s\n\nlast line\n}',
+    ]);
+  });
   it('keeps memory in proportion for millions of short lines', async () => {
     const source = Buffer.concat([
       Buffer.from('From x 2026\nSubject: s\n\n'),

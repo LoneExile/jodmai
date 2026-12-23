@@ -1,0 +1,174 @@
+/**
+ * No parser may take clearly more than linear time, whatever a mail holds. Every entry
+ * point reads inputs made of one fragment repeated, growing 2, 4 and 8 times.
+ */
+import { addressKey, parseAddress } from '@jodmai/core/address';
+import { htmlToText } from '@jodmai/core/html-text';
+import { splitMbox } from '@jodmai/core/mbox';
+import { parseMail, readPart } from '@jodmai/core/mime';
+import { describe, expect, it } from 'vitest';
+
+/** Characters and short sequences that steer parsers, alone and as openers without an end. */
+const FRAGMENTS = [
+  ...[' ', '.', ',', ';', ':', '=', '<', '>', '"', "'", '\\', '(', ')', '[', ']', '@', '-', '_'],
+  ...['*', '&', '#', '%', '/', '!', '|', '?', '\t', 'a', 'é', 'ก', '\u202e', '\u200b', '\0'],
+  ...['. ', 'a ', 'a.', '--', '\r', '\n', '\r\n\r\n', '&#', '&amp', '=?', '?=', '=2E', 'x='],
+  ...['=?utf-8?q?a?= ', '=?utf-8?b?', 'a@', '@ก.', 'xn--', '<a@b>', '<a@b> ', '; a=', ';name="'],
+  ...['filename*0=', ';filename*0*=', ' (', '"\\', '<a>', '<i>a</i> ', '<1', '<!--', '<br>'],
+  ...['<pre>\n', '</', '<svg>', '<head>', '<template>', 'cid:', 'http://', '> ', '>From ', 'From '],
+  ...['smtp.mailfrom=', 'dkim=pass header.d=', 'spf=pass ', '\n ', '\n\n', 'On x wrote:\n'],
+  // Many different letters: what punycode and word tables slow down on.
+  Array.from({ length: 500 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join(''),
+];
+
+const BASE = 32 * 1024;
+const FACTORS = [1, 2, 4, 8];
+/** A single run over this is too slow at these sizes, whatever the growth. */
+const TOO_SLOW = 750;
+
+type Entry = {
+  /** Turns the repeated fragment into an argument of the entry point. */
+  build(filler: string): unknown;
+  run(input: never): unknown;
+};
+
+const encoder = new TextEncoder();
+const trusted = 'mx.cloudflare.net';
+const mail = (text: string) => encoder.encode(text);
+const read = async (raw: Uint8Array) => {
+  await parseMail(raw, { trustedAuthServId: trusted });
+};
+/** A header value may not hold a bare line end: each one becomes a folded line. */
+const folded = (value: string) => value.replace(/\r?\n|\r/g, '\r\n ');
+
+// Text follows every run: a pattern anchored at the end is retried from each place in one.
+const header = (name: string, before = '', after = ''): Entry => ({
+  build: (filler) => mail(`${name}: ${before}a${folded(filler)}z${after}\r\n\r\nbody\r\n`),
+  run: read,
+});
+const body = (headers: string, before = '', after = ''): Entry => ({
+  build: (filler) => mail(`From: a@example.com\r\n${headers}\r\n\r\n${before}a${filler}z${after}`),
+  run: read,
+});
+const mixed = 'Content-Type: multipart/mixed; boundary="m"';
+const attachmentName = (before: string, after: string): Entry => ({
+  build: (filler) =>
+    mail(
+      `${mixed}\r\n\r\n--m\r\nContent-Type: text/plain\r\n\r\nx\r\n--m\r\n` +
+        `Content-Disposition: attachment; filename=${before}a${folded(filler)}z${after}\r\n\r\nx\r\n--m--\r\n`,
+    ),
+  run: async (raw: Uint8Array) => {
+    await readPart(raw, '1');
+  },
+});
+
+async function* chunked(bytes: Uint8Array) {
+  for (let at = 0; at < bytes.length; at += 4096) yield bytes.subarray(at, at + 4096);
+}
+
+const ENTRIES: Record<string, Entry> = {
+  'the whole message': { build: (filler) => mail(filler), run: read },
+  'the Subject header': header('Subject'),
+  'the From header': header('From'),
+  'a quoted From name': header('From', '"', '" <a@example.com>'),
+  'the To header': header('To'),
+  'the References header': header('References'),
+  'the Message-ID header': header('Message-ID'),
+  'the Date header': header('Date'),
+  'the Authentication-Results header': header('Authentication-Results', `${trusted}; `),
+  'a domain in Authentication-Results': header(
+    'Authentication-Results',
+    `${trusted}; spf=pass smtp.mailfrom=a@x`,
+  ),
+  'the List-Id header': header('List-Id'),
+  'a Content-Type parameter': header('Content-Type', 'text/plain; charset='),
+  'many headers': {
+    build: (filler) => mail(`${filler.replace(/\n|$/g, '\nX: ')}\n\nx`),
+    run: read,
+  },
+  'an attachment name': attachmentName('', ''),
+  'a quoted attachment name': attachmentName('"a', 'b"'),
+  'a cut attachment name': attachmentName('"=?utf-8?q?=E0?=', '"'),
+  'a plain body': body('Content-Type: text/plain'),
+  'an HTML body': body('Content-Type: text/html'),
+  'a quoted-printable body': body('Content-Transfer-Encoding: quoted-printable'),
+  'a base64 body': body('Content-Transfer-Encoding: base64'),
+  'a flowed body': body('Content-Type: text/plain; format=flowed; delsp=yes'),
+  'the lines between boundaries': body(mixed, '--m\r\n\r\n', '\r\n--m--\r\n'),
+  'a multipart that never opens': body(mixed),
+  htmlToText: { build: (filler) => `a${filler}z`, run: (html: string) => htmlToText(html) },
+  'htmlToText in preformatted text': {
+    build: (filler) => `<pre>a${filler}z</pre>`,
+    run: (html: string) => htmlToText(html),
+  },
+  'htmlToText in an attribute': {
+    build: (filler) => `<a title="${filler}">x</a>`,
+    run: (html: string) => htmlToText(html),
+  },
+  addressKey: { build: (filler) => `a${filler}z`, run: (text: string) => addressKey(text) },
+  'addressKey of a domain': {
+    build: (filler) => `a@${filler}z`,
+    run: (text: string) => addressKey(text),
+  },
+  parseAddress: { build: (filler) => `a${filler}z`, run: (text: string) => parseAddress(text) },
+  'parseAddress in brackets': {
+    build: (filler) => `x <${filler}z@example.com>`,
+    run: (text: string) => parseAddress(text),
+  },
+  splitMbox: {
+    build: (filler) => mail(`From x\n${filler}`),
+    run: async (raw: Uint8Array) => {
+      for await (const message of splitMbox(chunked(raw))) message.at(0);
+    },
+  },
+};
+
+const repeated = (fragment: string, size: number) =>
+  fragment.repeat(Math.ceil(size / fragment.length));
+
+async function time(entry: Entry, input: unknown): Promise<number> {
+  const started = performance.now();
+  try {
+    await entry.run(input as never);
+  } catch {
+    // A refusal is an answer; how long it took still counts.
+  }
+  return performance.now() - started;
+}
+
+/** Null when the times grow about as the input does, else what was measured. */
+async function faster(entry: Entry, fragment: string, tries: number): Promise<string | null> {
+  const times: number[] = [];
+  for (const factor of FACTORS) {
+    const input = entry.build(repeated(fragment, BASE * factor));
+    let best = await time(entry, input);
+    for (let i = 1; i < tries && best < TOO_SLOW; i++) {
+      best = Math.min(best, await time(entry, input));
+    }
+    times.push(best);
+    if (best >= TOO_SLOW) break;
+  }
+  const last = times.at(-1) as number;
+  // Linear gives 8 at the end, quadratic 64. Short runs are mostly noise.
+  const grew =
+    times.length < FACTORS.length || (last > 100 && last > 24 * Math.max(times[0] as number, 2));
+  return grew
+    ? `${JSON.stringify(fragment)}: ${times.map((t) => `${Math.round(t)} ms`).join(', ')}`
+    : null;
+}
+
+describe('every parser entry point takes about linear time', () => {
+  it.each(Object.keys(ENTRIES))('%s', { timeout: 600_000 }, async (name) => {
+    const entry = ENTRIES[name] as Entry;
+    const slow: string[] = [];
+    for (const fragment of FRAGMENTS) {
+      // Measured again before it is believed: another process may have had the machine.
+      if ((await faster(entry, fragment, 1)) === null) continue;
+      const found = await faster(entry, fragment, 3);
+      if (found) slow.push(found);
+      // One or two show the fault; the rest would only take long.
+      if (slow.length === 3) break;
+    }
+    expect(slow).toEqual([]);
+  });
+});

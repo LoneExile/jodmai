@@ -22,7 +22,8 @@ const URL_SYNTAX = /[%/?#:@\\[\]\s]/;
 const NOT_ASCII = /[^\p{ASCII}]/u;
 
 function punycode(domain: string): string {
-  if (!NOT_ASCII.test(domain) || URL_SYNTAX.test(domain)) return domain;
+  // Longer than any domain name: encoding it would cost the square of its length.
+  if (domain.length > 253 || !NOT_ASCII.test(domain) || URL_SYNTAX.test(domain)) return domain;
   try {
     return new URL(`http://${domain}`).hostname;
   } catch {
@@ -35,6 +36,7 @@ export function addressKey(address: string): string {
   const text = address.trim().toLowerCase();
   const at = text.lastIndexOf('@');
   if (at < 0) return text;
-  const domain = punycode(text.slice(at + 1)).replace(/\.+$/, '');
+  // The lookbehind: without it a run of dots is read again from each of them.
+  const domain = punycode(text.slice(at + 1)).replace(/(?<!\.)\.+$/, '');
   return `${text.slice(0, at)}@${domain}`;
 }

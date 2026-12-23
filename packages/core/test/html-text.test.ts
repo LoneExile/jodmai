@@ -1,4 +1,4 @@
-import { htmlToText } from '@jodmai/core/html-text';
+import { htmlToText, tooComplexToShow } from '@jodmai/core/html-text';
 import { describe, expect, it } from 'vitest';
 
 describe('htmlToText', () => {
@@ -17,6 +17,38 @@ describe('htmlToText', () => {
   it('does not wrap long lines', () => {
     const line = 'word '.repeat(60).trim();
     expect(htmlToText(`<p>${line}</p>`)).toBe(line);
+  });
+});
+
+describe('tooComplexToShow', () => {
+  it('lets a long newsletter through and stops what would hang a page', () => {
+    expect(tooComplexToShow('<tr><td>cell</td></tr>'.repeat(5000))).toBe(false);
+    expect(tooComplexToShow(`<img src="data:image/png;base64,${'A'.repeat(3_000_000)}">`)).toBe(
+      false,
+    );
+    expect(tooComplexToShow('<b>'.repeat(30_001))).toBe(true);
+    expect(tooComplexToShow(' '.repeat(5_000_001))).toBe(true);
+  });
+});
+
+describe('htmlToText on elements left open', () => {
+  it.each([
+    ['<head><meta charset="utf-8"><div>Hello there</div>', 'Hello there'],
+    ['<p>Before</p><svg/><p>Your order</p>', 'Before\n\nYour order'],
+    ['<title/>Your order', 'Your order'],
+    ['<style/>Your order', 'Your order'],
+    ['<script />Your order', 'Your order'],
+    ['<p>Before</p><object data="x"><p>fallback words</p></object>', 'Before\n\nfallback words'],
+    ['<noscript>Shown in mail</noscript>', 'Shown in mail'],
+    ['one<svg><p>two</p>', 'one\n\ntwo'],
+    ['<html><head><title>no</title></head><body>yes</body></html>', 'yes'],
+  ])('loses nothing in %j', (html, text) => {
+    expect(htmlToText(html)).toBe(text);
+  });
+
+  it('caps the quote marks of very deep quoting', () => {
+    const out = htmlToText(`${'<blockquote>'.repeat(30)}deep`);
+    expect(out).toBe(`${'> '.repeat(8)}deep`);
   });
 });
 

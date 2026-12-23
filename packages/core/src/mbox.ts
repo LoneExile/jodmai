@@ -75,8 +75,9 @@ export async function* splitMbox(input: AsyncIterable<Uint8Array>): AsyncIterabl
         blank = 0;
         first = false;
       } else {
-        const empty =
-          end - start === 1 || (end - start === 2 && block[start] === 13) ? end - start : 0;
+        const ended =
+          newline >= 0 && (end - start === 1 || (end - start === 2 && block[start] === 13));
+        const empty = ended ? end - start : 0;
         if (!message && !empty) throw new Error('not an mbox file: it does not start with "From "');
         // `>From `, `>>From `, … lose one `>`.
         let quotes = start;

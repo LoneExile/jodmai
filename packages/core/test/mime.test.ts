@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
-import { parseMail, readPart, UnreadableMail } from '@jodmai/core/mime';
+import {
+  MailTooComplex,
+  parseHeaders,
+  parseMail,
+  readPart,
+  UnreadableMail,
+} from '@jodmai/core/mime';
 import type { Addr, ParsedMail } from '@jodmai/core/types';
 import { describe, expect, it } from 'vitest';
 import expected from '../../../test/corpus/expected.json' with { type: 'json' };
@@ -362,6 +368,55 @@ describe('sender verdicts belong to one result and to the sender shown', () => {
         from,
       ),
     ).toEqual(unknown);
+  });
+});
+
+describe('messages beyond the limits', () => {
+  it.each([
+    ['nesting', deeplyNested(200)],
+    ['the number of parts', manyParts(5000)],
+    ['the size of the headers', hugeHeaders(3 * 1024 * 1024)],
+  ])('are called too complex when it is %s', async (_what, raw) => {
+    await expect(parseMail(raw)).rejects.toBeInstanceOf(MailTooComplex);
+  });
+
+  it('are still listed by what their headers say', async () => {
+    const raw = text(
+      'From: Ann <ann@example.com>\nSubject: Deep\nDate: 1 Dec 2026 09:00 +0000\n\n',
+    );
+    const mail = await parseHeaders(Buffer.concat([raw, manyParts(5000)]));
+    expect(mail).toMatchObject({
+      subject: 'Deep',
+      from: { address: 'ann@example.com', name: 'Ann' },
+    });
+    expect(mail.text).toBe('');
+    expect(mail.parts).toEqual([]);
+    // Headers far past what is read are cut, not refused.
+    expect((await parseHeaders(hugeHeaders(3 * 1024 * 1024))).from?.address).toBe(
+      'big@example.com',
+    );
+    await expect(parseHeaders(new Uint8Array([1, 2, 3]))).rejects.toBeInstanceOf(UnreadableMail);
+  });
+});
+
+describe('forwarded messages', () => {
+  it('keep a named text file inside them a file', async () => {
+    const inner = [
+      'Content-Type: multipart/mixed; boundary="i"',
+      '',
+      '--i',
+      'Content-Type: text/plain',
+      '',
+      'forwarded words',
+      '--i',
+      'Content-Type: text/plain; name="notes.txt"',
+      '',
+      'notes',
+      '--i--',
+    ].join('\n');
+    const mail = await parseMail(text(`Content-Type: message/rfc822\n\n${inner}\n`));
+    expect(mail.text).toContain('forwarded words');
+    expect(mail.parts.map((p) => p.filename)).toEqual(['notes.txt']);
   });
 });
 
