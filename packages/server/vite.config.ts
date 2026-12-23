@@ -8,7 +8,13 @@ export default defineConfig({
     outDir: '../../dist',
     emptyOutDir: true,
     rolldownOptions: {
-      input: { server: 'src/main.ts', cli: 'src/cli.ts' },
+      // The reader thread is started from its own file, beside the others.
+      input: {
+        server: 'src/main.ts',
+        cli: 'src/cli.ts',
+        'reader-worker': 'src/mail/reader-worker.ts',
+      },
+      output: { chunkFileNames: 'chunk-[name]-[hash].js' },
       // An optional native driver that is never installed.
       external: ['pg-native'],
     },
