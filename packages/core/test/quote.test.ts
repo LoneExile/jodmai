@@ -1,7 +1,7 @@
 import { splitText, visibleText } from '@jodmai/core/quote';
 import { describe, expect, it } from 'vitest';
 
-const seen = (text: string) => visibleText(text, splitText(text));
+const seen = (text: string, subject = 'Re: Lunch') => visibleText(text, splitText(text, subject));
 
 describe('splitText', () => {
   it.each([
@@ -76,6 +76,18 @@ describe('splitText', () => {
   ])('leaves %s in view', (_what, text) => {
     expect(splitText(text).quoteStart).toBeNull();
     expect(seen(text)).toContain(text.trimEnd().split('\n').at(-1) as string);
+  });
+
+  // Some mail programs copy the same header block into a reply and into a forward.
+  it('folds a header block only in a reply', () => {
+    const text =
+      'FYI\n\nFrom: Ann <ann@example.com>\nSent: Tuesday\nTo: me@example.org\nSubject: Lunch\n\nLunch?\n';
+    for (const subject of ['', 'Lunch', '[team] FW: Lunch', 'TR: Lunch', 'WG: Lunch']) {
+      expect(splitText(text, subject).quoteStart, subject).toBeNull();
+    }
+    for (const subject of ['Re: Lunch', '[team] RE: Lunch', 'ตอบกลับ: Lunch', 'AW: Lunch']) {
+      expect(splitText(text, subject).quoteStart, subject).toBe(text.indexOf('From:'));
+    }
   });
 
   it('folds nothing of a message forwarded by its subject', () => {

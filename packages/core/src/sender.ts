@@ -39,6 +39,13 @@ export function hasFailed(auth: AuthVerdicts, fromAddress: string): boolean {
 }
 
 const BETWEEN_WORDS = /[\s<>()[\]{}"',;:]+/;
+/** The end of a domain name, which no number or time of day has. */
+const ENDING = /^(xn--[a-z\d-]+|[\p{L}\p{M}]{2,})$/iu;
+const LETTER = /\p{L}/u;
+/** With space on both sides "@" also means "at": then only usual endings make an address. */
+const USUAL_ENDINGS = new Set(
+  'com net org edu gov info biz co io th uk us de fr jp cn au in sg ru example test'.split(' '),
+);
 
 /** The mailbox without its plus tag: `support+t1@` is `support@`. */
 const untagged = (address: string): string => {
@@ -50,11 +57,11 @@ const untagged = (address: string): string => {
 
 function namesAnotherAddress(name: string, address: string): boolean {
   const own = untagged(address);
+  // A full-width @ reads as one, and so does an ideographic full stop.
+  const plain = name.normalize('NFKC').replaceAll('\u3002', '.');
+  const apart = /\s@\s/.test(plain);
   return (
-    name
-      // A full-width @ reads as one, and so does an ideographic full stop.
-      .normalize('NFKC')
-      .replaceAll('\u3002', '.')
+    plain
       // "boss @ bank .example" is read as an address too. The lookbehinds keep a long run
       // of spaces from being tried from each of its places.
       .replace(/(?<!\s)\s*@\s*/g, '@')
@@ -63,8 +70,17 @@ function namesAnotherAddress(name: string, address: string): boolean {
       .split(BETWEEN_WORDS)
       .some((word) => {
         const at = word.indexOf('@');
-        const written = at > 0 && at === word.lastIndexOf('@') && word.indexOf('.', at + 2) > 0;
-        return written && untagged(word) !== own;
+        if (at <= 0 || at !== word.lastIndexOf('@')) return false;
+        const labels = word.slice(at + 1).split('.');
+        // A sentence may end right after the address.
+        while (labels.at(-1) === '') labels.pop();
+        const ending = labels.at(-1) ?? '';
+        return (
+          ENDING.test(ending) &&
+          LETTER.test(labels.at(-2) ?? '') &&
+          (!apart || USUAL_ENDINGS.has(ending.toLowerCase())) &&
+          untagged(word) !== own
+        );
       })
   );
 }

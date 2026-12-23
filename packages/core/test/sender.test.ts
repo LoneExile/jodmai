@@ -123,6 +123,9 @@ describe('impersonationSigns', () => {
     '"คุณ a@example.com" <a@example.com>',
     '"คุณสมชาย ใจดี" <somchai@example.com>',
     '"Ann @ Home" <ann@example.com>',
+    '"Dinner @ 7.30" <ann@example.com>',
+    '"Sale @ 9.am" <ann@example.com>',
+    '"Tech Talks @ Node.js" <ann@example.com>',
   ])('does not suspect the name in %s', async (header) => {
     expect(await signs(header)).toEqual([]);
   });

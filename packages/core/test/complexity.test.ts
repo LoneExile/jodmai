@@ -9,7 +9,7 @@ import { parseMail, readPart } from '@jodmai/core/mime';
 import { splitText, visibleText } from '@jodmai/core/quote';
 import { hasFailed, impersonationSigns, isAuthentic, senderCategory } from '@jodmai/core/sender';
 import { normalizeSubject } from '@jodmai/core/subject';
-import { threadDecision } from '@jodmai/core/thread';
+import { threadMail } from '@jodmai/core/thread';
 import { describe, expect, it } from 'vitest';
 
 /** Characters and short sequences that steer parsers, alone and as openers without an end. */
@@ -125,7 +125,7 @@ const ENTRIES: Record<string, Entry> = {
   },
   'splitText and visibleText': {
     build: (filler) => `a\n${filler}z`,
-    run: (text: string) => visibleText(text, splitText(text)),
+    run: (text: string) => visibleText(text, splitText(text, 'Re: x')),
   },
   impersonationSigns: {
     build: (filler) => ({ from: { address: `a@a${filler}z.example`, name: `a${filler}z` } }),
@@ -147,20 +147,35 @@ const ENTRIES: Record<string, Entry> = {
       });
     },
   },
-  threadDecision: {
+  // Many mails, everyone in them new: replies by headers, by subject, and to a shared id.
+  threadMail: {
+    build: (filler) =>
+      Array.from({ length: Math.ceil(filler.length / 16) }, (_, i) => ({
+        key: String(i).padStart(8, '0'),
+        ids: [i % 5 === 0 ? 'shared' : String(i)],
+        cites: i % 7 === 0 ? [] : [i % 3 === 0 ? 'shared' : String(i - 1)],
+        from: `p${i}@x.example`,
+        recipients: [`p${i + 1}@x.example`],
+        own: i % 11 === 0,
+        failed: false,
+        subject: 'Re: a',
+        at: new Date(i * 1000),
+      })),
+    run: (mail: never) => threadMail(mail),
+  },
+  'threadMail on one mail': {
     build: (filler) => ({
+      key: 'k',
+      ids: [filler],
+      cites: [filler],
       from: `a${filler}z@b.example`,
       recipients: filler.split(''),
-      own: true,
-      unverified: false,
+      own: false,
+      failed: false,
       subject: `Re: a${filler}z`,
       at: new Date(0),
     }),
-    run: (message: never) =>
-      threadDecision(message, {
-        byRef: [],
-        bySubject: [{ threadId: 't', lastAt: new Date(0), participants: ['nobody@example.com'] }],
-      }),
+    run: (mail: never) => threadMail([mail]),
   },
   splitMbox: {
     build: (filler) => mail(`From x\n${filler}`),

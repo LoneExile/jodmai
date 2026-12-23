@@ -3,7 +3,7 @@
  * shown, never what is stored. Folding too little is untidy, folding too much hides mail:
  * doubt means "not a quote", and what is forwarded is never folded.
  */
-import { isForward } from './subject.ts';
+import { isForward, isReply } from './subject.ts';
 
 export type TextSplit = { quoteStart: number | null; signatureStart: number | null };
 
@@ -92,7 +92,8 @@ export function splitText(text: string, subject = ''): TextSplit {
   if (isForward(subject)) return WHOLE;
   const all = lines(text);
   const forward = all.findIndex((line) => is(FORWARD, line));
-  const header = headerQuote(all, forward < 0 ? all.length : forward);
+  // Mail programs write the same header block over a reply and over a forward.
+  const header = isReply(subject) ? headerQuote(all, forward < 0 ? all.length : forward) : -1;
   // Inside quoted history a forward mark is just part of that history.
   if (forward >= 0 && header < 0) return WHOLE;
   const region = header < 0 ? all.length : header;
