@@ -28,22 +28,10 @@ jobs:
           echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum -c -
           tar -xzf gitleaks.tar.gz gitleaks
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Require the list of private strings
-        env:
-          PRIVATE_PATTERNS: ${{ secrets.PRIVATE_PATTERNS }}
-          FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-        run: |
-          if [ -z "$PRIVATE_PATTERNS" ] && [ "$FROM_FORK" != true ]; then
-            echo 'the PRIVATE_PATTERNS secret is not set' >&2
-            exit 1
-          fi
-          # The list arrives in the environment, never as a file.
-          git config jodmai.privatePatterns none
       - name: Test the checker
         run: node --test "scripts/*.test.mjs"
       - name: Public rules and secrets
         env:
-          PRIVATE_PATTERNS: ${{ secrets.PRIVATE_PATTERNS }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           BRANCH_NAME: ${{ github.head_ref || github.ref_name }}

@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 top=$(git rev-parse --show-toplevel)
+node "$top/scripts/private-strings.mjs" --message "$1"
 node "$top/scripts/public-rules.mjs" --message "$1"
 command -v gitleaks >/dev/null 2>&1 || {
   echo 'gitleaks 8.30 or newer is required on PATH' >&2

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Refuses what must never be published. Run by the git hooks and by CI.
+ * Refuses what has no place in the public repository. Run by the git hooks and by CI.
  *
  *   node scripts/public-rules.mjs [--staged|--all] [--message FILE] [--range REV...]
  *
@@ -10,10 +10,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-/** @typedef {{ path: string, line: number, rule: 'file'|'email'|'host'|'private'|'author', pattern?: number }} Finding */
+/** @typedef {{ path: string, line: number, rule: 'file'|'email'|'host'|'path'|'private'|'author', pattern?: number }} Finding */
 
 const MINIMUM_NODE = [26, 13];
-const LIST_KEY = 'jodmai.privatePatterns';
 
 /** An older Node may lack what the checks rely on, and pass what it did not look at. */
 export function tooOld(version) {
@@ -45,6 +44,7 @@ const FILES = new Set([
   '.github/workflows/release.yml',
   'scripts/public-rules.mjs',
   'scripts/public-rules.test.mjs',
+  'scripts/private-strings.mjs',
   'scripts/allowed-hosts.txt',
 ]);
 
@@ -75,6 +75,9 @@ const LOCAL_IPV4 =
 const LOCAL_IPV6 = /^\[(::|f[cd]|fe[89ab]|2001:db8:)/;
 const NOREPLY = /^(\d+\+)?[\w-]+(\[bot\])?@users\.noreply\.github\.com$/i;
 const GITHUB_ITSELF = 'noreply@github.com';
+/** A home directory names a person or a machine. Those of images and CI runners do not. */
+const HOME_PATH =
+  /(?:\/home\/|\/Users\/|\b[A-Za-z]:\\Users\\)(?!(?:node|runner|user)\b)[\p{L}\p{N}_]/u;
 /** `git commit -v` cuts the message here; a line like the first alone is kept. */
 const SCISSORS = /^# -+ >8 -+\r?\n# Do not modify or remove the line above\./m;
 
@@ -120,7 +123,8 @@ export function checkTree(paths) {
 }
 
 /** One spelling for text that only looks different: full width, joiners, mark order. */
-const fold = (text) => text.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+export const fold = (text) =>
+  text.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '');
 
 /** @param {string} path @param {string} text @param {RegExp[]} patterns @returns {Finding[]} */
 export function checkText(path, text, patterns) {
@@ -132,31 +136,14 @@ export function checkText(path, text, patterns) {
     const lines = folded === line ? [line] : [line, folded];
     if (published && lines.some(foreignAddress)) found.push({ ...at, rule: 'email' });
     if (published && lines.some(foreignHost)) found.push({ ...at, rule: 'host' });
+    if (published && lines.some((text) => HOME_PATH.test(text)))
+      found.push({ ...at, rule: 'path' });
     const hit = patterns.findIndex(
       (pattern) => pattern.test(line) || (pattern.folded ?? pattern).test(folded),
     );
     if (hit >= 0) found.push({ ...at, rule: 'private', pattern: patterns[hit].line ?? hit + 1 });
   }
   return found;
-}
-
-/** One regular expression per line; `#` lines and blank lines are ignored. */
-export function loadPatterns(text) {
-  return text.split(/\r?\n/).flatMap((raw, index) => {
-    const source = raw.trim();
-    if (!source || source.startsWith('#')) return [];
-    const line = index + 1;
-    // A comment after a pattern would be part of it, and it would never match.
-    if (/\s#(\s|$)/.test(source))
-      throw new Error(`comment after a private pattern at line ${line}`);
-    try {
-      const pattern = new RegExp(source, 'iu');
-      return [Object.assign(pattern, { line, folded: new RegExp(fold(source), 'iu') })];
-    } catch {
-      // The engine's message would repeat the private pattern.
-      throw new Error(`invalid private pattern at line ${line}`);
-    }
-  });
 }
 
 const git = (args, input) => execFileSync('git', args, { input, maxBuffer: 1 << 28 });
@@ -170,28 +157,6 @@ function optional(...args) {
   } catch {
     return '';
   }
-}
-
-function privatePatterns() {
-  const fromEnv = process.env.PRIVATE_PATTERNS;
-  const file = optional('config', '--type=path', '--get', LIST_KEY);
-  const fix = `run: git config ${LIST_KEY} <file with one pattern per line>\nor, if you keep no such list: git config ${LIST_KEY} none`;
-  if (!fromEnv && !file) throw new Error(`the list of private strings is not set\n${fix}`);
-  const patterns = fromEnv ? loadPatterns(fromEnv) : [];
-  if (file && file !== 'none') {
-    let text;
-    try {
-      text = readFileSync(file, 'utf8');
-    } catch {
-      throw new Error(`the list of private strings named by ${LIST_KEY} cannot be read\n${fix}`);
-    }
-    patterns.push(...loadPatterns(text));
-  }
-  if (patterns.length === 0 && (fromEnv || file !== 'none')) {
-    throw new Error(`the list of private strings holds no pattern\n${fix}`);
-  }
-  if (fromEnv) console.error(`public rules: ${patterns.length} private patterns loaded`);
-  return patterns;
 }
 
 /** `:100644 100644 <old> <new> M\0path\0` records of `diff --raw -z`. */
@@ -365,7 +330,11 @@ function checkMessage(file, patterns) {
 
 const USAGE = 'usage: public-rules.mjs [--staged|--all] [--message FILE] [--range REV...]';
 
-function run(args) {
+/**
+ * Every finding for the given command line. `patterns` are further strings to refuse.
+ * @returns {Finding[]}
+ */
+export function scan(args, patterns = []) {
   // A replace ref shows the checker other bytes than the ones git pushes.
   process.env.GIT_NO_REPLACE_OBJECTS = '1';
   const options = { entries: null, range: null, message: null };
@@ -379,7 +348,6 @@ function run(args) {
     } else throw new Error(USAGE);
   }
   if (!options.entries && !options.range && !options.message) throw new Error(USAGE);
-  const patterns = privatePatterns();
   const { BRANCH_NAME, PR_TITLE, PR_BODY } = process.env;
   const branch = BRANCH_NAME || optional('symbolic-ref', '--short', '-q', 'HEAD');
   const found = [
@@ -393,8 +361,11 @@ function run(args) {
   return found;
 }
 
-// `false` only when imported: where `import.meta.main` does not exist, check anyway.
-if (import.meta.main !== false) {
+/**
+ * Runs a check as a command. Whatever goes wrong, the answer is "refused".
+ * @param {string} label @param {(args: string[]) => Finding[]} check
+ */
+export function command(label, check) {
   try {
     if (tooOld(process.versions.node)) {
       throw new Error(
@@ -402,16 +373,19 @@ if (import.meta.main !== false) {
       );
     }
     const lines = new Set(
-      run(process.argv.slice(2)).map(
+      check(process.argv.slice(2)).map(
         (f) => `${f.path}:${f.line} ${f.rule}${f.pattern ? ` (pattern ${f.pattern})` : ''}`,
       ),
     );
     if (lines.size > 0) {
-      console.error([...lines, `public rules: refused, ${lines.size} finding(s)`].join('\n'));
+      console.error([...lines, `${label}: refused, ${lines.size} finding(s)`].join('\n'));
       process.exitCode = 1;
     }
   } catch (error) {
-    console.error(`public rules: ${error.message}`);
+    console.error(`${label}: ${error.message}`);
     process.exitCode = 1;
   }
 }
+
+// `false` only when imported: where `import.meta.main` does not exist, check anyway.
+if (import.meta.main !== false) command('public rules', scan);

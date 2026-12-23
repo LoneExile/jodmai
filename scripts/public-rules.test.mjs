@@ -15,7 +15,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, afterEach, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkText, checkTree, loadPatterns, tooOld } from './public-rules.mjs';
+import { loadPatterns } from './private-strings.mjs';
+import { checkText, checkTree, tooOld } from './public-rules.mjs';
 
 // Every string that must be refused is assembled here at run time, so that this
 // file passes the checks it tests.
@@ -125,6 +126,19 @@ describe('checkText', () => {
     assert.deepEqual(checkText('a.ts', text, none), []);
   });
 
+  it('refuses a path into a home directory, but not those of images and runners', () => {
+    const under = (root, name) => ['', root, name, 'code/x.ts'].join('/');
+    for (const path of [
+      under('home', 'somebody'),
+      under('Users', 'Somebody'),
+      'C:\\Users\\Ann\\x',
+    ]) {
+      assert.deepEqual(rules(checkText('a.ts', `see ${path}`, none)), ['path'], path);
+    }
+    const fine = `${under('home', 'node')} ${under('home', 'runner')} /home/\${name} /homepage`;
+    assert.deepEqual(checkText('a.ts', fine, none), []);
+  });
+
   it('refuses a private string, ignoring case, and says which pattern', () => {
     const patterns = loadPatterns('# comment\n\nzebra[- ]internal\n');
     const found = checkText('a.ts', `x\ny ZEBRA ${'Internal'} z`, patterns);
@@ -185,10 +199,7 @@ const me = '1+tester@users.noreply.github.com';
 function cleanEnv(extra = {}) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (
-      key.startsWith('GIT_') ||
-      ['PRIVATE_PATTERNS', 'BRANCH_NAME', 'PR_TITLE', 'PR_BODY'].includes(key)
-    ) {
+    if (key.startsWith('GIT_') || ['BRANCH_NAME', 'PR_TITLE', 'PR_BODY'].includes(key)) {
       delete env[key];
     }
   }
@@ -205,6 +216,7 @@ function scratchRepo() {
   const copied = [
     'scripts/public-rules.mjs',
     'scripts/allowed-hosts.txt',
+    'scripts/private-strings.mjs',
     '.githooks/pre-commit',
     '.githooks/commit-msg',
     '.githooks/pre-push',
@@ -496,8 +508,9 @@ describe('pre-push and CI refuse history that skipped the commit hooks', () => {
     sneak('packages/core/src/a.ts', 'export const a = 1;\n');
   };
   const push = () => r.run('git', ['push', 'origin', 'HEAD:refs/heads/main', '--force']);
-  const ci = (env) =>
-    r.run('node', ['scripts/public-rules.mjs', '--all', '--range', `${r.start}..HEAD`], env);
+  const everything = () => ['--all', '--range', `${r.start}..HEAD`];
+  const ci = (env) => r.run('node', ['scripts/public-rules.mjs', ...everything()], env);
+  const listed = (env) => r.run('node', ['scripts/private-strings.mjs', ...everything()], env);
   const refused = (result, expected) => {
     assert.notEqual(result.status, 0, result.out);
     assert.match(result.out, expected);
@@ -578,7 +591,7 @@ describe('pre-push and CI refuse history that skipped the commit hooks', () => {
     r.write('clean.txt', 'export const a = 1;\n');
     const clean = r.git('hash-object', '-w', 'clean.txt');
     r.git('replace', private_, clean);
-    const [pushed, checked] = [push(), ci()];
+    const [pushed, checked] = [push(), listed()];
     r.git('replace', '-d', private_);
     refused(pushed, /private/);
     refused(checked, /private/);
@@ -646,7 +659,7 @@ describe('pre-push and CI refuse history that skipped the commit hooks', () => {
     r.stage('packages/core/src/a.ts', 'export const a = 1;\n');
     r.git('commit', '-q', '--no-verify', '-m', `feat: ${privateWord}`);
     refused(push(), /private/);
-    refused(ci(), /private/);
+    refused(listed(), /private/);
   });
 
   it('a private branch or tag name', () => {
@@ -656,17 +669,21 @@ describe('pre-push and CI refuse history that skipped the commit hooks', () => {
     r.git('tag', '-d', 'v0.0.1');
   });
 
-  it('a pull request title, body or branch name in CI', () => {
+  it('a pull request title, body or branch name', () => {
     sneak('packages/core/src/a.ts', 'export const a = 1;\n');
-    refused(ci({ PR_TITLE: `about ${privateWord}` }), /pull request title:1 private/);
+    refused(listed({ PR_TITLE: `about ${privateWord}` }), /pull request title:1 private/);
     refused(ci({ PR_BODY: `line\n${personalAddress}` }), /pull request body:2 email/);
-    refused(ci({ BRANCH_NAME: privateWord }), /branch name:1 private/);
-    const clean = ci({ PR_TITLE: 'feat: add', PR_BODY: '', BRANCH_NAME: 'feat/add' });
-    assert.equal(clean.status, 0, clean.out);
+    refused(listed({ BRANCH_NAME: privateWord }), /branch name:1 private/);
+    const clean = { PR_TITLE: 'feat: add', PR_BODY: '', BRANCH_NAME: 'feat/add' };
+    for (const step of [ci, listed]) assert.equal(step(clean).status, 0);
   });
 
-  it('CI reads the list from PRIVATE_PATTERNS', () => {
-    sneak('packages/core/src/a.ts', `// ${['other', 'secret'].join(' ')}\n`);
-    refused(ci({ PRIVATE_PATTERNS: 'other secret' }), /private/);
+  it('runs the public rules without any list, and the further step not without one', () => {
+    sneak('packages/core/src/a.ts', `// ${privateWord}\n`);
+    r.git('config', '--unset', 'jodmai.privatePatterns');
+    // A fresh public clone, or a contributor's: nothing to configure.
+    const open = ci();
+    assert.equal(open.status, 0, open.out);
+    refused(listed(), /not set/);
   });
 });

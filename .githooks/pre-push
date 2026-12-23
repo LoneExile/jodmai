@@ -17,6 +17,7 @@ while read -r _ local_sha remote_ref remote_sha; do
   if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
     set -- "$@" "$remote_sha"
   fi
+  BRANCH_NAME="$remote_ref" node scripts/private-strings.mjs --all --range "$@"
   BRANCH_NAME="$remote_ref" node scripts/public-rules.mjs --all --range "$@"
   # `-m`: a merge commit shows no diff without it. `--text`: an attribute must not hide one.
   gitleaks git --redact --no-banner --log-opts="--text --no-textconv --no-ext-diff -m $*"
