@@ -18,9 +18,11 @@ export class UnreadableMail extends Error {
 /** Far above any mail a person sends, far below what hurts the server. */
 const LIMITS = { maxNestingDepth: 100, maxPartCount: 2000, maxHeadersSize: 1024 * 1024 };
 const MAX_IDS = 100;
+const MAX_ADDRESSES = 1000;
+const MAX_TEXT = 1_000_000;
+const MAX_NAME_BYTES = 200;
 /** Text shown for a multipart message whose boundaries never match. */
 const MAX_LOST_BODY = 100_000;
-const MAX_NAME = 200;
 const DEFAULT_NAMES = new Map([
   ['message/rfc822', 'message.eml'],
   ['message/delivery-status', 'delivery-status.txt'],
@@ -28,6 +30,9 @@ const DEFAULT_NAMES = new Map([
 ]);
 // Control characters, and the ones that reorder text so that it reads as something else.
 const HIDDEN = /[\p{Cc}\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu;
+/** Characters a file system gives another meaning. */
+const RESERVED_IN_NAMES = /[<>:"|?*]/g;
 
 const visible = (value: string): string =>
   value
@@ -37,25 +42,87 @@ const visible = (value: string): string =>
 /** Bodies keep their line breaks; NUL cannot be stored. */
 const body = (value: string): string => value.replaceAll('\0', '').replace(/\r\n?/g, '\n');
 
-type Parsed = { email: Email; own: (type: 'plain' | 'html') => boolean };
-type TextMap = Map<unknown, Partial<Record<'plain' | 'html', { type: string }[]>>>;
+/** postal-mime's part tree and the hooks it offers no public name for (pinned version). */
+type Node = {
+  parentNode?: Node;
+  childNodes: Node[];
+  contentType: {
+    value: string;
+    multipart: string | false;
+    parsed: { params: Record<string, string> };
+  };
+  contentDisposition: { value: string; parsed: { params: Record<string, string> } };
+  content: ArrayBuffer | null;
+};
+type Internals = {
+  root: Node;
+  textMap: Map<unknown, Partial<Record<'plain' | 'html', { type: string }[]>>>;
+  isInlineTextNode(node: Node): boolean;
+};
+
+/** A named text part after the body of a mixed message is a file, not more body. */
+function isAttachedFile(node: Node): boolean {
+  const parent = node.parentNode;
+  const named =
+    node.contentDisposition.parsed.params.filename ?? node.contentType.parsed.params.name;
+  return (
+    named !== undefined &&
+    parent?.contentType.multipart === 'mixed' &&
+    parent.childNodes[0] !== node
+  );
+}
+
+type Parsed = {
+  email: Email;
+  own: (type: 'plain' | 'html') => boolean;
+  /** The part an attachment came from, found by its bytes. */
+  nodeOf: (content: unknown) => Node | undefined;
+};
+
+/** Mail saved by some tools starts with a byte order mark or blank lines. */
+function withoutLead(raw: Uint8Array): Uint8Array {
+  let start = raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf ? 3 : 0;
+  while (raw[start] === 13 || raw[start] === 10) start++;
+  return raw.subarray(start);
+}
 
 async function read(raw: Uint8Array): Promise<Parsed> {
   const parser = new PostalMime(LIMITS);
-  let email: Email;
-  try {
-    email = await parser.parse(raw);
-  } catch (cause) {
-    throw new UnreadableMail('the message cannot be read', { cause });
-  }
+  const internals = parser as unknown as Internals;
+  const inline = internals.isInlineTextNode.bind(parser);
+  internals.isInlineTextNode = (node) => inline(node) && !isAttachedFile(node);
+  const email = await parser.parse(raw);
   const named = email.headerLines.some(({ line }) => /^[\x21-\x39\x3b-\x7e]+[ \t]*:/.test(line));
   if (!named) throw new UnreadableMail('the message has no headers');
   // postal-mime writes a missing plain or HTML body from the other one. Which of the two
   // the message really carries only its part tree says.
-  const { textMap } = parser as unknown as { textMap: TextMap };
   const own = (type: 'plain' | 'html') =>
-    [...textMap.values()].some((entry) => entry[type]?.some((item) => item.type === 'text'));
-  return { email, own };
+    [...internals.textMap.values()].some((entry) =>
+      entry[type]?.some((item) => item.type === 'text'),
+    );
+  let nodes: Map<unknown, Node> | undefined;
+  const nodeOf = (content: unknown) => {
+    if (!nodes) {
+      nodes = new Map();
+      const queue = [internals.root];
+      for (let node = queue.pop(); node; node = queue.pop()) {
+        if (node.content) nodes.set(node.content, node);
+        for (const child of node.childNodes) queue.push(child);
+      }
+    }
+    return nodes.get(content);
+  };
+  return { email, own, nodeOf };
+}
+
+/** Every throw means the same to a caller: keep the raw message, show nothing of it. */
+async function readable<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (cause) {
+    if (cause instanceof UnreadableMail) throw cause;
+    throw new UnreadableMail('the message cannot be read', { cause });
+  }
 }
 
 function toAddr(address: Address): Addr | null {
@@ -65,9 +132,10 @@ function toAddr(address: Address): Addr | null {
   return name ? { address: mailbox, name } : { address: mailbox };
 }
 
-const addresses = (list: Address[] | undefined): Addr[] =>
-  (list ?? [])
+const addresses = (list: Address[]): Addr[] =>
+  list
     .flatMap((entry) => entry.group ?? [entry])
+    .slice(0, MAX_ADDRESSES)
     .flatMap((a) => toAddr(a as Address) ?? []);
 
 /** The ids of a `Message-ID`, `References` or `In-Reply-To` value, without brackets. */
@@ -80,15 +148,48 @@ function messageIds(value: string | undefined): string[] {
   return ids.length > MAX_IDS ? [ids[0] as string, ...ids.slice(1 - MAX_IDS)] : ids;
 }
 
-function fileName(attachment: Attachment): string {
-  const base = visible(attachment.filename ?? '')
+/** The value of one parameter of a structured header, as written. */
+function parameter(header: string, name: string): string | undefined {
+  const found = new RegExp(`;\\s*${name}\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^;\\s]+))`, 'i').exec(
+    header,
+  );
+  return found?.[1] ?? found?.[2];
+}
+
+/** postal-mime decodes each word of a name by itself, which breaks a cut character. */
+function declaredName(attachment: Attachment, node: Node | undefined): string {
+  const name = attachment.filename ?? '';
+  if (!name.includes('\ufffd') || !node) return name;
+  const raw =
+    parameter(node.contentDisposition.value, 'filename') ??
+    parameter(node.contentType.value, 'name');
+  return raw ? decodeWords(mergeEncodedWords(raw)) : name;
+}
+
+/** At most `limit` bytes of UTF-8, never half a character. */
+function clip(text: string, limit: number): string {
+  const encoder = new TextEncoder();
+  let used = 0;
+  let kept = '';
+  for (const character of text) {
+    used += encoder.encode(character).length;
+    if (used > limit) break;
+    kept += character;
+  }
+  return kept;
+}
+
+function fileName(attachment: Attachment, node: Node | undefined): string {
+  const base = visible(declaredName(attachment, node))
+    .replace(INVISIBLE, '')
     .split(/[/\\]/)
     .at(-1)
-    ?.replace(/^[.\s]+/, '');
+    ?.replace(RESERVED_IN_NAMES, '_')
+    .replace(/^[.\s]+|[.\s]+$/g, '');
   if (!base) return DEFAULT_NAMES.get(attachment.mimeType) ?? 'attachment';
-  if (base.length <= MAX_NAME) return base;
+  if (new TextEncoder().encode(base).length <= MAX_NAME_BYTES) return base;
   const extension = /\.[^.]{1,16}$/.exec(base)?.[0] ?? '';
-  return base.slice(0, MAX_NAME - extension.length) + extension;
+  return clip(base, MAX_NAME_BYTES - new TextEncoder().encode(extension).length) + extension;
 }
 
 const contentType = (attachment: Attachment): string =>
@@ -101,21 +202,36 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** The Content-IDs the HTML refers to, gathered once. */
+function referencedIds(html: string | null): Set<string> {
+  const ids = new Set<string>();
+  for (const [, reference = ''] of html?.matchAll(/cid:([^"'\s>)]+)/gi) ?? []) {
+    ids.add(reference);
+    try {
+      ids.add(decodeURIComponent(reference));
+    } catch {
+      // Not percent encoding after all: the reference stays as written.
+    }
+  }
+  return ids;
+}
+
 async function part(
   attachment: Attachment,
   index: number,
-  html: string | null,
+  node: Node | undefined,
+  referenced: Set<string>,
 ): Promise<AttachmentPart> {
   // The default `attachmentEncoding` hands out bytes, never a string.
   const bytes = new Uint8Array(attachment.content as ArrayBuffer);
   const contentId = visible(attachment.contentId ?? '').replace(/^<|>$/g, '') || null;
   return {
     partId: String(index + 1),
-    filename: fileName(attachment),
+    filename: fileName(attachment, node),
     contentType: contentType(attachment),
     size: bytes.byteLength,
     contentId,
-    inline: contentId !== null && (html?.includes(`cid:${contentId}`) ?? false),
+    inline: contentId !== null && referenced.has(contentId),
     sha256: await sha256(bytes),
   };
 }
@@ -127,40 +243,45 @@ function date(value: string | undefined): Date | null {
 }
 
 /** A multipart message that yields no part at all still shows what follows its headers. */
-function lostBody(raw: Uint8Array, header: (name: string) => string | undefined): string {
-  if (!/^\s*multipart\//i.test(header('content-type') ?? '')) return '';
+function lostBody(raw: Uint8Array, type: string): string {
+  if (!/^\s*multipart\//i.test(type)) return '';
   const source = new TextDecoder().decode(raw.subarray(0, MAX_LOST_BODY));
   const blank = /\r?\n\r?\n/.exec(source);
   return blank ? source.slice(blank.index + blank[0].length) : '';
 }
 
-/**
- * @param opts.trustedAuthServId the receiving server whose `Authentication-Results` count.
- * @throws {UnreadableMail} when the bytes are not a message, or one built to exhaust the reader.
- */
-export async function parseMail(
-  raw: Uint8Array,
-  opts: { trustedAuthServId?: string } = {},
-): Promise<ParsedMail> {
-  const { email, own } = await read(raw);
-  const header = (name: string): string | undefined =>
-    email.headers.find((h) => h.key === name)?.value;
+async function parse(raw: Uint8Array, trusted: string | undefined): Promise<ParsedMail> {
+  const { email, own, nodeOf } = await read(raw);
+  const values = (name: string): string[] =>
+    email.headers.filter((h) => h.key === name).map((h) => h.value);
+  const header = (name: string): string | undefined => values(name)[0];
+
   const html = own('html') ? body(email.html ?? '') : null;
-  let text = own('plain') || html === null ? (email.text ?? '') : htmlToText(html);
-  if (!text && html === null && email.attachments.length === 0) text = lostBody(raw, header);
-  /** A header value with words cut inside a character made whole, when there were any. */
-  const whole = (name: string): string | null => {
-    const value = header(name);
-    const merged = value === undefined ? undefined : mergeEncodedWords(value);
-    return merged === undefined || merged === value ? null : merged;
-  };
+  let text =
+    html === null || (own('plain') && email.text?.trim()) ? (email.text ?? '') : htmlToText(html);
+  if (!text && html === null && email.attachments.length === 0) {
+    text = lostBody(raw, header('content-type') ?? '');
+  }
+
+  /** The addresses of every header of a name, with cut words made whole when there are any. */
   const list = (name: string, parsed: Address[] | undefined): Addr[] => {
-    const merged = whole(name);
-    return addresses(merged === null ? parsed : addressParser(merged));
+    const written = values(name);
+    const merged = written.map(mergeEncodedWords);
+    const changed = merged.some((value, i) => value !== written[i]);
+    return addresses(changed ? merged.flatMap((value) => addressParser(value)) : (parsed ?? []));
   };
-  const subject = whole('subject');
   const from = list('from', email.from ? [email.from] : []);
+  // Verdicts speak about one sender; with several there is none they can be tied to.
+  const senders = values('from').flatMap((value) => addressParser(value));
+  const sender = values('from').length === 1 && senders.length === 1 && !senders[0]?.group;
+
+  const subjects = values('subject');
+  const used = subjects.find((value) => decodeWords(value) === email.subject) ?? subjects[0];
+  const merged = used === undefined ? undefined : mergeEncodedWords(used);
+  const subject = merged !== undefined && merged !== used ? decodeWords(merged) : email.subject;
+
   const listId = header('list-id');
+  const referenced = referencedIds(html);
   return {
     messageId: messageIds(header('message-id'))[0] ?? null,
     inReplyTo: messageIds(header('in-reply-to')),
@@ -170,18 +291,36 @@ export async function parseMail(
     to: list('to', email.to),
     cc: list('cc', email.cc),
     bcc: list('bcc', email.bcc),
-    subject: visible(subject === null ? (email.subject ?? '') : decodeWords(subject)),
+    subject: visible(subject ?? ''),
     date: date(email.date),
-    text: body(text),
+    text: body(text).slice(0, MAX_TEXT).toWellFormed(),
     html,
-    parts: await Promise.all(email.attachments.map((a, i) => part(a, i, html))),
+    parts: await Promise.all(
+      email.attachments.map((a, i) => part(a, i, nodeOf(a.content), referenced)),
+    ),
     listId: listId ? visible(/<([^<>]*)>/.exec(listId)?.[1] ?? listId) || null : null,
     listPost: visible(header('list-post') ?? '') || null,
     listUnsubscribe: header('list-unsubscribe') !== undefined,
     precedence: visible(header('precedence') ?? '').toLowerCase() || null,
     autoSubmitted: visible(header('auto-submitted')?.split(';')[0] ?? '').toLowerCase() || null,
-    authResults: authVerdicts(header('authentication-results'), opts.trustedAuthServId),
+    authResults: authVerdicts(
+      header('authentication-results'),
+      trusted,
+      sender ? (from[0]?.address ?? null) : null,
+    ),
   };
+}
+
+/**
+ * @param opts.trustedAuthServId the receiving server whose `Authentication-Results` count.
+ * @throws {UnreadableMail} when the bytes are not a message, one built to exhaust the
+ * reader, or anything else that stops it being read.
+ */
+export async function parseMail(
+  raw: Uint8Array,
+  opts: { trustedAuthServId?: string } = {},
+): Promise<ParsedMail> {
+  return readable(() => parse(withoutLead(raw), opts.trustedAuthServId));
 }
 
 /** The decoded bytes of one attachment, addressed by the `partId` `parseMail` gave it. */
@@ -190,12 +329,14 @@ export async function readPart(
   partId: string,
 ): Promise<{ filename: string; contentType: string; bytes: Uint8Array } | null> {
   if (!/^[1-9]\d*$/.test(partId)) return null;
-  const { email } = await read(raw);
-  const attachment = email.attachments[Number(partId) - 1];
-  if (!attachment) return null;
-  return {
-    filename: fileName(attachment),
-    contentType: contentType(attachment),
-    bytes: new Uint8Array(attachment.content as ArrayBuffer),
-  };
+  return readable(async () => {
+    const { email, nodeOf } = await read(withoutLead(raw));
+    const attachment = email.attachments[Number(partId) - 1];
+    if (!attachment) return null;
+    return {
+      filename: fileName(attachment, nodeOf(attachment.content)),
+      contentType: contentType(attachment),
+      bytes: new Uint8Array(attachment.content as ArrayBuffer),
+    };
+  });
 }

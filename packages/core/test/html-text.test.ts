@@ -19,3 +19,52 @@ describe('htmlToText', () => {
     expect(htmlToText(`<p>${line}</p>`)).toBe(line);
   });
 });
+
+describe('htmlToText on layouts and hostile markup', () => {
+  it('keeps table cells and rows apart', () => {
+    const html =
+      '<table><tr><td>Your code is</td><td>483920</td></tr><tr><td>Total</td><td>1,200</td></tr></table>';
+    expect(htmlToText(html)).toBe('Your code is 483920\nTotal 1,200');
+  });
+
+  it('marks list items and keeps preformatted lines', () => {
+    expect(htmlToText('<ul><li>one</li><li>two</li></ul><pre>a  b\n c</pre>')).toBe(
+      '* one\n* two\n\na  b\n c',
+    );
+  });
+
+  it('decodes entities and keeps a lone angle bracket', () => {
+    expect(htmlToText('<p>a &amp; b &lt;c&gt; 1 < 2 &nbsp;x</p>')).toBe('a & b <c> 1 < 2 x');
+  });
+
+  it('skips what is not text even when it holds markup or never closes', () => {
+    expect(htmlToText('<head><title>t</title></head><body>x<!-- <p>no</p> -->y</body>')).toBe('xy');
+    expect(htmlToText('a<style>p{}</STYLE>b<script>"</p>"</script>c')).toBe('abc');
+    expect(htmlToText('a<!--never closed <p>b')).toBe('a');
+    expect(htmlToText('<head><meta><body><p>seen</p>')).toBe('seen');
+    expect(htmlToText('<p title="x > y" data-a=\'<b>\'>ok</p>')).toBe('ok');
+  });
+
+  const big = (unit: string, size = 2_000_000) => unit.repeat(Math.ceil(size / unit.length));
+  it.each([
+    ['unclosed bold', big('<b>')],
+    ['unclosed list items', big('<ul><li>')],
+    ['unclosed table cells', big('<table><tr><td>')],
+    ['numbered from ten thousand', big('<ol type="i" start="10000"><li>x</li></ol>')],
+    ['angle brackets', big('<')],
+    ['open attribute quotes', big('<a href="')],
+    ['equals signs', big('<a a= ')],
+    ['ampersands', big('&')],
+    [
+      'deep quotes around preformatted lines',
+      `${'<blockquote>'.repeat(99)}<pre>${'x\n'.repeat(900_000)}`,
+    ],
+    ['deep quotes around breaks', `${'<blockquote>'.repeat(99)}${'x<br>'.repeat(500_000)}`],
+    ['unclosed skipped elements', big('<svg><template>')],
+  ])('reads 2 MB of %s in time and without growing it', (_name, html) => {
+    const started = performance.now();
+    const out = htmlToText(html);
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(out.length).toBeLessThanOrEqual(1_100_000);
+  });
+});

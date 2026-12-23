@@ -50,3 +50,46 @@ describe('splitMbox', () => {
     await expect(split('Subject: a single mail\n\nbody\n')).rejects.toThrow(/mbox/);
   });
 });
+
+describe('splitMbox on hostile archives', () => {
+  it('keeps memory in proportion for millions of short lines', async () => {
+    const source = Buffer.concat([
+      Buffer.from('From x 2026\nSubject: s\n\n'),
+      Buffer.alloc(5_000_000, '\n'),
+    ]);
+    const before = process.memoryUsage().heapUsed;
+    let size = 0;
+    for await (const message of splitMbox(chunks(source, 64 * 1024))) size += message.length;
+    expect(size).toBeGreaterThan(4_999_000);
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(100_000_000);
+  });
+
+  it('reads one huge line in time', async () => {
+    const source = `From x 2026\n${'a'.repeat(4_000_000)}\n`;
+    const started = performance.now();
+    expect((await split(source, 4096))[0]).toHaveLength(4_000_001);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it('keeps its own copy of chunks the reader reuses', async () => {
+    const shared = Buffer.alloc(8);
+    const source = Buffer.from(mbox, 'latin1');
+    async function* reused() {
+      for (let i = 0; i < source.length; i += 8) {
+        const length = source.copy(shared, 0, i, i + 8);
+        yield shared.subarray(0, length);
+      }
+    }
+    const found: string[] = [];
+    for await (const message of splitMbox(reused()))
+      found.push(Buffer.from(message).toString('latin1'));
+    expect(found).toHaveLength(2);
+    expect(found[1]).toBe('Subject: two\n\nsecond\n');
+  });
+
+  it('reads past a byte order mark', async () => {
+    expect(
+      await split(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('From x\nA: b\n')])),
+    ).toEqual(['A: b\n']);
+  });
+});

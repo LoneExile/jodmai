@@ -2,23 +2,14 @@
 
 const SEPARATOR = 'From ';
 const QUOTE = '>'.charCodeAt(0);
+const BOM = [0xef, 0xbb, 0xbf];
 
-function startsWith(line: Uint8Array, at: number): boolean {
+function startsWith(bytes: Uint8Array, at: number): boolean {
   for (let i = 0; i < SEPARATOR.length; i++) {
-    if (line[at + i] !== SEPARATOR.charCodeAt(i)) return false;
+    if (bytes[at + i] !== SEPARATOR.charCodeAt(i)) return false;
   }
   return true;
 }
-
-/** `>From `, `>>From `, … lose one `>`. */
-function unquote(line: Uint8Array): Uint8Array {
-  let quotes = 0;
-  while (line[quotes] === QUOTE) quotes++;
-  return quotes > 0 && startsWith(line, quotes) ? line.subarray(1) : line;
-}
-
-const isBlank = (line: Uint8Array): boolean =>
-  line.length === 0 || line[0] === 10 || (line[0] === 13 && line[1] === 10);
 
 function join(parts: Uint8Array[]): Uint8Array {
   const whole = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
@@ -30,40 +21,78 @@ function join(parts: Uint8Array[]): Uint8Array {
   return whole;
 }
 
-/** Lines with their endings, whatever the chunk boundaries were. */
-async function* lines(input: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array> {
+/**
+ * Blocks of whole lines, whatever the chunk boundaries were; only the last block may
+ * lack an ending. Lines are not cut apart here: a mail of nothing but short lines would
+ * cost an object for each.
+ */
+async function* blocks(input: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array> {
   let pending: Uint8Array[] = [];
   for await (const chunk of input) {
-    let start = 0;
-    for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, start)) {
-      pending.push(chunk.subarray(start, end + 1));
-      yield join(pending);
-      pending = [];
-      start = end + 1;
+    // A copy: the reader may reuse its buffer.
+    const bytes = new Uint8Array(chunk);
+    const end = bytes.lastIndexOf(10) + 1;
+    if (end === 0) {
+      pending.push(bytes);
+      continue;
     }
-    // A copy: the reader may reuse the chunk.
-    if (start < chunk.length) pending.push(chunk.slice(start));
+    pending.push(bytes.subarray(0, end));
+    yield pending.length === 1 ? (pending[0] as Uint8Array) : join(pending);
+    pending = end < bytes.length ? [bytes.subarray(end)] : [];
   }
   if (pending.length > 0) yield join(pending);
 }
 
+type Message = { parts: Uint8Array[]; blank: number };
+
 /** The blank line before the next separator belongs to the file, not to the message. */
-const message = (collected: Uint8Array[]): Uint8Array =>
-  join(isBlank(collected.at(-1) ?? new Uint8Array()) ? collected.slice(0, -1) : collected);
+function bytesOf({ parts, blank }: Message): Uint8Array {
+  const whole = join(parts);
+  return blank ? whole.subarray(0, whole.length - blank) : whole;
+}
 
 export async function* splitMbox(input: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array> {
-  let current: Uint8Array[] | null = null;
-  let afterBlank = true;
-  for await (const line of lines(input)) {
-    if (afterBlank && startsWith(line, 0)) {
-      if (current) yield message(current);
-      current = [];
-      afterBlank = false;
-      continue;
+  let message: Message | null = null;
+  /** Length of the blank line just read, 0 when the last line had text. */
+  let blank = 0;
+  let first = true;
+
+  for await (let block of blocks(input)) {
+    if (first && BOM.every((byte, i) => block[i] === byte)) block = block.subarray(BOM.length);
+    /** Start of the span not yet given to the message. */
+    let kept = 0;
+    for (let start = 0; start < block.length; ) {
+      const newline = block.indexOf(10, start);
+      const end = newline < 0 ? block.length : newline + 1;
+      if ((first || blank) && startsWith(block, start)) {
+        if (message) {
+          message.parts.push(block.subarray(kept, start));
+          message.blank = blank;
+          yield bytesOf(message);
+        }
+        message = { parts: [], blank: 0 };
+        kept = end;
+        blank = 0;
+        first = false;
+      } else {
+        const empty =
+          end - start === 1 || (end - start === 2 && block[start] === 13) ? end - start : 0;
+        if (!message && !empty) throw new Error('not an mbox file: it does not start with "From "');
+        // `>From `, `>>From `, … lose one `>`.
+        let quotes = start;
+        while (block[quotes] === QUOTE) quotes++;
+        if (message && quotes > start && startsWith(block, quotes)) {
+          message.parts.push(block.subarray(kept, start));
+          kept = start + 1;
+        }
+        blank = empty;
+      }
+      start = end;
     }
-    afterBlank = isBlank(line);
-    if (current) current.push(unquote(line));
-    else if (!afterBlank) throw new Error('not an mbox file: it does not start with "From "');
+    if (message && kept < block.length) message.parts.push(block.subarray(kept));
   }
-  if (current) yield message(current);
+  if (message) {
+    message.blank = blank;
+    yield bytesOf(message);
+  }
 }

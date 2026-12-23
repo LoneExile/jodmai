@@ -301,3 +301,221 @@ describe('hostile input', () => {
     expect(mail.text.length + mail.parts.length).toBeGreaterThan(0);
   });
 });
+
+describe('sender verdicts belong to one result and to the sender shown', () => {
+  const trusted = 'mx.cloudflare.net';
+  const verdicts = async (header: string, from = 'From: a@example.com') =>
+    (
+      await parseMail(text(`Authentication-Results: ${trusted}; ${header}\n${from}\n\nx\n`), {
+        trustedAuthServId: trusted,
+      })
+    ).authResults;
+
+  it('keeps an SPF verdict with its own domain, preferring the mail-from identity', async () => {
+    for (const results of [
+      'spf=pass smtp.helo=mx.evil.example; spf=fail smtp.mailfrom=bank.example',
+      'spf=fail smtp.mailfrom=bank.example; spf=pass smtp.helo=mx.evil.example',
+    ]) {
+      expect(await verdicts(results)).toMatchObject({ spf: 'fail', spfDomain: 'bank.example' });
+    }
+    expect(
+      await verdicts('spf=fail smtp.mailfrom=a.example; spf=pass smtp.mailfrom=b.example'),
+    ).toMatchObject({
+      spf: 'fail',
+      spfDomain: 'a.example',
+    });
+    expect(await verdicts('spf=pass smtp.helo=mx.evil.example')).toEqual({
+      spf: 'pass',
+      dkim: 'unknown',
+      dmarc: 'unknown',
+    });
+  });
+
+  it('takes the first DMARC result, and none that is about another domain', async () => {
+    expect(
+      (await verdicts('dmarc=fail header.from=example.com; dmarc=pass header.from=example.com'))
+        .dmarc,
+    ).toBe('fail');
+    expect((await verdicts('dmarc=pass header.from=evil.example')).dmarc).toBe('unknown');
+    expect((await verdicts('dmarc=pass header.from=EXAMPLE.com')).dmarc).toBe('pass');
+  });
+
+  it.each([
+    'spf=pass smtp.mailfrom=SRS0=HHH=TT=orig.example=user@fwd.example',
+    'spf=pass smtp.mailfrom=prvs=0123456789=user@fwd.example',
+    'spf=pass smtp.mailfrom=bounces+1234-ab=example.org@fwd.example',
+    'dkim=pass header.b=ab/== header.d=fwd.example',
+  ])('reads a value with = in it: %s', async (results) => {
+    const found = await verdicts(results);
+    expect(found.spfDomain ?? found.dkimDomains?.[0]).toBe('fwd.example');
+  });
+
+  it.each([
+    'From: boss@bank.example\nFrom: a@evil.example',
+    'From: a@evil.example, boss@bank.example',
+    'From: team: a@evil.example, boss@bank.example;',
+    'Subject: no sender',
+  ])('gives no verdicts for %j', async (from) => {
+    expect(
+      await verdicts(
+        'spf=pass smtp.mailfrom=evil.example; dkim=pass header.d=bank.example; dmarc=pass',
+        from,
+      ),
+    ).toEqual(unknown);
+  });
+});
+
+describe('what the review found', () => {
+  const word = (value: string, cut: number) => {
+    const bytes = Buffer.from(value);
+    return [bytes.subarray(0, cut), bytes.subarray(cut)]
+      .map((piece) => `=?UTF-8?B?${piece.toString('base64')}?=`)
+      .join('\n ');
+  };
+  const part = (headers: string[], body: string) => ['--m', ...headers, '', body].join('\n');
+  const mixed = (...parts: string[]) =>
+    parseMail(
+      text(
+        `From: a@example.com\nContent-Type: multipart/mixed; boundary="m"\n\n${parts.join('\n')}\n--m--\n`,
+      ),
+    );
+
+  it('keeps every To and Cc header when one of them needs merging', async () => {
+    const name = word('สมชาย', 4);
+    const mail = await parseMail(
+      text(
+        `To: ${name} <a@example.com>\nTo: b@example.com\nCc: ${name} <c@example.com>\nCc: d@example.com\n\nx\n`,
+      ),
+    );
+    expect(mail.to.map((a) => a.address)).toEqual(['a@example.com', 'b@example.com']);
+    expect(mail.cc).toEqual([
+      { address: 'c@example.com', name: 'สมชาย' },
+      { address: 'd@example.com' },
+    ]);
+    const bcc = await parseMail(text(`Bcc: ${name} <e@example.com>\n\nx\n`));
+    expect(bcc.bcc).toEqual([{ address: 'e@example.com', name: 'สมชาย' }]);
+  });
+
+  it('leaves single and already readable words as they are', async () => {
+    const mail = await parseMail(
+      text('Subject: =?utf-8?q?สวัสดี?= and =?utf-8?q?ดี?= =?utf-8?q?มาก?=\n\nx\n'),
+    );
+    expect(mail.subject).toBe('สวัสดี and ดีมาก');
+  });
+
+  it('reads a file name cut inside a character', async () => {
+    const name = 'รายงานประจำเดือน.pdf';
+    const mail = await mixed(
+      part(['Content-Type: text/plain'], 'x'),
+      part(
+        [
+          'Content-Type: application/pdf',
+          `Content-Disposition: attachment; filename="${word(name, 25)}"`,
+        ],
+        'data',
+      ),
+    );
+    expect(mail.parts.map((p) => p.filename)).toEqual([name]);
+  });
+
+  it('keeps named text and HTML attachments as files', async () => {
+    const mail = await mixed(
+      part(['Content-Type: text/plain'], 'the message'),
+      part(
+        ['Content-Type: text/plain', 'Content-Disposition: inline; filename="notes.txt"'],
+        'notes',
+      ),
+      part(['Content-Type: text/plain; name="log.txt"'], 'log'),
+      part(
+        ['Content-Type: text/html', 'Content-Disposition: inline; filename="page.html"'],
+        '<p>page</p>',
+      ),
+    );
+    expect(mail.text.trim()).toBe('the message');
+    expect(mail.html).toBeNull();
+    expect(mail.parts.map((p) => p.filename)).toEqual(['notes.txt', 'log.txt', 'page.html']);
+  });
+
+  it('reads the HTML when the plain version is empty', async () => {
+    const mail = await parseMail(
+      text(
+        'Content-Type: multipart/alternative; boundary="a"\n\n--a\nContent-Type: text/plain\n\n  \n--a\nContent-Type: text/html\n\n<p>Real words</p>\n--a--\n',
+      ),
+    );
+    expect(mail.text).toBe('Real words');
+  });
+
+  it('cleans NUL out of bodies', async () => {
+    const mail = await parseMail(text('Content-Type: text/plain\n\na\0b\n'));
+    expect(mail.text).toBe('ab\n');
+  });
+
+  it('looks up inline images once, however many there are', async () => {
+    const parts = Array.from({ length: 1900 }, (_, i) =>
+      part(['Content-Type: image/png', `Content-ID: <p${i}@x.example>`], 'x'),
+    ).join('\n');
+    const html = `<img src="cid:p7%40x.example">${'<p>filler</p>'.repeat(400_000)}`;
+    const raw = text(
+      `Content-Type: multipart/related; boundary="m"\n\n--m\nContent-Type: text/html\n\n${html}\n${parts}\n--m--\n`,
+    );
+    const started = performance.now();
+    const mail = await parseMail(raw);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(mail.parts.filter((p) => p.inline).map((p) => p.contentId)).toEqual(['p7@x.example']);
+  });
+
+  it.each(['<b>', '<ul><li>', '<table><tr><td>', '<ol type="i" start="10000"><li>x</li></ol>'])(
+    'reads 2 MB of %s in time',
+    async (unit) => {
+      const raw = text(
+        `Content-Type: text/html\n\n${unit.repeat(Math.ceil(2_000_000 / unit.length))}\n`,
+      );
+      const started = performance.now();
+      await parseMail(raw);
+      expect(performance.now() - started).toBeLessThan(2000);
+    },
+  );
+
+  it('reads a message after a byte order mark and blank lines', async () => {
+    const raw = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from('\r\n\r\nSubject: s\r\n\r\nx\r\n'),
+    ]);
+    expect((await parseMail(raw)).subject).toBe('s');
+  });
+
+  it('writes safe file names of bounded length', async () => {
+    const names = [
+      'a\u200bb\u2028c.txt',
+      'what? <is> "this"|.txt',
+      'dots... .',
+      `${'ก'.repeat(300)}.pdf`,
+      `${'😀'.repeat(150)}.pdf`,
+    ];
+    const mail = await mixed(
+      ...names.map((name) =>
+        part(
+          [
+            'Content-Type: application/octet-stream',
+            `Content-Disposition: attachment; filename*=utf-8''${encodeURIComponent(name)}`,
+          ],
+          'x',
+        ),
+      ),
+    );
+    const found = mail.parts.map((p) => p.filename);
+    expect(found.slice(0, 3)).toEqual(['abc.txt', 'what_ _is_ _this__.txt', 'dots']);
+    for (const name of found.slice(3)) {
+      expect(Buffer.byteLength(name)).toBeLessThanOrEqual(200);
+      expect(name.endsWith('.pdf')).toBe(true);
+      expect(name.isWellFormed()).toBe(true);
+    }
+  });
+
+  it('bounds what a list can hold', async () => {
+    const many = Array.from({ length: 5000 }, (_, i) => `u${i}@example.com`).join(',\n ');
+    const mail = await parseMail(text(`To: ${many}\n\n${'y'.repeat(2_000_000)}\n`));
+    expect(mail.to).toHaveLength(1000);
+    expect(mail.text.length).toBeLessThanOrEqual(1_000_000);
+  });
+});

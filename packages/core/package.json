@@ -8,11 +8,10 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "html-to-text": "10.0.1",
+    "entities": "9.0.0",
     "postal-mime": "4.3.0"
   },
   "devDependencies": {
-    "@types/html-to-text": "9.0.4",
     "vitest": "5.1.2"
   }
 }

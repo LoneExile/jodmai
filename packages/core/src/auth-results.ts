@@ -1,17 +1,25 @@
 /** Reads one `Authentication-Results` value (RFC 8601). */
+import { addressKey } from './address.ts';
 import type { AuthVerdicts, Verdict } from './types.ts';
 
+const MAX_DOMAINS = 10;
+
 /**
- * Splits a value into `;` sections of words, with `=` as its own word. Comments are
- * dropped and quoted strings stay whole, so text a sender chose cannot pose as a result.
+ * Splits a value into `;` sections of words, with the `=` after a name as its own word.
+ * Comments are dropped and quoted strings stay whole, so text a sender chose cannot pose
+ * as a result. A later `=` belongs to the value (SRS and signature hashes hold them).
  */
 function sections(value: string): string[][] {
   const result: string[][] = [[]];
   let word = '';
   let comment = 0;
   let quoted = false;
+  let inValue = false;
   const end = () => {
-    if (word) result.at(-1)?.push(word);
+    if (word) {
+      result.at(-1)?.push(word);
+      inValue = false;
+    }
     word = '';
   };
   for (let i = 0; i < value.length; i++) {
@@ -31,10 +39,12 @@ function sections(value: string): string[][] {
       comment = 1;
     } else if (c === ';') {
       end();
+      inValue = false;
       result.push([]);
-    } else if (c === '=') {
+    } else if (c === '=' && !(inValue && word)) {
       end();
       result.at(-1)?.push('=');
+      inValue = true;
     } else if (/\s/.test(c)) end();
     else word += c;
   }
@@ -63,45 +73,64 @@ const VERDICTS = new Map<string, Verdict>([
   ['policy', 'none'],
   ['bestguesspass', 'none'],
 ]);
-const RANK: Record<Verdict, number> = { pass: 3, fail: 2, none: 1, unknown: 0 };
 
+/** The domain of a value such as `a@example.com`, in the form addresses are compared in. */
 function domainOf(value: string | undefined): string | undefined {
-  const domain = value
-    ?.slice(value.lastIndexOf('@') + 1)
-    .toLowerCase()
-    .replace(/\.$/, '');
-  return domain && /^[\p{L}\p{M}\p{N}_.-]+$/u.test(domain) ? domain : undefined;
+  const domain = value?.slice(value.lastIndexOf('@') + 1);
+  if (!domain || !/^[\p{L}\p{M}\p{N}_.-]+$/u.test(domain)) return undefined;
+  return addressKey(`x@${domain}`).slice(2) || undefined;
+}
+
+type Result = { method: string; verdict: Verdict; property: Map<string, string> };
+
+function results(words: string[]): Result[] {
+  const [first, ...properties] = pairs(words);
+  if (!first) return [];
+  const method = first[0].split('/')[0] as string;
+  const verdict = VERDICTS.get(first[1].toLowerCase()) ?? 'unknown';
+  return [{ method, verdict, property: new Map(properties) }];
 }
 
 /**
  * Verdicts from `value`, the first such header of a message, if the server that wrote it
- * is `trusted`. Anything else is all `unknown`.
+ * is `trusted` and the message names exactly one sender. Anything else is all `unknown`.
  */
-export function authVerdicts(value: string | undefined, trusted: string | undefined): AuthVerdicts {
+export function authVerdicts(
+  value: string | undefined,
+  trusted: string | undefined,
+  from: string | null,
+): AuthVerdicts {
   const verdicts: AuthVerdicts = { spf: 'unknown', dkim: 'unknown', dmarc: 'unknown' };
-  if (!value || !trusted) return verdicts;
-  const [server = [], ...results] = sections(value);
+  if (!value || !trusted || from === null) return verdicts;
+  const [server = [], ...parts] = sections(value);
   if (server[0]?.toLowerCase() !== trusted.toLowerCase()) return verdicts;
+  const found = parts.flatMap(results);
 
-  const signed = new Set<string>();
-  for (const words of results) {
-    const [first, ...properties] = pairs(words);
-    if (!first) continue;
-    const method = first[0].split('/')[0];
-    if (method !== 'spf' && method !== 'dkim' && method !== 'dmarc') continue;
-    const verdict = VERDICTS.get(first[1].toLowerCase()) ?? 'unknown';
-    const property = new Map(properties);
-    const better = RANK[verdict] > RANK[verdicts[method]];
-    if (better) verdicts[method] = verdict;
-    if (method === 'spf' && (better || !verdicts.spfDomain)) {
-      const domain = domainOf(property.get('smtp.mailfrom'));
-      if (domain) verdicts.spfDomain = domain;
-    }
-    if (method === 'dkim' && verdict === 'pass') {
-      const domain = domainOf(property.get('header.d') ?? property.get('header.i'));
-      if (domain) signed.add(domain);
-    }
+  // SPF: the mail-from identity counts; a HELO name's verdict never pairs with its domain.
+  const spf =
+    found.find((r) => r.method === 'spf' && r.property.has('smtp.mailfrom')) ??
+    found.find((r) => r.method === 'spf');
+  if (spf) {
+    verdicts.spf = spf.verdict;
+    const domain = domainOf(spf.property.get('smtp.mailfrom'));
+    if (domain) verdicts.spfDomain = domain;
   }
-  if (signed.size > 0) verdicts.dkimDomains = [...signed];
+
+  const signatures = found.filter((r) => r.method === 'dkim');
+  const passed = signatures.filter((r) => r.verdict === 'pass');
+  verdicts.dkim =
+    passed[0]?.verdict ??
+    signatures.find((r) => r.verdict === 'fail')?.verdict ??
+    signatures[0]?.verdict ??
+    'unknown';
+  const signed = new Set(
+    passed.flatMap((r) => domainOf(r.property.get('header.d') ?? r.property.get('header.i')) ?? []),
+  );
+  if (signed.size > 0) verdicts.dkimDomains = [...signed].slice(0, MAX_DOMAINS);
+
+  const dmarc = found.find((r) => r.method === 'dmarc');
+  const about = domainOf(dmarc?.property.get('header.from'));
+  // A result about another domain says nothing about the sender shown.
+  if (dmarc && (about === undefined || about === domainOf(from))) verdicts.dmarc = dmarc.verdict;
   return verdicts;
 }

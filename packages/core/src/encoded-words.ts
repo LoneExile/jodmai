@@ -3,8 +3,10 @@
  * words in one charset are merged, byte for byte, before anything decodes them.
  */
 const WORD = /=\?([^?\s*]+)(?:\*[^?\s]*)?\?([bq])\?([^?\s]*)\?=/gi;
+const NOT_ASCII = /[^\p{ASCII}]/u;
 
-type Word = { charset: string; bytes: number[] };
+/** Words of one run, their bytes, and the source they were written as. */
+type Run = { charset: string; bytes: number[]; words: number; source: string };
 
 function bytesOf(encoding: string, text: string): number[] {
   if (encoding.toLowerCase() === 'b') {
@@ -23,7 +25,9 @@ function bytesOf(encoding: string, text: string): number[] {
   return bytes;
 }
 
-function write({ charset, bytes }: Word): string {
+/** A single word stays as written: only a cut between words needs repair. */
+function written({ charset, bytes, words, source }: Run): string {
+  if (words < 2) return source;
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return `=?${charset}?B?${btoa(binary)}?=`;
@@ -32,20 +36,25 @@ function write({ charset, bytes }: Word): string {
 export function mergeEncodedWords(value: string): string {
   let result = '';
   let done = 0;
-  let run: Word | null = null;
+  let run: Run | null = null;
   for (const match of value.matchAll(WORD)) {
     const [whole, charset = '', encoding = '', text = ''] = match;
     const between = value.slice(done, match.index);
     done = match.index + whole.length;
-    const bytes = bytesOf(encoding, text);
-    if (run && !between.trim() && run.charset === charset.toLowerCase()) {
+    // Raw 8-bit text inside a word is broken already, but the decoder still reads it.
+    const raw = NOT_ASCII.test(text);
+    const name = raw ? '' : charset.toLowerCase();
+    const bytes = raw ? [] : bytesOf(encoding, text);
+    if (run && name && run.charset === name && !between.trim()) {
       for (const byte of bytes) run.bytes.push(byte);
+      run.words++;
+      run.source += between + whole;
       continue;
     }
-    if (run) result += write(run);
+    if (run) result += written(run);
     result += between;
-    run = { charset: charset.toLowerCase(), bytes };
+    run = { charset: name, bytes, words: 1, source: whole };
   }
-  if (run) result += write(run);
+  if (run) result += written(run);
   return result + value.slice(done);
 }
