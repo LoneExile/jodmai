@@ -1,0 +1,9 @@
+From: promo@shop.example
+To: me@example.org
+Subject: SVG
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Message-ID: <sanitiser-svg@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+<p>Vector</p><svg onload="alert(1)"><script>alert(2)</script><a xlink:href="javascript:alert(3)"><text>t</text></a><image href="https://tracker.example/s.svg"/><use href="https://tracker.example/u.svg#i"/><foreignObject><img src=x onerror="alert(4)"></foreignObject><style>@import url(https://tracker.example/a.css)</style></svg>

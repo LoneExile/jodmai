@@ -1,0 +1,9 @@
+From: Tom <tom@example.com>
+To: team@example.com
+Subject: Quietly to you
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Message-ID: <bcc-to-me@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+You are not in the header.

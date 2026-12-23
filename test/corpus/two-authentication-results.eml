@@ -1,0 +1,15 @@
+Authentication-Results: mx.cloudflare.net;
+ spf=pass (domain of noi@mail.example designates a sender; fake: dkim=pass header.d=evil.example) smtp.mailfrom=noi@mail.example;
+ dkim=fail header.d=mail.example header.s=s1;
+ dkim=pass header.d=list.example header.b="a;dmarc=fail";
+ dmarc=pass header.from=mail.example
+Authentication-Results: mx.cloudflare.net; spf=fail smtp.mailfrom=x@evil.example; dkim=pass header.d=evil.example; dmarc=fail
+From: Noi <noi@mail.example>
+To: me@example.org
+Subject: Two results
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Message-ID: <two-authentication-results@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+One was added by the sender.

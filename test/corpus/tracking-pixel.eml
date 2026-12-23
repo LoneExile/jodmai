@@ -1,0 +1,9 @@
+From: promo@shop.example
+To: me@example.org
+Subject: Open me
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Message-ID: <tracking-pixel@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+<p>News for you.</p><img src="https://tracker.example/open?id=000" width="1" height="1" alt=""><img srcset="https://tracker.example/a.png 1x, https://tracker.example/b.png 2x" src="https://tracker.example/a.png"><picture><source srcset="https://tracker.example/p.webp"><img src="https://tracker.example/p.png"></picture><video poster="https://tracker.example/v.png" src="https://tracker.example/v.mp4"></video><audio src="https://tracker.example/a.mp3" autoplay></audio>

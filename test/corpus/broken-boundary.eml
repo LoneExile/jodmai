@@ -1,0 +1,12 @@
+From: erin@example.com
+To: me@example.org
+Subject: Boundary that never matches
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="expected-but-absent"
+Message-ID: <broken-boundary@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+--other
+Content-Type: text/plain
+
+Still readable.

@@ -1,0 +1,12 @@
+From: sara@example.com
+To: me@example.org
+Subject: Automatic reply: Lunch on Friday
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Auto-Submitted: auto-replied
+In-Reply-To: <plain@mail.example>
+Precedence: auto_reply
+Message-ID: <auto-reply@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+I am away until Monday.

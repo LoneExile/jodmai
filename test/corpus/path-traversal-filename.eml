@@ -1,0 +1,31 @@
+From: mallory@example.net
+To: me@example.org
+Subject: A file with a path
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="p"
+Message-ID: <path-traversal-filename@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+--p
+Content-Type: text/plain
+
+Open it.
+--p
+Content-Type: application/x-sh
+Content-Disposition: attachment; filename="../../x"
+Content-Transfer-Encoding: base64
+
+IyEvYmluL3NoCg==
+--p
+Content-Type: text/plain
+Content-Disposition: attachment; filename="C:\\Windows\\evil‮gpj.exe"
+Content-Transfer-Encoding: base64
+
+IyEvYmluL3NoCg==
+--p
+Content-Type: text/plain
+Content-Disposition: attachment; filename=".."
+Content-Transfer-Encoding: base64
+
+IyEvYmluL3NoCg==
+--p--

@@ -1,0 +1,19 @@
+From: frank@example.com
+To: me@example.org
+Subject: Broken base64
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b"
+Message-ID: <bad-base64@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+--b
+Content-Type: text/plain
+
+See the file.
+--b
+Content-Type: application/octet-stream
+Content-Disposition: attachment; filename="broken.bin"
+Content-Transfer-Encoding: base64
+
+QUJD!!!%%%###
+--b--

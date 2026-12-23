@@ -1,0 +1,9 @@
+From: promo@shop.example
+To: me@example.org
+Subject: Scripts
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Message-ID: <sanitiser-script@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+<p>Before</p><script>window.parent.__pwned=1;alert(1)</script><img src="x" onerror="alert(2)"><a href="javascript:alert(3)">link</a><iframe src="https://evil.example/f"></iframe><object data="https://evil.example/o"></object><embed src="https://evil.example/e"><a href="data:text/html,&lt;script&gt;alert(4)&lt;/script&gt;">data</a><p onclick="alert(5)" onmouseover="alert(6)">After</p><math><mi xlink:href="javascript:alert(7)">m</mi></math><template><img src=x onerror="alert(8)"></template><noscript><p title="</noscript><img src=x onerror=alert(9)>"></p></noscript>

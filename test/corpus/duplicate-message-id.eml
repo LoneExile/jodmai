@@ -1,0 +1,10 @@
+From: stranger@evil.example
+To: me@example.org
+Subject: Same id as another mail
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Message-ID: <plain@mail.example>
+Message-ID: <second-id@evil.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+I reuse the id of a mail you have.

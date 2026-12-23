@@ -1,0 +1,520 @@
+{
+  "plain.eml": {
+    "from": {
+      "address": "alice@example.com",
+      "name": "Alice Smith"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Lunch on Friday",
+    "attachments": []
+  },
+  "html-only.eml": {
+    "from": {
+      "address": "bob@example.net",
+      "name": "Bob"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Only HTML",
+    "attachments": []
+  },
+  "alternative.eml": {
+    "from": {
+      "address": "carol@example.com",
+      "name": "Carol"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Two versions",
+    "attachments": []
+  },
+  "nested-20-deep.eml": {
+    "from": {
+      "address": "dan@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Twenty levels",
+    "attachments": []
+  },
+  "broken-boundary.eml": {
+    "from": {
+      "address": "erin@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Boundary that never matches",
+    "attachments": []
+  },
+  "bad-base64.eml": {
+    "from": {
+      "address": "frank@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Broken base64",
+    "attachments": [
+      [
+        "broken.bin",
+        3
+      ]
+    ]
+  },
+  "header-16kb.eml": {
+    "from": {
+      "address": "gina@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "A very long header",
+    "attachments": []
+  },
+  "no-from.eml": {
+    "from": null,
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Who sent this",
+    "attachments": []
+  },
+  "group-address.eml": {
+    "from": {
+      "address": "hugo@example.com",
+      "name": "Hugo"
+    },
+    "to": [
+      "ann@example.org",
+      "ben@example.org"
+    ],
+    "subject": "Group syntax",
+    "attachments": []
+  },
+  "8bit-headers.eml": {
+    "from": {
+      "address": "somying@mail.example",
+      "name": "สมหญิง ใจดี"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "นัดกินข้าวเย็นวันเสาร์",
+    "attachments": []
+  },
+  "tis620.eml": {
+    "from": {
+      "address": "tis620@shop.example",
+      "name": "ร้านหนังสือ"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "ยืนยันการสั่งซื้อ",
+    "attachments": []
+  },
+  "windows874.eml": {
+    "from": {
+      "address": "windows874@shop.example",
+      "name": "บริษัทตัวอย่าง"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "ใบเสร็จรับเงิน",
+    "attachments": []
+  },
+  "split-encoded-word.eml": {
+    "from": {
+      "address": "ivy@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "สวัสดีตอนเช้าครับ",
+    "attachments": []
+  },
+  "thai-filename.eml": {
+    "from": {
+      "address": "jane@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Thai file names",
+    "attachments": [
+      [
+        "รายงานประจำเดือน.pdf",
+        16
+      ],
+      [
+        "รูปถ่าย.jpg",
+        11
+      ]
+    ]
+  },
+  "right-to-left.eml": {
+    "from": {
+      "address": "karim@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "مرحبا بكم",
+    "attachments": []
+  },
+  "path-traversal-filename.eml": {
+    "from": {
+      "address": "mallory@example.net"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "A file with a path",
+    "attachments": [
+      [
+        "x",
+        10
+      ],
+      [
+        "evilgpj.exe",
+        10
+      ],
+      [
+        "attachment",
+        10
+      ]
+    ]
+  },
+  "sanitiser-script.eml": {
+    "from": {
+      "address": "promo@shop.example"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Scripts",
+    "attachments": []
+  },
+  "sanitiser-svg.eml": {
+    "from": {
+      "address": "promo@shop.example"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "SVG",
+    "attachments": []
+  },
+  "sanitiser-css.eml": {
+    "from": {
+      "address": "promo@shop.example"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Styles",
+    "attachments": []
+  },
+  "sanitiser-meta-refresh.eml": {
+    "from": {
+      "address": "promo@shop.example"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Refresh",
+    "attachments": []
+  },
+  "sanitiser-form.eml": {
+    "from": {
+      "address": "promo@shop.example"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Form",
+    "attachments": []
+  },
+  "tracking-pixel.eml": {
+    "from": {
+      "address": "promo@shop.example"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Open me",
+    "attachments": []
+  },
+  "spoofed-name.eml": {
+    "from": {
+      "address": "stranger@evil.example",
+      "name": "alice@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Urgent, it is me",
+    "attachments": []
+  },
+  "lookalike-domain.eml": {
+    "from": {
+      "address": "service@xn--bnk-6cd.example",
+      "name": "Example Bank"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Your account",
+    "attachments": []
+  },
+  "two-authentication-results.eml": {
+    "from": {
+      "address": "noi@mail.example",
+      "name": "Noi"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Two results",
+    "attachments": []
+  },
+  "missing-message-id.eml": {
+    "from": {
+      "address": "nat@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "No id",
+    "attachments": []
+  },
+  "duplicate-message-id.eml": {
+    "from": {
+      "address": "stranger@evil.example"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Same id as another mail",
+    "attachments": []
+  },
+  "reference-loop-a.eml": {
+    "from": {
+      "address": "oat@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Re: Loop",
+    "attachments": []
+  },
+  "reference-loop-b.eml": {
+    "from": {
+      "address": "oat@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Re: Loop",
+    "attachments": []
+  },
+  "winmail-dat.eml": {
+    "from": {
+      "address": "pete@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "From an old mail program",
+    "attachments": [
+      [
+        "winmail.dat",
+        8
+      ]
+    ]
+  },
+  "calendar-invite.eml": {
+    "from": {
+      "address": "quinn@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Invitation: Planning",
+    "attachments": [
+      [
+        "invite.ics",
+        145
+      ]
+    ]
+  },
+  "mailing-list.eml": {
+    "from": {
+      "address": "rae@example.net",
+      "name": "Rae"
+    },
+    "to": [
+      "gardeners@lists.example"
+    ],
+    "subject": "[gardeners] Seed swap",
+    "attachments": []
+  },
+  "newsletter.eml": {
+    "from": {
+      "address": "news@news.example",
+      "name": "The Weekly"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Issue 42",
+    "attachments": []
+  },
+  "no-reply-notice.eml": {
+    "from": {
+      "address": "no-reply@box.example",
+      "name": "Cloud Box"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Your storage is almost full",
+    "attachments": []
+  },
+  "auto-reply.eml": {
+    "from": {
+      "address": "sara@example.com"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Automatic reply: Lunch on Friday",
+    "attachments": []
+  },
+  "delivery-failure.eml": {
+    "from": {
+      "address": "mailer-daemon@mx.example",
+      "name": "Mail Delivery"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Undelivered Mail Returned to Sender",
+    "attachments": [
+      [
+        "delivery-status.txt",
+        108
+      ],
+      [
+        "message.eml",
+        76
+      ]
+    ]
+  },
+  "bcc-to-me.eml": {
+    "from": {
+      "address": "tom@example.com",
+      "name": "Tom"
+    },
+    "to": [
+      "team@example.com"
+    ],
+    "subject": "Quietly to you",
+    "attachments": []
+  },
+  "code-signin-en.eml": {
+    "from": {
+      "address": "accounts@id.example",
+      "name": "Example Accounts"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Your sign-in code",
+    "attachments": []
+  },
+  "code-signin-th.eml": {
+    "from": {
+      "address": "accounts@id.example",
+      "name": "บัญชีตัวอย่าง"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "รหัสยืนยันการเข้าสู่ระบบ",
+    "attachments": []
+  },
+  "code-with-unsubscribe.eml": {
+    "from": {
+      "address": "no-reply@market.example",
+      "name": "Example Market"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Your verification code",
+    "attachments": []
+  },
+  "marketing-discount-code.eml": {
+    "from": {
+      "address": "deals@market.example",
+      "name": "Example Market"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Weekend deal: 20% off",
+    "attachments": []
+  },
+  "security-alert.eml": {
+    "from": {
+      "address": "security@id.example",
+      "name": "Example Accounts"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Security alert: new sign-in",
+    "attachments": []
+  },
+  "receipt.eml": {
+    "from": {
+      "address": "receipts@store.example",
+      "name": "Example Store"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "Your receipt",
+    "attachments": []
+  },
+  "door-code-from-person.eml": {
+    "from": {
+      "address": "uma@example.org",
+      "name": "Uma"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "The door",
+    "attachments": []
+  },
+  "postal-code-signature.eml": {
+    "from": {
+      "address": "vik@example.org",
+      "name": "Vik"
+    },
+    "to": [
+      "me@example.org"
+    ],
+    "subject": "New address",
+    "attachments": []
+  }
+}

@@ -1,0 +1,10 @@
+From: Example Store <receipts@store.example>
+To: me@example.org
+Subject: Your receipt
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Auto-Submitted: auto-generated
+Message-ID: <receipt@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+Order 100234. Total 12.50. Thank you.

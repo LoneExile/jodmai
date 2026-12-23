@@ -1,0 +1,26 @@
+From: quinn@example.com
+To: me@example.org
+Subject: Invitation: Planning
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="c"
+Message-ID: <calendar-invite@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+--c
+Content-Type: text/plain; charset=utf-8
+
+You are invited.
+--c
+Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Disposition: attachment; filename="invite.ics"
+
+BEGIN:VCALENDAR
+VERSION:2.0
+METHOD:REQUEST
+BEGIN:VEVENT
+UID:meet@mail.example
+SUMMARY:Planning
+DTSTART:20261210T030000Z
+END:VEVENT
+END:VCALENDAR
+--c--

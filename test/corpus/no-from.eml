@@ -1,0 +1,6 @@
+To: me@example.org
+Subject: Who sent this
+Message-ID: <no-from@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+No From header at all.

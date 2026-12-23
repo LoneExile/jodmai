@@ -1,0 +1,9 @@
+From: promo@shop.example
+To: me@example.org
+Subject: Styles
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Message-ID: <sanitiser-css@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+<html><head><style>@import url("https://tracker.example/import.css"); body{background:url(https://tracker.example/bg.png)} @font-face{font-family:x;src:url(https://tracker.example/f.woff)} .a::after{content:url(https://tracker.example/c.png)} div{width:expression(alert(1));behavior:url(#default#x)}</style><link rel="stylesheet" href="https://tracker.example/l.css"><base href="https://tracker.example/"></head><body background="https://tracker.example/body.png"><div class="a" style="background-image:url('https://tracker.example/inline.png');position:fixed;top:0">styled</div><table background="//tracker.example/t.png"><tr><td>cell</td></tr></table><p style="background:image-set('https://tracker.example/set.png' 1x)">set</p></body></html>

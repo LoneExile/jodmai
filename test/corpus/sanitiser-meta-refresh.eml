@@ -1,0 +1,9 @@
+From: promo@shop.example
+To: me@example.org
+Subject: Refresh
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Message-ID: <sanitiser-meta-refresh@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+<html><head><meta http-equiv="refresh" content="0;url=https://evil.example/go"><meta http-equiv="Set-Cookie" content="a=b"><meta http-equiv="content-security-policy" content="default-src *"></head><body><p>You will be moved.</p></body></html>

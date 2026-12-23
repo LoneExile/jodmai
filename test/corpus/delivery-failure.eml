@@ -1,0 +1,29 @@
+From: Mail Delivery <mailer-daemon@mx.example>
+To: me@example.org
+Subject: Undelivered Mail Returned to Sender
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status; boundary="r"
+Message-ID: <delivery-failure@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+--r
+Content-Type: text/plain
+
+Your message could not be delivered.
+--r
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mx.example
+
+Final-Recipient: rfc822; nobody@example.net
+Action: failed
+Status: 5.1.1
+--r
+Content-Type: message/rfc822
+
+From: me@example.org
+To: nobody@example.net
+Subject: Hello
+
+Hello there.
+--r--

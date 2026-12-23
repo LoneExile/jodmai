@@ -1,0 +1,19 @@
+From: pete@example.com
+To: me@example.org
+Subject: From an old mail program
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="w"
+Message-ID: <winmail-dat@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+--w
+Content-Type: text/plain
+
+Attached.
+--w
+Content-Type: application/ms-tnef; name="winmail.dat"
+Content-Disposition: attachment; filename="winmail.dat"
+Content-Transfer-Encoding: base64
+
+eJ8+IgAAAQY=
+--w--

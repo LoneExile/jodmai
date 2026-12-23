@@ -1,0 +1,9 @@
+From: Hugo <hugo@example.com>
+To: friends: ann@example.org, Ben <ben@example.org>;, undisclosed-recipients:;
+Subject: Group syntax
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Message-ID: <group-address@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+To a group.

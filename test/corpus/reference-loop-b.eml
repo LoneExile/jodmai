@@ -1,0 +1,11 @@
+From: oat@example.com
+To: me@example.org
+Subject: Re: Loop
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+In-Reply-To: <loop-a@mail.example>
+References: <loop-a@mail.example> <loop-b@mail.example>
+Message-ID: <loop-b@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+B refers to A.

@@ -1,0 +1,26 @@
+From: jane@example.com
+To: me@example.org
+Subject: Thai file names
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="t"
+Message-ID: <thai-filename@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+--t
+Content-Type: text/plain; charset=utf-8
+
+Files attached.
+--t
+Content-Type: application/pdf
+Content-Disposition: attachment; filename*0*=utf-8''%E0%B8%A3%E0%B8%B2%E0%B8%A2%E0%B8%87%E0%B8%B2%E0%B8%99;
+ filename*1*=%E0%B8%9B%E0%B8%A3%E0%B8%B0%E0%B8%88%E0%B8%B3%E0%B9%80%E0%B8%94%E0%B8%B7%E0%B8%AD%E0%B8%99.pdf
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQgZXhhbXBsZQ==
+--t
+Content-Type: image/jpeg
+Content-Disposition: attachment; filename="=?utf-8?B?4Lij4Li54Lib4LiW4LmI4Liy4LiiLmpwZw==?="
+Content-Transfer-Encoding: base64
+
+/9j/4GV4YW1wbGU=
+--t--

@@ -1,0 +1,11 @@
+From: Example Market <deals@market.example>
+To: me@example.org
+Subject: Weekend deal: 20% off
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+List-Unsubscribe: <mailto:leave@market.example>
+Precedence: bulk
+Message-ID: <marketing-discount-code@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+Use code SAVE2026 at checkout. Only this weekend.

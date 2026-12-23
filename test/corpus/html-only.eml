@@ -1,0 +1,9 @@
+From: Bob <bob@example.net>
+To: me@example.org
+Subject: Only HTML
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Message-ID: <html-only@mail.example>
+Date: Tue, 01 Dec 2026 09:00:00 +0700
+
+<html><body><h1>Hello</h1><p>This mail has <b>no</b> plain part.</p><blockquote><p>the earlier message</p></blockquote></body></html>
