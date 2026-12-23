@@ -1,9 +1,11 @@
 name: ci
 
 on:
+  # Edited too: a title or body changed after a run must not keep its green check.
   pull_request:
+    types: [opened, synchronize, reopened, edited]
+  # Every branch and tag: whatever is pushed is already public.
   push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -48,10 +50,25 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          range="$HEAD_SHA"
-          if git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then range="$BASE_SHA..$HEAD_SHA"; fi
-          node scripts/public-rules.mjs --all --range "$range"
-          gitleaks git --redact --no-banner --log-opts="$range"
+          head="$HEAD_SHA"
+          case "$GITHUB_REF" in
+            # The checkout turns an annotated tag into a plain one; fetch the tag itself.
+            refs/tags/*)
+              git fetch -q -f origin "$GITHUB_REF:$GITHUB_REF"
+              head=$(git rev-parse "$GITHUB_REF")
+              ;;
+          esac
+          if git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            set -- "$BASE_SHA..$head"
+          elif [ "$GITHUB_REF" != refs/heads/main ] && git rev-parse -q --verify origin/main >/dev/null; then
+            set -- "$head" --not origin/main
+          else
+            set -- "$head"
+          fi
+          node scripts/public-rules.mjs --all --range "$@"
+          gitleaks git --redact --no-banner --log-opts="-m $*"
+          messages=$(git log --format=%B "$@")
+          printf '%s\n' "$messages" "$PR_TITLE" "$PR_BODY" | gitleaks stdin --redact --no-banner -c .gitleaks.toml
 
   check:
     runs-on: ubuntu-24.04
