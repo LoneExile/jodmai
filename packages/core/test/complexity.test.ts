@@ -6,6 +6,10 @@ import { addressKey, parseAddress } from '@jodmai/core/address';
 import { htmlToText } from '@jodmai/core/html-text';
 import { splitMbox } from '@jodmai/core/mbox';
 import { parseMail, readPart } from '@jodmai/core/mime';
+import { splitText, visibleText } from '@jodmai/core/quote';
+import { hasFailed, impersonationSigns, isAuthentic, senderCategory } from '@jodmai/core/sender';
+import { normalizeSubject } from '@jodmai/core/subject';
+import { threadDecision } from '@jodmai/core/thread';
 import { describe, expect, it } from 'vitest';
 
 /** Characters and short sequences that steer parsers, alone and as openers without an end. */
@@ -114,6 +118,46 @@ const ENTRIES: Record<string, Entry> = {
   'parseAddress in brackets': {
     build: (filler) => `x <${filler}z@example.com>`,
     run: (text: string) => parseAddress(text),
+  },
+  normalizeSubject: {
+    build: (filler) => `Re: a${filler}z`,
+    run: (subject: string) => normalizeSubject(subject),
+  },
+  'splitText and visibleText': {
+    build: (filler) => `a\n${filler}z`,
+    run: (text: string) => visibleText(text, splitText(text)),
+  },
+  impersonationSigns: {
+    build: (filler) => ({ from: { address: `a@a${filler}z.example`, name: `a${filler}z` } }),
+    run: (from: never) => impersonationSigns(from),
+  },
+  'the sender checks': {
+    build: (filler) => ({
+      from: { address: `a${filler}z@b.example` },
+      auth: { spf: 'pass', dkim: 'fail', dmarc: 'none', spfDomain: `a${filler}z` },
+    }),
+    run: (input: { from: { address: string }; auth: never }) => {
+      isAuthentic(input.auth, input.from.address);
+      hasFailed(input.auth, input.from.address);
+      senderCategory({
+        known: false,
+        override: null,
+        inThreadHeWrote: false,
+        mail: input as never,
+      });
+    },
+  },
+  threadDecision: {
+    build: (filler) => ({
+      subject: `Re: a${filler}z`,
+      addresses: filler.split(''),
+      at: new Date(0),
+    }),
+    run: (message: never) =>
+      threadDecision(message, {
+        byRef: [],
+        bySubject: [{ threadId: 't', lastAt: new Date(0), addresses: ['nobody@example.com'] }],
+      }),
   },
   splitMbox: {
     build: (filler) => mail(`From x\n${filler}`),
