@@ -43,7 +43,7 @@ async function* blocks(input: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Arr
   if (pending.length > 0) yield join(pending);
 }
 
-type Message = { parts: Uint8Array[]; blank: number };
+type Message = { parts: Uint8Array[]; blank: number; from: Uint8Array };
 
 /** The blank line before the next separator belongs to the file, not to the message. */
 function bytesOf({ parts, blank }: Message): Uint8Array {
@@ -51,8 +51,16 @@ function bytesOf({ parts, blank }: Message): Uint8Array {
   return blank ? whole.subarray(0, whole.length - blank) : whole;
 }
 
-export async function* splitMbox(input: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array> {
+/**
+ * @param onFrom is told the `From ` line of each message just before the message is given,
+ * since that line holds when it was received.
+ */
+export async function* splitMbox(
+  input: AsyncIterable<Uint8Array>,
+  onFrom?: (line: string) => void,
+): AsyncIterable<Uint8Array> {
   let message: Message | null = null;
+  const give = ({ from }: Message) => onFrom?.(new TextDecoder().decode(from).trimEnd());
   /** Length of the blank line just read, 0 when the last line had text. */
   let blank = 0;
   let first = true;
@@ -68,9 +76,10 @@ export async function* splitMbox(input: AsyncIterable<Uint8Array>): AsyncIterabl
         if (message) {
           message.parts.push(block.subarray(kept, start));
           message.blank = blank;
+          give(message);
           yield bytesOf(message);
         }
-        message = { parts: [], blank: 0 };
+        message = { parts: [], blank: 0, from: block.subarray(start, end) };
         kept = end;
         blank = 0;
         first = false;
@@ -94,6 +103,7 @@ export async function* splitMbox(input: AsyncIterable<Uint8Array>): AsyncIterabl
   }
   if (message) {
     message.blank = blank;
+    give(message);
     yield bytesOf(message);
   }
 }

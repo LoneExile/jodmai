@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { splitMbox } from '@jodmai/core/mbox';
 import type { SystemLabel } from '../db/schema.ts';
 
-export type MailSource = { raw: Uint8Array; folder: string; sent: boolean };
+export type MailSource = { raw: Uint8Array; folder: string; sent: boolean; receivedAt: Date };
 export type Folder = { system: SystemLabel } | { name: string };
 
 const MAX_FOLDER = 200;
@@ -40,6 +40,28 @@ const folderOf = (names: string[]) =>
     .slice(0, MAX_FOLDER)
     .toWellFormed();
 
+/** As much of a message as its top `Received` header is looked for in. */
+const HEADERS = 64 * 1024;
+
+/**
+ * When whoever held the mail before received it: its top `Received` header, else the date
+ * of its mbox line. A `Date` header is the sender's to write and is not asked.
+ */
+function receivedTime(raw: Uint8Array, mboxLine: string): number {
+  const head = new TextDecoder('latin1').decode(raw.subarray(0, HEADERS)).split(/\r?\n/);
+  const end = head.indexOf('');
+  const lines = end < 0 ? head : head.slice(0, end);
+  const first = lines.findIndex((line) => /^received:/i.test(line));
+  if (first >= 0) {
+    let header = lines[first] as string;
+    for (let i = first + 1; /^[ \t]/.test(lines[i] ?? ''); i++) header += lines[i];
+    const time = Date.parse(header.slice(header.lastIndexOf(';') + 1));
+    if (!Number.isNaN(time)) return time;
+  }
+  // `From sender Tue Dec  1 09:00:00 2026`: what follows the sender.
+  return Date.parse(mboxLine.slice(mboxLine.indexOf(' ', 'From '.length) + 1));
+}
+
 async function isMbox(file: string): Promise<boolean> {
   const handle = await open(file, 'r');
   try {
@@ -61,14 +83,27 @@ export async function* mailUnder(
   options: { label?: string; sent?: boolean },
   skip: (file: string) => void,
 ): AsyncGenerator<MailSource> {
+  const started = Date.now();
+  /** For a mail that says nothing: just after the one before it, so file order holds. */
+  let previous = started;
+
   async function* from(file: string, folder: string, mbox: boolean): AsyncGenerator<MailSource> {
     const name = options.label ?? folder;
     const sent = options.sent === true || SENT.has(basename(name).toLowerCase());
+    const source = (raw: Uint8Array, mboxLine: string): MailSource => {
+      const said = receivedTime(raw, mboxLine);
+      previous = Number.isNaN(said) ? previous + 1 : Math.min(said, started);
+      return { raw, folder: name, sent, receivedAt: new Date(previous) };
+    };
     if (!mbox) {
-      yield { raw: await readFile(file), folder: name, sent };
+      yield source(await readFile(file), '');
       return;
     }
-    for await (const raw of splitMbox(createReadStream(file))) yield { raw, folder: name, sent };
+    let line = '';
+    const messages = splitMbox(createReadStream(file), (from) => {
+      line = from;
+    });
+    for await (const raw of messages) yield source(raw, line);
   }
 
   async function* walk(directory: string, names: string[]): AsyncGenerator<MailSource> {

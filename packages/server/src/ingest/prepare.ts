@@ -70,7 +70,6 @@ export async function prepare(
   mail: ParsedMail,
   arrival: Arrival,
   mine: (address: string) => boolean,
-  now: Date,
 ) {
   const from = address(mail.from);
   const read = mail.authResults;
@@ -94,12 +93,14 @@ export async function prepare(
     in_reply_to: ids(mail.inReplyTo),
     refs: ids(mail.references),
     from_addr: from ? from.address : null,
+    from_key: from ? cut(addressKey(from.address), MAX_ADDRESS) : null,
+    mine: from !== null && mine(from.address),
     from_name: optional(from?.name, MAX_NAME),
     subject,
     topic: cut(normalizeSubject(subject), MAX_TOPIC),
     sent_at: date,
-    // Imported history arrived when it was written; no date puts it in the future.
-    received_at: !arrival.imported ? arrival.receivedAt : date && date < now ? date : now,
+    // Our own time of receiving it, never the date the sender wrote: threads go by it.
+    received_at: arrival.receivedAt,
     body_text: text.toWellFormed(),
     preview: cut(preview, PREVIEW),
     quote_start: split.quoteStart,

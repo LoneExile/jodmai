@@ -12,27 +12,31 @@ const arrival: Arrival = {
   fromSent: false,
   unreadable: false,
 };
-const mine = (address: string) => address === 'me@example.org';
+const mine = (address: string) => address.toLowerCase() === 'me@example.org';
 const of = async (source: string, more: Partial<Arrival> = {}) =>
   prepare(
     await parseMail(new TextEncoder().encode(source), { trustedAuthServId: 'mx.example' }),
     { ...arrival, ...more },
     mine,
-    now,
   );
 const corpus = (name: string) =>
   readFileSync(new URL(`../../../../test/corpus/${name}`, import.meta.url), 'utf8');
 
 describe('prepare', () => {
-  it('keeps the date of a message and counts its arrival', async () => {
+  it('keeps the date of a message, and takes its arrival from the delivery alone', async () => {
     const source = 'From: a@example.com\r\nDate: 1 Jan 2035 00:00:00 +0000\r\n\r\nx\r\n';
-    const arrived = await of(source);
-    expect(arrived.message.sent_at?.getUTCFullYear()).toBe(2035);
-    expect(arrived.message.received_at).toEqual(now);
-    // Imported history arrives when it was written, never later than now.
-    expect((await of(source, { imported: true })).message.received_at).toEqual(now);
-    const old = source.replace('2035', '2019');
-    expect((await of(old, { imported: true })).message.received_at.getUTCFullYear()).toBe(2019);
+    for (const imported of [false, true]) {
+      const { message } = await of(source, { imported });
+      expect(message.sent_at?.getUTCFullYear()).toBe(2035);
+      expect(message.received_at).toEqual(now);
+    }
+  });
+
+  it('notes the sender as addresses are compared, and whether it is the owner', async () => {
+    const mine = await of('From: Me <ME@Example.org>\r\n\r\nx\r\n');
+    expect(mine.message).toMatchObject({ from_key: 'me@example.org', mine: true });
+    expect((await of('From: a@example.com\r\n\r\nx\r\n')).message.mine).toBe(false);
+    expect((await of('Subject: no sender\r\n\r\nx\r\n')).message.from_key).toBeNull();
   });
 
   it('is sent by the owner only from a Sent folder of an import', async () => {

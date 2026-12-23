@@ -62,6 +62,51 @@ describe('mailUnder', () => {
   });
 });
 
+describe('when an imported mail was received', () => {
+  const times = async (path: string) => {
+    const found: Date[] = [];
+    for await (const source of mailUnder(join(root, path), {}, () => {})) {
+      found.push(source.receivedAt);
+    }
+    return found;
+  };
+
+  it('is what the top Received header says, else the mbox line, and never the Date', async () => {
+    await put(
+      'a.mbox',
+      [
+        'From a@example.com Tue Dec  1 09:00:00 2026',
+        'Received: from b.example by c.example;',
+        ' Wed, 2 Dec 2026 10:00:00 +0000',
+        'Received: from a.example by b.example; Mon, 30 Nov 2026 10:00:00 +0000',
+        'Date: Mon, 1 Jan 2035 00:00:00 +0000',
+        '',
+        'x',
+        '',
+        'From a@example.com Thu Dec  3 09:00:00 2026',
+        'Date: Mon, 1 Jan 1990 00:00:00 +0000',
+        '',
+        'x',
+        '',
+      ].join('\n'),
+    );
+    const [first, second] = await times('a.mbox');
+    expect(first?.toISOString()).toBe('2026-12-02T10:00:00.000Z');
+    expect([second?.getFullYear(), second?.getDate(), second?.getHours()]).toEqual([2026, 3, 9]);
+  });
+
+  it('is its place in the files when nothing says, and never later than now', async () => {
+    await put('b/1.eml', 'Date: Mon, 1 Jan 2035 00:00:00 +0000\n\nx\n');
+    await put('b/2.eml', 'Date: Mon, 1 Jan 1990 00:00:00 +0000\n\nx\n');
+    await put('b/3.eml', 'Received: x; Mon, 1 Jan 2035 00:00:00 +0000\n\nx\n');
+    const started = Date.now();
+    const [one, two, three] = (await times('b')).map((time) => time.getTime());
+    expect(two).toBeGreaterThan(one as number);
+    expect(one).toBeGreaterThanOrEqual(started);
+    expect(three).toBeLessThanOrEqual(Date.now());
+  });
+});
+
 describe('folderLabel', () => {
   it('maps the folders every mail program has, and keeps other names', () => {
     expect(folderLabel('INBOX')).toEqual({ system: 'inbox' });

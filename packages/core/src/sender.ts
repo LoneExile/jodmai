@@ -1,6 +1,6 @@
 /** What can be said about who sent a message. Every input is the sender's to choose. */
 import { domainToUnicode } from 'node:url';
-import { addressKey } from './address.ts';
+import { addressKey, untagged } from './address.ts';
 import type { AuthVerdicts, ParsedMail } from './types.ts';
 
 export type Category = 'person' | 'update' | 'new';
@@ -47,16 +47,11 @@ const USUAL_ENDINGS = new Set(
   'com net org edu gov info biz co io th uk us de fr jp cn au in sg ru example test'.split(' '),
 );
 
-/** The mailbox without its plus tag: `support+t1@` is `support@`. */
-const untagged = (address: string): string => {
-  const key = addressKey(address);
-  const plus = key.indexOf('+');
-  const at = key.lastIndexOf('@');
-  return plus > 0 && plus < at ? key.slice(0, plus) + key.slice(at) : key;
-};
+/** The mailbox an address names. */
+const mailbox = (address: string) => untagged(addressKey(address));
 
 function namesAnotherAddress(name: string, address: string): boolean {
-  const own = untagged(address);
+  const own = mailbox(address);
   // A full-width @ reads as one, and so does an ideographic full stop.
   const plain = name.normalize('NFKC').replaceAll('\u3002', '.');
   const apart = /\s@\s/.test(plain);
@@ -79,7 +74,7 @@ function namesAnotherAddress(name: string, address: string): boolean {
           ENDING.test(ending) &&
           LETTER.test(labels.at(-2) ?? '') &&
           (!apart || USUAL_ENDINGS.has(ending.toLowerCase())) &&
-          untagged(word) !== own
+          mailbox(word) !== own
         );
       })
   );

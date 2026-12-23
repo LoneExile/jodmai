@@ -115,6 +115,17 @@ describe('loadConfig', () => {
       // Every address, by a slip of the pen.
       '10.0.0.1/0',
       '2001:db8::1/0',
+      // Wider than anyone's network.
+      '10.0.0.0/7',
+      '0.0.0.0/1',
+      '2001:db8::/15',
+      '::/1',
+      // IPv4 written as IPv6, which would match IPv4 callers.
+      '::ffff:10.0.0.1',
+      '::ffff:10.0.0.1/8',
+      '::ffff:a00:0/104',
+      '0:0:0:0:0:ffff:0a00:0001',
+      '::/16',
     ]) {
       expect(() => behind(peers), peers).toThrow(/TRUSTED_PROXY must/);
     }
@@ -122,6 +133,14 @@ describe('loadConfig', () => {
     expect(behind('0.0.0.0/0').trustedProxy?.peers.check('203.0.113.9')).toBe(true);
     expect(behind('::/0').trustedProxy?.peers.check('2001:db8::1', 'ipv6')).toBe(true);
     expect(behind('2001:db8::/32').trustedProxy?.peers.check('2001:db8::1', 'ipv6')).toBe(true);
+    expect(behind('10.0.0.0/8, 2001::/16').trustedProxy?.peers.check('10.0.0.1')).toBe(true);
+
+    const header = (name: string) =>
+      loadConfig({ ...env, TRUSTED_PROXY: '10.0.0.1', TRUSTED_PROXY_HEADER: name });
+    for (const name of [' ', 'x-real-ip:', 'a,b', 'x real ip', 'é']) {
+      expect(() => header(name), name).toThrow(/TRUSTED_PROXY_HEADER must/);
+    }
+    expect(header(' X-Real-IP ').trustedProxy?.header).toBe('x-real-ip');
     expect(() => loadConfig({ ...env, PORT: '70000' })).toThrow(/PORT/);
     expect(() => loadConfig({ ...env, SETUP_CODE: '1234-56' })).toThrow(/SETUP_CODE/);
   });

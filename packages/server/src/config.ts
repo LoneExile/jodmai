@@ -50,6 +50,36 @@ function appUrl(value: string, problems: string[]): URL {
 }
 
 const PREFIX = /^(0|[1-9]\d{0,2})$/;
+/** An HTTP header name: a token. */
+const TOKEN = /^[!#$%&'*+.^_`|~\dA-Za-z-]+$/;
+
+/** Whether an IPv6 range takes in IPv4 callers, which arrive as mapped addresses. */
+function reachesIpv4(address: string, bits: number): boolean {
+  const range = new BlockList();
+  range.addSubnet(address, bits, 'ipv6');
+  return (
+    new URL(`http://[${address}]`).hostname.startsWith('[::ffff:') ||
+    range.check('0.0.0.0') ||
+    range.check('255.255.255.255')
+  );
+}
+
+/** One entry of `TRUSTED_PROXY`, or null for anything looser than it may be. */
+function peer(entry: string): { address: string; bits: number; family: 'ipv4' | 'ipv6' } | null {
+  const [address = '', prefix, ...rest] = entry.split('/');
+  const version = address.includes('%') ? 0 : isIP(address);
+  if (!version || rest.length > 0 || (prefix !== undefined && !PREFIX.test(prefix))) return null;
+  const family = version === 6 ? 'ipv6' : 'ipv4';
+  const max = version === 6 ? 128 : 32;
+  const bits = prefix === undefined ? max : Number(prefix);
+  if (bits > max) return null;
+  // Everybody, written out on purpose and no other way.
+  if (bits === 0)
+    return address === '0.0.0.0' || address === '::' ? { address, bits, family } : null;
+  if (bits < (version === 6 ? 16 : 8)) return null;
+  if (version === 6 && reachesIpv4(address, bits)) return null;
+  return { address, bits, family };
+}
 
 /**
  * Plain addresses and CIDR ranges, comma separated, and nothing looser: whoever is listed
@@ -59,16 +89,15 @@ const PREFIX = /^(0|[1-9]\d{0,2})$/;
 function peerList(value: string, problems: string[]): BlockList {
   const list = new BlockList();
   for (const entry of value.split(',')) {
-    const [address = '', prefix, ...rest] = entry.trim().split('/');
-    const family = address.includes('%') ? 0 : isIP(address);
-    const max = family === 6 ? 128 : 32;
-    const bits = prefix === undefined ? max : PREFIX.test(prefix) ? Number(prefix) : Number.NaN;
-    const everybody = address === '0.0.0.0' || address === '::';
-    if (!family || rest.length > 0 || !(bits <= max) || (bits === 0 && !everybody)) {
-      problems.push('TRUSTED_PROXY must list plain addresses or CIDR ranges, such as 10.0.0.0/8');
+    const parsed = peer(entry.trim());
+    if (!parsed) {
+      problems.push(
+        'TRUSTED_PROXY must list plain addresses or CIDR ranges, such as 10.0.0.0/8, no wider ' +
+          'than /8 (IPv4) or /16 (IPv6), IPv4 not written as IPv6; all: 0.0.0.0/0 or ::/0',
+      );
       break;
     }
-    list.addSubnet(address, bits, family === 6 ? 'ipv6' : 'ipv4');
+    list.addSubnet(parsed.address, parsed.bits, parsed.family);
   }
   return list;
 }
@@ -121,7 +150,14 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   };
   const { TRUSTED_PROXY: peers, TRUSTED_PROXY_HEADER: header } = env;
   if (peers && header) {
-    config.trustedProxy = { header: header.toLowerCase(), peers: peerList(peers, problems) };
+    // A name no request can carry would make every sign-in through the proxy fail.
+    if (!TOKEN.test(header.trim())) {
+      problems.push('TRUSTED_PROXY_HEADER must be the name of an HTTP header');
+    }
+    config.trustedProxy = {
+      header: header.trim().toLowerCase(),
+      peers: peerList(peers, problems),
+    };
   } else if (peers || header) {
     problems.push('TRUSTED_PROXY and TRUSTED_PROXY_HEADER must be set together');
   }

@@ -9,7 +9,7 @@ import { parseMail, readPart } from '@jodmai/core/mime';
 import { splitText, visibleText } from '@jodmai/core/quote';
 import { hasFailed, impersonationSigns, isAuthentic, senderCategory } from '@jodmai/core/sender';
 import { normalizeSubject } from '@jodmai/core/subject';
-import { threadMail } from '@jodmai/core/thread';
+import { adopts, answeredAmong, membersOf, type ThreadMail } from '@jodmai/core/thread';
 import { describe, expect, it } from 'vitest';
 
 /** Characters and short sequences that steer parsers, alone and as openers without an end. */
@@ -35,6 +35,18 @@ type Entry = {
   build(filler: string): unknown;
   run(input: never): unknown;
 };
+
+const threadMail = (from: string, recipients: string[]): ThreadMail => ({
+  key: from,
+  receivedAt: new Date(0),
+  ids: ['a'],
+  cites: ['b'],
+  from,
+  recipients,
+  own: false,
+  mine: false,
+  failed: false,
+});
 
 const encoder = new TextEncoder();
 const trusted = 'mx.cloudflare.net';
@@ -147,37 +159,21 @@ const ENTRIES: Record<string, Entry> = {
       });
     },
   },
-  // Many mails, everyone in them new: replies by headers, by subject, and to a shared id.
-  threadMail: {
+  // Many mails in one thread, each bringing in the next.
+  membersOf: {
     build: (filler) =>
       Array.from({ length: Math.ceil(filler.length / 16) }, (_, i) => ({
-        key: String(i).padStart(8, '0'),
-        ids: [i % 5 === 0 ? 'shared' : String(i)],
-        cites: i % 7 === 0 ? [] : [i % 3 === 0 ? 'shared' : String(i - 1)],
-        from: `p${i}@x.example`,
-        recipients: [`p${i + 1}@x.example`],
-        own: i % 11 === 0,
-        mine: i % 13 === 0,
-        failed: false,
-        subject: 'Re: a',
-        at: new Date(i * 1000),
+        ...threadMail(`p${i}@x.example`, [`p${i + 1}@x.example`]),
+        key: String(i),
       })),
-    run: (mail: never) => threadMail(mail),
+    run: (mails: ThreadMail[]) => membersOf(mails, mails[0] as ThreadMail),
   },
-  'threadMail on one mail': {
-    build: (filler) => ({
-      key: 'k',
-      ids: [filler],
-      cites: [filler],
-      from: `a${filler}z@b.example`,
-      recipients: filler.split(''),
-      own: false,
-      mine: true,
-      failed: false,
-      subject: `Re: a${filler}z`,
-      at: new Date(0),
-    }),
-    run: (mail: never) => threadMail([mail]),
+  'answeredAmong and adopts': {
+    build: (filler) => threadMail(`a${filler}z@b.example`, filler.split('')),
+    run: (mail: ThreadMail) => {
+      answeredAmong(mail, [mail, threadMail('c@example.com', mail.recipients)]);
+      adopts(mail, mail);
+    },
   },
   splitMbox: {
     build: (filler) => mail(`From x\n${filler}`),

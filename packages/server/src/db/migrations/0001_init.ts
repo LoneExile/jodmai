@@ -111,6 +111,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       owner_id uuid not null references users on delete cascade,
       subject_norm text not null,
       participant_key text not null,
+      -- Who takes part, as far as the thread's mails say.
+      members text[] not null default '{}',
       last_at timestamptz not null
     );
     create index threads_recent on threads (owner_id, last_at desc, id);
@@ -120,6 +122,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       id uuid primary key default gen_random_uuid(),
       owner_id uuid not null references users on delete cascade,
       thread_id uuid not null references threads,
+      -- The mail it hangs under; a thread is such a tree.
+      parent_id uuid references messages on delete set null,
+      -- Of the owner's own reply: the mail it was written as an answer to.
+      answers_id uuid references messages on delete set null,
       blob text not null references blobs,
       direction text not null check (direction in ('in', 'out')),
       fingerprint text not null,
@@ -128,7 +134,11 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       in_reply_to text[] not null default '{}',
       refs text[] not null default '{}',
       from_addr text,
+      -- The sender's address as addresses are compared.
+      from_key text,
       from_name text,
+      -- The sender's address is one of the owner's.
+      mine boolean not null default false,
       subject text not null,
       sent_at timestamptz,
       received_at timestamptz not null,
@@ -165,11 +175,16 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     );
     create index messages_arrival on messages (owner_id, received_at desc, id);
     create index messages_thread on messages (thread_id, received_at);
-    create index messages_wire_id on messages (owner_id, wire_id);
-    create index messages_message_id on messages (owner_id, message_id);
+    create index messages_wire_id on messages (owner_id, wire_id, received_at);
+    create index messages_message_id on messages (owner_id, message_id, received_at);
     create index messages_refs on messages using gin (refs);
     create index messages_replies on messages using gin (in_reply_to);
-    create index messages_topic on messages (owner_id, topic);
+    -- Citers that hang nowhere, found without reading through all that do.
+    create index messages_loose_refs on messages using gin (refs) where parent_id is null;
+    create index messages_loose_replies on messages using gin (in_reply_to)
+      where parent_id is null;
+    create index messages_topic on messages (owner_id, topic, received_at);
+    create index messages_parent on messages (parent_id);
 
     create table deliveries (
       id uuid primary key default gen_random_uuid(),

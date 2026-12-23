@@ -31,6 +31,13 @@ function punycode(domain: string): string {
   }
 }
 
+/** The mailbox of a comparison key without its plus tag: `support+t1@` is `support@`. */
+export function untagged(key: string): string {
+  const plus = key.indexOf('+');
+  const at = key.lastIndexOf('@');
+  return plus > 0 && plus < at ? key.slice(0, plus) + key.slice(at) : key;
+}
+
 /** The form addresses are compared in: lower case, punycode domain, no trailing dot. */
 export function addressKey(address: string): string {
   const text = address.trim().toLowerCase();

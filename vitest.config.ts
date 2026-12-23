@@ -13,15 +13,20 @@ export default defineConfig({
       {
         test: {
           name: 'complexity',
-          include: ['packages/core/test/complexity.test.ts'],
+          include: [
+            'packages/*/test/**/*.complexity.test.ts',
+            'packages/core/test/complexity.test.ts',
+          ],
           // Timings: after the others, with the machine to itself.
           sequence: { groupOrder: 1 },
+          globalSetup: 'packages/server/test/global-setup.ts',
         },
       },
       {
         test: {
           name: 'server',
           include: ['packages/server/test/**/*.test.ts'],
+          exclude: ['packages/server/test/**/*.complexity.test.ts'],
           // Starts PostgreSQL unless TEST_DATABASE_URL already names one.
           globalSetup: 'packages/server/test/global-setup.ts',
         },

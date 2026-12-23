@@ -69,12 +69,15 @@ export interface DB {
     owner_id: string;
     subject_norm: string;
     participant_key: string;
+    members: Generated<string[]>;
     last_at: Date;
   };
   messages: {
     id: Generated<string>;
     owner_id: string;
     thread_id: string;
+    parent_id: Generated<string | null>;
+    answers_id: Generated<string | null>;
     blob: string;
     direction: 'in' | 'out';
     fingerprint: string;
@@ -83,7 +86,9 @@ export interface DB {
     in_reply_to: Generated<string[]>;
     refs: Generated<string[]>;
     from_addr: string | null;
+    from_key: string | null;
     from_name: string | null;
+    mine: Generated<boolean>;
     subject: string;
     sent_at: Date | null;
     received_at: Date;
