@@ -6,5 +6,12 @@
   "type": "module",
   "exports": {
     "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1196.0",
+    "@jodmai/core": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
   }
 }
