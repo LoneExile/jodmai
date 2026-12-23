@@ -198,6 +198,33 @@ describe('signing in', () => {
     expect((await browser.request('/api/me')).status).toBe(401);
   });
 
+  it('counts the 30 days from the last use, not from the last day it was noted', async () => {
+    const browser = (await open()).browser();
+    await browser.claim();
+    minutes(23 * 60);
+    expect((await browser.request('/api/me')).status).toBe(200);
+    minutes(29 * 24 * 60 + 23 * 60);
+    expect((await browser.request('/api/me')).status).toBe(200);
+  });
+
+  it('sends the cookie again when use extends the session, up to half a year', async () => {
+    const browser = (await open()).browser();
+    await browser.claim();
+    const cookieAfter = async (days: number) => {
+      minutes(days * 24 * 60);
+      const response = await browser.request('/api/me');
+      expect(response.status).toBe(200);
+      return response.headers.get('set-cookie');
+    };
+    const lasts = (seconds: number) =>
+      new RegExp(`__Host-session=[\\w-]+; Max-Age=${seconds};.*HttpOnly; Secure; SameSite=Lax`);
+    expect(await cookieAfter(29)).toMatch(lasts(30 * 86_400));
+    expect(await cookieAfter(0)).toBeNull();
+    for (let day = 0; day < 6; day++) await cookieAfter(20);
+    // Day 169 of 180: what is left of it.
+    expect(await cookieAfter(20)).toMatch(lasts(11 * 86_400));
+  });
+
   it('adds another passkey to the signed-in account', async () => {
     await open();
     const browser = h.browser();

@@ -43,7 +43,11 @@ const COMMANDS = new Map<string, Command>([
 ]);
 
 async function run(): Promise<number> {
+  const argv = process.argv.slice(2);
+  // A passkey id may begin with a dash: what follows these two words is never an option.
+  if (argv[0] === 'passkey' && argv[1] === 'remove' && argv[2] !== '--') argv.splice(2, 0, '--');
   const { values, positionals } = parseArgs({
+    args: argv,
     allowPositionals: true,
     options: { external: { type: 'boolean', default: false } },
   });

@@ -1,6 +1,6 @@
 import { isIP, isIPv6 } from 'node:net';
 import { type Context, Hono } from 'hono';
-import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { getCookie } from 'hono/cookie';
 import { passkeys } from '../../auth/passkeys.ts';
 import { forgetOldAttempts, giveBack, takeAttempt } from '../../auth/rate-limit.ts';
 import {
@@ -15,8 +15,8 @@ import { claim, isClaimed, sameCode } from '../../auth/setup.ts';
 import type { Deps } from '../../deps.ts';
 import { jsonBody } from '../body.ts';
 import type { Env } from '../env.ts';
+import { clearSessionCookie, sendSessionCookie } from '../session-cookie.ts';
 
-const COOKIE = { path: '/', secure: true, httpOnly: true, sameSite: 'Lax' } as const;
 const userName = (value: unknown): string | null => {
   const name = typeof value === 'string' ? value.trim() : '';
   return name && name.length <= 100 && !/\p{Cc}/u.test(name) ? name : null;
@@ -57,7 +57,7 @@ export function authRoutes(deps: Deps): Hono<Env> {
   const signIn = async (c: Context<Env>, userId: string, passkeyId: string | null) => {
     const userAgent = c.req.header('user-agent') ?? '';
     const token = await createSession(db, userId, userAgent, clock(), passkeyId);
-    setCookie(c, SESSION_COOKIE, token, { ...COOKIE, maxAge: SESSION_LIFETIME / 1000 });
+    sendSessionCookie(c, token, SESSION_LIFETIME);
     await forgetOldAttempts(db, clock());
     return c.json({ ok: true });
   };
@@ -144,7 +144,7 @@ export function authRoutes(deps: Deps): Hono<Env> {
   routes.post('/auth/logout', async (c) => {
     const token = getCookie(c, SESSION_COOKIE);
     if (token) await endSession(db, token);
-    deleteCookie(c, SESSION_COOKIE, COOKIE);
+    clearSessionCookie(c);
     return c.body(null, 204);
   });
 

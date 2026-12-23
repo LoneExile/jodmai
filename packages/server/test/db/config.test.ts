@@ -96,11 +96,32 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...env, TRUSTED_PROXY: '10.0.0.0/8' })).toThrow(
       /TRUSTED_PROXY_HEADER/,
     );
-    for (const peers of ['nonsense', '10.0.0.0/33', '10.0.0.0/x']) {
-      expect(() => loadConfig({ ...env, TRUSTED_PROXY_HEADER: 'x', TRUSTED_PROXY: peers })).toThrow(
-        /TRUSTED_PROXY/,
-      );
+    const behind = (peers: string) =>
+      loadConfig({ ...env, TRUSTED_PROXY_HEADER: 'x', TRUSTED_PROXY: peers });
+    for (const peers of [
+      'nonsense',
+      ' ',
+      '10.0.0.1,',
+      '/8',
+      '10.0.0.1/',
+      '10.0.0.1/ ',
+      '10.0.0.0/33',
+      '10.0.0.0/x',
+      '10.0.0.0/08',
+      '10.0.0.0/0x8',
+      '10.0.0.0/8/8',
+      '2001:db8::/129',
+      'fe80::1%eth0',
+      // Every address, by a slip of the pen.
+      '10.0.0.1/0',
+      '2001:db8::1/0',
+    ]) {
+      expect(() => behind(peers), peers).toThrow(/TRUSTED_PROXY must/);
     }
+    // Every address, written out on purpose.
+    expect(behind('0.0.0.0/0').trustedProxy?.peers.check('203.0.113.9')).toBe(true);
+    expect(behind('::/0').trustedProxy?.peers.check('2001:db8::1', 'ipv6')).toBe(true);
+    expect(behind('2001:db8::/32').trustedProxy?.peers.check('2001:db8::1', 'ipv6')).toBe(true);
     expect(() => loadConfig({ ...env, PORT: '70000' })).toThrow(/PORT/);
     expect(() => loadConfig({ ...env, SETUP_CODE: '1234-56' })).toThrow(/SETUP_CODE/);
   });

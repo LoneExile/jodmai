@@ -41,12 +41,18 @@ export async function createSession(
   return token;
 }
 
-/** The signed-in user. Use pushes the end of a session out again, at most once a day. */
+/** Use of a session is noted, and its end moved out, at most this often. */
+const RENEW_AFTER = 60 * 60_000;
+
+/**
+ * The signed-in user. `renewedUntil` is set when this use moved the end of the session, so
+ * that the browser's cookie can be moved with it.
+ */
 export async function findSession(
   db: Db,
   token: string,
   now: Date,
-): Promise<{ user: User; session: Session } | null> {
+): Promise<{ user: User; session: Session; renewedUntil: Date | null } | null> {
   const token_hash = hash(token);
   const found = await db
     .selectFrom('sessions')
@@ -62,20 +68,20 @@ export async function findSession(
     .where('expires_at', '>', now)
     .executeTakeFirst();
   if (!found) return null;
-  if (now.getTime() - found.last_seen_at.getTime() >= DAY) {
+  let renewedUntil: Date | null = null;
+  if (now.getTime() - found.last_seen_at.getTime() >= RENEW_AFTER) {
     const latest = found.created_at.getTime() + SESSION_MAX_AGE;
+    renewedUntil = new Date(Math.min(now.getTime() + SESSION_LIFETIME, latest));
     await db
       .updateTable('sessions')
-      .set({
-        last_seen_at: now,
-        expires_at: new Date(Math.min(now.getTime() + SESSION_LIFETIME, latest)),
-      })
+      .set({ last_seen_at: now, expires_at: renewedUntil })
       .where('token_hash', '=', token_hash)
       .execute();
   }
   return {
     user: { id: found.id, name: found.name, role: found.role },
     session: { hash: token_hash, createdAt: found.created_at },
+    renewedUntil,
   };
 }
 

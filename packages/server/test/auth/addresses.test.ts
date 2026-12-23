@@ -140,6 +140,19 @@ describe('the command line', () => {
       const user = await db.selectFrom('users').select('id').executeTakeFirstOrThrow();
       await createSession(db, user.id, 'phone', new Date(), 'key-one');
       await createSession(db, user.id, 'laptop', new Date(), null);
+      // Credential ids are random base64url: some begin with a dash.
+      await db
+        .insertInto('passkeys')
+        .values({
+          id: '-dash-key',
+          user_id: user.id,
+          public_key: Buffer.from([1]),
+          counter: 0,
+          name: 'Passkey',
+          last_used_at: null,
+        })
+        .execute();
+      expect((await run('passkey', 'remove', '-dash-key')).code).toBe(0);
       const count = async () => (await db.selectFrom('sessions').selectAll().execute()).length;
 
       expect((await run('passkey', 'list')).out).toMatch(/key-one/);

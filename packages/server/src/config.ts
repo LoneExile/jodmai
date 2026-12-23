@@ -49,19 +49,26 @@ function appUrl(value: string, problems: string[]): URL {
   return url ?? new URL('http://localhost');
 }
 
-/** Addresses and CIDR ranges, comma separated. */
+const PREFIX = /^(0|[1-9]\d{0,2})$/;
+
+/**
+ * Plain addresses and CIDR ranges, comma separated, and nothing looser: whoever is listed
+ * may name any client address. Everybody is written `0.0.0.0/0` or `::/0`, so that no slip
+ * of the pen means it.
+ */
 function peerList(value: string, problems: string[]): BlockList {
   const list = new BlockList();
-  for (const entry of value.split(',').map((e) => e.trim())) {
-    const [address = '', prefix, ...rest] = entry.split('/');
-    const family = isIP(address) === 6 ? 'ipv6' : 'ipv4';
-    const bits = prefix === undefined ? (family === 'ipv6' ? 128 : 32) : Number(prefix);
-    const max = family === 'ipv6' ? 128 : 32;
-    if (!isIP(address) || rest.length > 0 || !Number.isInteger(bits) || bits < 0 || bits > max) {
-      problems.push('TRUSTED_PROXY must list addresses or ranges such as 10.0.0.0/8');
+  for (const entry of value.split(',')) {
+    const [address = '', prefix, ...rest] = entry.trim().split('/');
+    const family = address.includes('%') ? 0 : isIP(address);
+    const max = family === 6 ? 128 : 32;
+    const bits = prefix === undefined ? max : PREFIX.test(prefix) ? Number(prefix) : Number.NaN;
+    const everybody = address === '0.0.0.0' || address === '::';
+    if (!family || rest.length > 0 || !(bits <= max) || (bits === 0 && !everybody)) {
+      problems.push('TRUSTED_PROXY must list plain addresses or CIDR ranges, such as 10.0.0.0/8');
       break;
     }
-    list.addSubnet(address, bits, family);
+    list.addSubnet(address, bits, family === 6 ? 'ipv6' : 'ipv4');
   }
   return list;
 }
