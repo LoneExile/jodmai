@@ -149,14 +149,17 @@ const ENTRIES: Record<string, Entry> = {
   },
   threadDecision: {
     build: (filler) => ({
+      from: `a${filler}z@b.example`,
+      recipients: filler.split(''),
+      own: true,
+      unverified: false,
       subject: `Re: a${filler}z`,
-      addresses: filler.split(''),
       at: new Date(0),
     }),
     run: (message: never) =>
       threadDecision(message, {
         byRef: [],
-        bySubject: [{ threadId: 't', lastAt: new Date(0), addresses: ['nobody@example.com'] }],
+        bySubject: [{ threadId: 't', lastAt: new Date(0), participants: ['nobody@example.com'] }],
       }),
   },
   splitMbox: {

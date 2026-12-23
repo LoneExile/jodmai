@@ -32,40 +32,64 @@ export function isAuthentic(auth: AuthVerdicts, fromAddress: string): boolean {
 
 /** A check was made and failed. Missing verdicts are not a failure. */
 export function hasFailed(auth: AuthVerdicts, fromAddress: string): boolean {
+  // A DMARC pass is an aligned pass by definition, whatever one of the two checks said.
+  if (auth.dmarc === 'pass') return false;
   if (auth.dmarc === 'fail') return true;
   return (auth.spf === 'fail' || auth.dkim === 'fail') && !alignedPass(auth, fromAddress);
 }
 
-const BETWEEN_WORDS = /[\s<>()"',;:]+/;
+const BETWEEN_WORDS = /[\s<>()[\]{}"',;:]+/;
+
+/** The mailbox without its plus tag: `support+t1@` is `support@`. */
+const untagged = (address: string): string => {
+  const key = addressKey(address);
+  const plus = key.indexOf('+');
+  const at = key.lastIndexOf('@');
+  return plus > 0 && plus < at ? key.slice(0, plus) + key.slice(at) : key;
+};
 
 function namesAnotherAddress(name: string, address: string): boolean {
-  const own = addressKey(address);
-  // Word by word: a pattern over the whole name would be retried from every letter.
-  // NFKC: a full-width @ reads as one.
-  return name
-    .normalize('NFKC')
-    .split(BETWEEN_WORDS)
-    .some((word) => {
-      const at = word.indexOf('@');
-      const written = at > 0 && at === word.lastIndexOf('@') && word.indexOf('.', at + 2) > 0;
-      return written && addressKey(word) !== own;
-    });
+  const own = untagged(address);
+  return (
+    name
+      // A full-width @ reads as one, and so does an ideographic full stop.
+      .normalize('NFKC')
+      .replaceAll('\u3002', '.')
+      // "boss @ bank .example" is read as an address too. The lookbehinds keep a long run
+      // of spaces from being tried from each of its places.
+      .replace(/(?<!\s)\s*@\s*/g, '@')
+      .replace(/(?<!\s)\s+\.\s*/g, '.')
+      // Word by word: a pattern over the whole name would be retried from every letter.
+      .split(BETWEEN_WORDS)
+      .some((word) => {
+        const at = word.indexOf('@');
+        const written = at > 0 && at === word.lastIndexOf('@') && word.indexOf('.', at + 2) > 0;
+        return written && untagged(word) !== own;
+      })
+  );
 }
 
-// Cyrillic and Greek letters that pass for Latin ones.
+// Cyrillic, Greek and Armenian letters that pass for Latin ones.
 const CONFUSABLE =
-  /^[\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0455\u0456\u0458\u04bb\u051b\u051d\u04cf\u043a\u043c\u043d\u0442\u0432\u03bf\u03b1\u03bd\u03c1\u03c4\u03c5\u03b9\u03ba\u03c7\d-]+$/u;
+  /^[\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0455\u0456\u0458\u04bb\u051b\u051d\u04cf\u043a\u043c\u043d\u0442\u0432\u0433\u0501\u03bf\u03b1\u03bd\u03c1\u03c4\u03c5\u03b9\u03ba\u03c7\u0566\u0570\u0578\u057d\u0581\u0585\d-]+$/u;
+// One letter that imitates a Latin one in an otherwise plain label: a dotless i, a phonetic
+// letter, or a vowel with a dot below.
+const IMITATION = /^[a-z\d-]*[\u0131\u0250-\u02af\u1ea1\u1eb9\u1ecb\u1ecd\u1ee5][a-z\d-]*$/u;
+/** Endings whose languages write those letters: Turkish, Azeri, Vietnamese, Yoruba, Igbo. */
+const WRITES_THEM = new Set(['tr', 'az', 'vn', 'ng']);
 const LATIN = /\p{Script=Latin}/u;
 const PASSES_FOR_LATIN = /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}]/u;
 
 /** A domain written to be read as another one. */
 function looksAlike(address: string): boolean {
   const labels = domainToUnicode(domainOf(address)).split('.');
-  const latinEnding = /^[a-z]+$/.test(labels.at(-1) ?? '');
+  const ending = labels.at(-1) ?? '';
+  const latinEnding = /^[a-z]+$/.test(ending);
   return labels.some(
     (label) =>
       (LATIN.test(label) && PASSES_FOR_LATIN.test(label)) ||
-      (latinEnding && PASSES_FOR_LATIN.test(label) && CONFUSABLE.test(label)),
+      (latinEnding && PASSES_FOR_LATIN.test(label) && CONFUSABLE.test(label)) ||
+      (!WRITES_THEM.has(ending) && IMITATION.test(label)),
   );
 }
 

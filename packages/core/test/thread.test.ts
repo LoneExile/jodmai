@@ -61,43 +61,90 @@ describe('fingerprint', () => {
 
 const day = 86_400_000;
 const at = new Date('2026-12-10T00:00:00Z');
-const ref = (threadId: string, ageDays = 1, addresses = ['ann@example.com']): ThreadRef => ({
+const ref = (threadId: string, ageDays = 1, participants = ['ann@example.com']): ThreadRef => ({
   threadId,
   lastAt: new Date(at.getTime() - ageDays * day),
-  addresses,
+  participants,
 });
 const decide = (
   subject: string,
   found: { byRef?: ThreadRef[]; bySubject?: ThreadRef[] },
-  addresses = ['Ann@Example.com'],
+  message: Partial<Parameters<typeof threadDecision>[0]> = {},
 ) =>
   threadDecision(
-    { references: [], inReplyTo: [], subject, addresses, at },
+    {
+      from: 'Ann@Example.com',
+      recipients: ['me@example.org'],
+      own: false,
+      unverified: false,
+      subject,
+      at,
+      ...message,
+    },
     { byRef: [], bySubject: [], ...found },
   );
+const into = (threadId: string | null, merge: string[] = [], newcomer = false) => ({
+  threadId,
+  merge,
+  newcomer,
+});
+const friend = ref('friend', 5, ['friend@example.com']);
+const bank = ref('bank', 1, ['bank@bank.example']);
+const stranger = { from: 'phisher@evil.test' };
 
 describe('threadDecision', () => {
   it('follows references before subjects, and merges threads that one mail connects', () => {
-    expect(decide('Re: x', { byRef: [ref('r')], bySubject: [ref('s')] })).toEqual({
-      threadId: 'r',
-      merge: [],
-    });
-    expect(decide('x', { byRef: [ref('a'), ref('b'), ref('a'), ref('c')] })).toEqual({
-      threadId: 'a',
-      merge: ['b', 'c'],
-    });
+    expect(decide('Re: x', { byRef: [ref('r')], bySubject: [ref('s')] })).toEqual(into('r'));
+    expect(decide('x', { byRef: [ref('a'), ref('b'), ref('a'), ref('c')] })).toEqual(
+      into('a', ['b', 'c']),
+    );
   });
 
-  it('joins by subject only a reply or forward, with a shared address, within 30 days', () => {
-    const none = { threadId: null, merge: [] };
-    expect(decide('Lunch', { bySubject: [ref('s')] })).toEqual(none);
-    expect(decide('Re: Lunch', { bySubject: [ref('s')] })).toEqual({ threadId: 's', merge: [] });
-    expect(decide('ส่งต่อ: Lunch', { bySubject: [ref('s')] })).toEqual({ threadId: 's', merge: [] });
-    expect(decide('Re: Lunch', { bySubject: [ref('s', 31)] })).toEqual(none);
-    expect(decide('Re: Lunch', { bySubject: [ref('s', 1, ['bo@example.com'])] })).toEqual(none);
+  it('keeps a newcomer who answers with the thread, marked as new there', () => {
+    expect(decide('Re: x', { byRef: [friend] }, stranger)).toEqual(into('friend', [], true));
+  });
+
+  it('lets nobody merge two threads who does not take part in both', () => {
+    expect(decide('x', { byRef: [friend, bank] }, stranger)).toEqual(into('friend', [], true));
+    expect(decide('x', { byRef: [bank, ref('a'), ref('b')] })).toEqual(into('a', ['b']));
+  });
+
+  it('lets a sender who failed the check merge nothing', () => {
+    expect(decide('x', { byRef: [ref('a'), ref('b')] }, { unverified: true })).toEqual(into('a'));
+  });
+
+  it('counts the owner’s own mail as part of every thread it cites', () => {
+    const own = { from: 'me@example.org', own: true, recipients: ['colleague@example.com'] };
+    expect(decide('Fwd: x', { byRef: [friend, bank] }, own)).toEqual(into('friend', ['bank']));
+  });
+
+  it('joins by subject only a reply or forward from someone taking part, within 30 days', () => {
+    expect(decide('Lunch', { bySubject: [ref('s')] })).toEqual(into(null));
+    expect(decide('Re: Lunch', { bySubject: [ref('s')] })).toEqual(into('s'));
+    expect(decide('ส่งต่อ: Lunch', { bySubject: [ref('s')] })).toEqual(into('s'));
+    expect(decide('Re: Lunch', { bySubject: [ref('s', 31)] })).toEqual(into(null));
+    expect(decide('Re: Lunch', { bySubject: [ref('s', 1, ['bo@example.com'])] })).toEqual(
+      into(null),
+    );
     expect(decide('Re: Lunch', { bySubject: [ref('old', 20), ref('new', 2)] }).threadId).toBe(
       'new',
     );
+  });
+
+  it('is not joined by naming a participant in To or Cc', () => {
+    const named = { ...stranger, recipients: ['me@example.org', 'friend@example.com'] };
+    expect(decide('Re: Lunch', { bySubject: [friend] }, named)).toEqual(into(null));
+  });
+
+  it('is not joined by subject by a sender who failed the check', () => {
+    expect(decide('Re: Lunch', { bySubject: [ref('s')] }, { unverified: true })).toEqual(
+      into(null),
+    );
+  });
+
+  it('joins the owner’s reply to whom they write', () => {
+    const own = { from: 'me@example.org', own: true, recipients: ['friend@example.com'] };
+    expect(decide('Re: Lunch', { bySubject: [friend] }, own)).toEqual(into('friend'));
   });
 
   it('never joins on an empty subject', () => {
