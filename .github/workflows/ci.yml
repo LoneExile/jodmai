@@ -83,7 +83,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec biome ci
-      - run: pnpm exec tsc -b --noEmit
+      - run: pnpm exec tsc -b --noEmit . packages/web
 
   test:
     runs-on: ubuntu-24.04

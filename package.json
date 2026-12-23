@@ -8,13 +8,16 @@
     "node": ">=26.13"
   },
   "scripts": {
+    "build": "pnpm --filter @jodmai/web build",
     "test": "node --test \"scripts/*.test.mjs\" && vitest run",
-    "check": "biome ci && tsc -b --noEmit",
+    "e2e": "pnpm build && playwright test -c test/e2e",
+    "check": "biome ci && tsc -b --noEmit . packages/web",
     "prepare": "test ! -e .git || git config core.hooksPath .githooks",
     "rules": "node scripts/public-rules.mjs --all"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
+    "@playwright/test": "1.66.1",
     "@types/node": "26.6.12",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
