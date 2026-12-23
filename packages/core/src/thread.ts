@@ -30,12 +30,19 @@ export type ThreadMail = {
 
 /** How much is looked at to place one mail, whatever has been sent here. */
 export const THREAD_LIMITS = {
-  /** Cited ids, and mails claiming each. */
+  /** Cited ids looked up. */
   cites: 20,
-  claimants: 20,
+  /**
+   * Senders of claims or citations looked at besides whom the mail has to do with, and
+   * mails of each: one sender can only use up his own places.
+   */
+  senders: 20,
+  perSender: 5,
   /** Mails and threads of a subject that a reply without headers may join. */
   subjectMails: 20,
   subjectThreads: 5,
+  /** Subjects of one thread looked under for replies that came later. */
+  topics: 5,
   subjectDays: 30,
   /** Mails looked at again because of one that arrived. */
   reconsidered: 50,
@@ -54,10 +61,21 @@ const bringsIn = (mail: ThreadMail) => !mail.failed && !claimsOwner(mail);
 
 const oneSender = (mails: ThreadMail[]) => new Set(mails.map((mail) => mail.from)).size === 1;
 
+/** What the owner's address book says. */
+export type Acquaintance = {
+  isOwner: (address: string) => boolean;
+  /** The owner has written to them, or accepted them. */
+  isKnown: (address: string) => boolean;
+};
+
 /**
- * Which of the mails claiming one cited id, all received before `mail`, it answers. One
- * sender's claim is taken as it stands. Where several senders claim the id, it is the one
- * `mail` writes to, else the one that wrote to its author.
+ * Which of the mails claiming one cited id, all received before `mail`, it answers.
+ *
+ * A claim that failed the sender check never wins over one that passed, and a stranger's
+ * never over that of someone the mail has to do with: its author, whom it writes to, or
+ * whom the owner knows. Among what is left, one sender's claim is taken as it stands; of
+ * several senders it is the author's own earlier mail, else whom `mail` writes to, else
+ * whoever wrote to its author or to others it writes to.
  *
  * @param claimants in the order received
  * @returns 'ambiguous' when that does not settle it: then nothing is joined
@@ -65,22 +83,48 @@ const oneSender = (mails: ThreadMail[]) => new Set(mails.map((mail) => mail.from
 export function answeredAmong<T extends ThreadMail>(
   mail: ThreadMail,
   claimants: T[],
+  { isOwner, isKnown }: Acquaintance,
 ): T | 'ambiguous' | null {
   // A forged claim of the owner's address is answered by the owner alone.
   const usable = mail.own ? claimants : claimants.filter((c) => !(c.failed && claimsOwner(c)));
-  const [first] = usable;
-  if (!first) return null;
-  if (oneSender(usable)) return first;
+  if (usable.length === 0) return null;
+
+  const addressed = new Set(mail.recipients);
+  const known = (c: T) => c.from !== null && isKnown(c.from);
+  const member = (c: T) => {
+    if (c.own) return true;
+    if (c.mine) return !c.failed;
+    return c.from !== null && (c.from === mail.from || addressed.has(c.from) || known(c));
+  };
+  const passed = usable.some((c) => !c.failed);
+  const members = usable.some(member);
+  const eligible = usable.filter((c) => !(passed && c.failed) && !(members && !member(c)));
+  const [first] = eligible;
+  if (!first) return 'ambiguous';
+  if (oneSender(eligible)) return first;
+
+  // A follow-up.
+  const earlier = eligible.find((c) => c.from !== null && c.from === mail.from && !claimsOwner(c));
+  if (earlier) return earlier;
+
+  const settle = (set: T[]) => {
+    const acquainted = set.filter(known);
+    const from = acquainted.length > 0 ? acquainted : set;
+    return from[0] && oneSender(from) ? from[0] : 'ambiguous';
+  };
   // Every reply is written to the owner, so a claim of the owner's address proves nothing.
-  const written = usable.filter(
-    (c) => !claimsOwner(c) && c.from !== null && mail.recipients.includes(c.from),
+  const written = eligible.filter(
+    (c) => !claimsOwner(c) && c.from !== null && addressed.has(c.from),
   );
-  const wrote =
-    mail.mine || mail.from === null
-      ? []
-      : usable.filter((c) => c.recipients.includes(mail.from as string));
-  const answered = written.length > 0 ? written : wrote;
-  return answered[0] && oneSender(answered) ? answered[0] : 'ambiguous';
+  if (written.length > 0) return settle(written);
+  const { from } = mail;
+  if (mail.mine || from === null) return 'ambiguous';
+  return settle(
+    eligible.filter(
+      (c) =>
+        c.recipients.includes(from) || c.recipients.some((to) => !isOwner(to) && addressed.has(to)),
+    ),
+  );
 }
 
 /**

@@ -32,6 +32,7 @@ const percentile = (times: number[], p: number) =>
 
 describe('ten thousand mails from one stranger', () => {
   it('cost each about the same, in bounded memory, and leave a friend alone', async () => {
+    await store.know(['ann@example.com']);
     await store.add({ key: 'friend', day: -1, from: 'ann@example.com', to: [me] });
     const started = Date.now();
     const times: number[] = [];

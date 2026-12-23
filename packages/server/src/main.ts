@@ -1,11 +1,14 @@
 /** Starts the server. */
 import { serve } from '@hono/node-server';
 import { generateSetupCode, isClaimed } from './auth/setup.ts';
+import { openBlobStore } from './blobs/open.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import { createDb } from './db/client.ts';
 import { migrate } from './db/migrate.ts';
 import { createApp } from './http/app.ts';
+import { runIndexer } from './ingest/runner.ts';
 import { consoleLog as log } from './log.ts';
+import { createMailReader } from './mail/reader.ts';
 
 try {
   const config = loadConfig(process.env);
@@ -23,9 +26,21 @@ try {
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, ({ port }) =>
     log.info(`listening on ${config.host}:${port}`),
   );
+  const reader = createMailReader();
+  const stop = new AbortController();
+  const indexer = runIndexer(
+    { db, blobs: openBlobStore(config.storage), reader, log },
+    stop.signal,
+  );
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, () => {
-      server.close(() => void db.destroy());
+      stop.abort();
+      server.close(async () => {
+        // The message in hand is finished; being killed first loses nothing either.
+        await indexer;
+        await reader.close();
+        await db.destroy();
+      });
     });
   }
 } catch (error) {

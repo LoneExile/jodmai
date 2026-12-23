@@ -2,6 +2,7 @@
  * What is stored of a parsed message. Every field is the sender's to choose: nothing goes
  * on that the database or one of its indexes would refuse, so no message can get stuck.
  */
+import { createHash } from 'node:crypto';
 import { addressKey } from '@jodmai/core/address';
 import { fingerprint } from '@jodmai/core/fingerprint';
 import { splitText, visibleText } from '@jodmai/core/quote';
@@ -21,6 +22,8 @@ export type Arrival = {
   imported: boolean;
   /** Found in the Sent folder of an import. */
   fromSent: boolean;
+  /** Found in a junk folder of an import: not trusted for having been kept. */
+  junk?: boolean;
   unreadable: boolean;
 };
 
@@ -36,9 +39,16 @@ const PREVIEW = 200;
 const cut = (value: string, max: number) => value.replaceAll('\0', '').slice(0, max).toWellFormed();
 const optional = (value: string | null | undefined, max: number) =>
   value ? cut(value, max) : null;
-/** An id or address is kept whole or not at all: a shortened one would be another one. */
+/** An address is kept whole or not at all: a shortened one would be another one. */
 const whole = (value: string, max: number) => value.length <= max && !value.includes('\0');
-const ids = (values: string[]) => values.filter((id) => whole(id, MAX_ID));
+/**
+ * A message id as it is stored and compared: itself if it is short printable ASCII, else
+ * its hash, so that no header is too long or too strange to keep.
+ */
+const idKey = (id: string) =>
+  id.length <= MAX_ID && /^[ -~]*$/.test(id)
+    ? id
+    : `sha256:${createHash('sha256').update(id).digest('hex')}`;
 const address = (value: Addr | null) => (value && whole(value.address, MAX_ADDRESS) ? value : null);
 
 /** Dates a mail can have been written on; anything else is nonsense. */
@@ -89,9 +99,9 @@ export async function prepare(
     // Copies of one message share this; what cannot be read is told apart by its bytes.
     fingerprint: arrival.unreadable ? `raw:${arrival.blob}` : await fingerprint(mail),
     wire_id: null,
-    message_id: mail.messageId && whole(mail.messageId, MAX_ID) ? mail.messageId : null,
-    in_reply_to: ids(mail.inReplyTo),
-    refs: ids(mail.references),
+    message_id: mail.messageId ? idKey(mail.messageId) : null,
+    in_reply_to: mail.inReplyTo.map(idKey),
+    refs: mail.references.map(idKey),
     from_addr: from ? from.address : null,
     from_key: from ? cut(addressKey(from.address), MAX_ADDRESS) : null,
     mine: from !== null && mine(from.address),
@@ -117,10 +127,12 @@ export async function prepare(
     dmarc: auth.dmarc,
     spf_domain: optional(auth.spfDomain, MAX_DOMAIN),
     dkim_domains: (auth.dkimDomains ?? []).map((domain) => cut(domain, MAX_DOMAIN)),
-    // Imported mail is exempt from the sender check.
-    verified: arrival.imported || (from !== null && isAuthentic(auth, from.address)),
+    // Imported mail is exempt from the sender check, unless it was kept as junk.
+    verified:
+      (arrival.imported && !arrival.junk) || (from !== null && isAuthentic(auth, from.address)),
     imported: arrival.imported,
     unreadable: arrival.unreadable,
+    attention: arrival.unreadable,
     index_version: INDEX_VERSION,
   };
   const attachments = mail.parts.map((part) => ({

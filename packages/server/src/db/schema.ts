@@ -114,9 +114,18 @@ export interface DB {
     verified: boolean;
     newcomer: Generated<boolean>;
     unreadable: Generated<boolean>;
+    attention: Generated<boolean>;
+    open: Generated<boolean>;
     topic: string;
     index_version: number;
     created_seq: number;
+  };
+  message_citations: {
+    message_id: string;
+    cited_id: string;
+    owner_id: string;
+    from_key: string;
+    received_at: Date;
   };
   deliveries: {
     id: Generated<string>;
@@ -132,7 +141,7 @@ export interface DB {
     spam: Verdict | null;
     folder: Generated<string | null>;
     from_sent: Generated<boolean>;
-    state: Generated<'pending' | 'indexed' | 'error'>;
+    state: Generated<'pending' | 'indexed' | 'attention'>;
     error: string | null;
     message_ref: string | null;
   };

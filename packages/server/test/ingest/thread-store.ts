@@ -2,6 +2,7 @@
 import { normalizeSubject } from '@jodmai/core/subject';
 import { createDb } from '../../src/db/client.ts';
 import { migrate } from '../../src/db/migrate.ts';
+import { ensurePeople } from '../../src/ingest/records.ts';
 import { newThread, placeMail } from '../../src/ingest/thread.ts';
 import { testDatabase } from '../database.ts';
 
@@ -96,14 +97,29 @@ export async function threadStore(owner: string) {
       await placeMail(trx, ownerId, id);
     });
 
+  /** As the indexer does for whom the owner wrote to. */
+  const know = (addresses: string[]) =>
+    ensurePeople(
+      db,
+      ownerId,
+      addresses.filter((address) => address !== owner).map((address) => ({ address })),
+      true,
+    );
+
   return {
     add,
     db,
+    know,
     ownerId,
-    /** The conversations these mails make, indexed in the order given. */
-    async run(mails: Fixture[]) {
+    /**
+     * The conversations these mails make, indexed in the order given. The owner knows
+     * whom the mails of his own go to, and `known` besides.
+     */
+    async run(mails: Fixture[], known: string[] = []) {
       await db.deleteFrom('messages').execute();
       await db.deleteFrom('threads').execute();
+      await db.deleteFrom('people').execute();
+      await know([...known, ...mails.flatMap((mail) => (mail.own ? mail.to : []))]);
       for (const mail of mails) await add(mail);
       const rows = await db
         .selectFrom('messages')

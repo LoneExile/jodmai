@@ -27,15 +27,15 @@ const mail = (
 const re = (...keys: string[]) => ({ cites: keys.map((k) => `${k}@id`), subject: 'Re: Lunch' });
 const own = { own: true };
 
-/** Indexed as given. */
-const run = (mails: Fixture[]) => store.run(mails);
+/** Indexed as given; `known` are those the owner knows without having written to them here. */
+const run = (mails: Fixture[], known?: string[]) => store.run(mails, known);
 /** Indexed as given and the other way round: both must come to the same. */
-const view = async (mails: Fixture[]) => {
-  const result = await run(mails);
-  expect(await run(mails.toReversed()), 'indexed the other way round').toEqual(result);
+const view = async (mails: Fixture[], known?: string[]) => {
+  const result = await run(mails, known);
+  expect(await run(mails.toReversed(), known), 'indexed the other way round').toEqual(result);
   return result;
 };
-const threads = async (mails: Fixture[]) => (await view(mails)).threads;
+const threads = async (mails: Fixture[], known?: string[]) => (await view(mails, known)).threads;
 
 describe('who takes part', () => {
   it('is everyone a friend addressed when starting a group, and no one a stranger names', async () => {
@@ -190,7 +190,7 @@ describe('a mail that arrives after its replies', () => {
 describe('a reply without headers', () => {
   const root = mail('root', 0, ann, [me, bo]);
   const later = (from: string, more: Partial<Fixture> = {}, day = 5) =>
-    threads([root, mail('s', day, from, [me], { subject: 'Re: Lunch', ...more })]);
+    threads([root, mail('s', day, from, [me], { subject: 'Re: Lunch', ...more })], [ann]);
 
   it('joins by subject for someone who takes part, within 30 days', async () => {
     expect(await later(ann)).toEqual(['root s']);
@@ -212,7 +212,7 @@ describe('a reply without headers', () => {
   it('stays apart after 30 days, and picks the latest otherwise', async () => {
     expect(await later(ann, {}, 31)).toEqual(['root', 's']);
     const both = [root, mail('new', 18, ann, [me]), mail('s', 20, ann, [me], re())];
-    expect(await threads(both)).toEqual(['new s', 'root']);
+    expect(await threads(both, [ann])).toEqual(['new s', 'root']);
   });
 });
 

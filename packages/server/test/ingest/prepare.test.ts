@@ -66,8 +66,9 @@ describe('prepare', () => {
     );
     const { message, participants } = prepared;
     expect(message.from_addr).toBeNull();
-    expect(message.message_id).toBeNull();
-    expect(message.refs).toEqual(['ok@x']);
+    // An id too long to index is stored as its hash, so that who cites it is still found.
+    expect(message.message_id).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(message.refs).toEqual(['ok@x', expect.stringMatching(/^sha256:[0-9a-f]{64}$/)]);
     expect(message.subject.length).toBe(2000);
     expect(message.topic.length).toBe(500);
     expect(message.list_id?.length).toBe(500);

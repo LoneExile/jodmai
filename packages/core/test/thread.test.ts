@@ -93,31 +93,62 @@ const mail = (
 describe('answeredAmong', () => {
   const real = mail('real', ann, [me]);
   const claim = mail('claim', phisher, [me], { ids: ['real@id'] });
+  const answered = (
+    citing: ThreadMail,
+    claimants: ThreadMail[],
+    known: string[] = [],
+  ): ThreadMail | 'ambiguous' | null =>
+    answeredAmong(citing, claimants, {
+      isOwner: (address) => address === me,
+      isKnown: (address) => known.includes(address),
+    });
 
   it('takes the one sender of an id, whoever cites it', () => {
-    expect(answeredAmong(mail('cy', cy, [me]), [real])).toBe(real);
+    expect(answered(mail('cy', cy, [me]), [real])).toBe(real);
   });
 
   it('takes the claimant written to, when several claim an id', () => {
-    expect(answeredAmong(mail('m', me, [ann], { own: true }), [claim, real])).toBe(real);
-    expect(answeredAmong(mail('b', bo, [ann, me]), [claim, real])).toBe(real);
+    expect(answered(mail('m', me, [ann], { own: true }), [claim, real])).toBe(real);
+    expect(answered(mail('b', bo, [ann, me]), [claim, real])).toBe(real);
+  });
+
+  it('takes the author’s own earlier mail over a stranger’s claim that names him', () => {
+    const naming = mail('claim', phisher, [me, ann], { ids: ['real@id'] });
+    expect(answered(mail('a2', ann, [me]), [naming, real])).toBe(real);
   });
 
   it('else takes the claimant that wrote to its author', () => {
     const toBo = mail('real', ann, [me, bo]);
-    expect(answeredAmong(mail('b', bo, [me]), [claim, toBo])).toBe(toBo);
+    expect(answered(mail('b', bo, [me]), [claim, toBo])).toBe(toBo);
+  });
+
+  it('settles nothing between one who wrote to its author and one who wrote where it writes', () => {
+    const list = 'list@lists.example';
+    const onList = mail('real', ann, [list]);
+    const naming = mail('claim', phisher, [me, bo], { ids: ['real@id'] });
+    expect(answered(mail('b', bo, [list]), [naming, onList])).toBe('ambiguous');
+    expect(answered(mail('b', bo, [list]), [naming, onList], [ann])).toBe(onList);
+  });
+
+  it('never lets a claim that failed the check win over one that passed', () => {
+    const forged = mail('forged', ann, [me], { ids: ['real@id'], failed: true });
+    expect(answered(mail('b', bo, [ann, me]), [forged, real])).toBe(real);
+    // And the stranger's passed claim does not win either: nothing is joined.
+    const unchecked = mail('real', ann, [me], { failed: true });
+    const follow = mail('a2', ann, [me], { failed: true });
+    expect(answered(follow, [claim, unchecked])).toBe('ambiguous');
   });
 
   it('settles nothing otherwise', () => {
-    expect(answeredAmong(mail('c', cy, [me]), [claim, real])).toBe('ambiguous');
-    expect(answeredAmong(mail('c', cy, [ann, phisher]), [claim, real])).toBe('ambiguous');
-    expect(answeredAmong(mail('m', me, [dee], { own: true }), [claim, real])).toBe('ambiguous');
+    expect(answered(mail('c', cy, [me]), [claim, real])).toBe('ambiguous');
+    expect(answered(mail('c', cy, [ann, phisher]), [claim, real])).toBe('ambiguous');
+    expect(answered(mail('m', me, [dee], { own: true }), [claim, real])).toBe('ambiguous');
   });
 
   it('lets only the owner answer a forged mail of the owner’s', () => {
     const forged = mail('f', me, [me], { failed: true });
-    expect(answeredAmong(mail('c', cy, [me]), [forged])).toBeNull();
-    expect(answeredAmong(mail('m', me, [me], { own: true }), [forged])).toBe(forged);
+    expect(answered(mail('c', cy, [me]), [forged])).toBeNull();
+    expect(answered(mail('m', me, [me], { own: true }), [forged])).toBe(forged);
   });
 });
 

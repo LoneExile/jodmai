@@ -167,6 +167,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       newcomer boolean not null default false,
       -- The bytes could not be read: listed, and there to download.
       unreadable boolean not null default false,
+      -- Something went wrong taking it in; it is tried again after an update.
+      attention boolean not null default false,
+      -- Its thread may be joined by a reply without headers: no stranger started it.
+      open boolean not null default false,
       -- The subject without reply and forward marks.
       topic text not null,
       index_version integer not null,
@@ -176,15 +180,30 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     create index messages_arrival on messages (owner_id, received_at desc, id);
     create index messages_thread on messages (thread_id, received_at);
     create index messages_wire_id on messages (owner_id, wire_id, received_at);
-    create index messages_message_id on messages (owner_id, message_id, received_at);
-    create index messages_refs on messages using gin (refs);
-    create index messages_replies on messages using gin (in_reply_to);
+    -- Who claims an id, sender by sender.
+    create index messages_claims
+      on messages (owner_id, message_id, from_key, verified desc, received_at);
     -- Citers that hang nowhere, found without reading through all that do.
     create index messages_loose_refs on messages using gin (refs) where parent_id is null;
     create index messages_loose_replies on messages using gin (in_reply_to)
       where parent_id is null;
-    create index messages_topic on messages (owner_id, topic, received_at);
-    create index messages_parent on messages (parent_id);
+    create index messages_topic on messages (owner_id, topic, from_key, received_at);
+    create index messages_open_topic on messages (owner_id, topic, received_at) where open;
+    create index messages_parent on messages (parent_id) where parent_id is not null;
+    create index messages_answers on messages (answers_id) where answers_id is not null;
+
+    -- The ids each message cites, to find who cites one.
+    create table message_citations (
+      message_id uuid not null references messages on delete cascade,
+      cited_id text not null,
+      owner_id uuid not null references users on delete cascade,
+      -- The citer's sender, '' for a message with none.
+      from_key text not null,
+      received_at timestamptz not null,
+      primary key (message_id, cited_id)
+    );
+    create index message_citations_cited
+      on message_citations (owner_id, cited_id, from_key, received_at);
 
     create table deliveries (
       id uuid primary key default gen_random_uuid(),
@@ -201,11 +220,13 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       -- Null for mail that arrived; for imported mail, the folder it was found in.
       folder text,
       from_sent boolean not null default false,
-      state text not null default 'pending' check (state in ('pending', 'indexed', 'error')),
+      -- 'attention': the message is listed, but something went wrong taking it in.
+      state text not null default 'pending' check (state in ('pending', 'indexed', 'attention')),
       error text,
       message_ref uuid references messages on delete set null
     );
     create index deliveries_pending on deliveries (received_at) where state = 'pending';
+    create index deliveries_attention on deliveries (received_at) where state = 'attention';
     create index deliveries_message on deliveries (message_ref);
 
     create table message_participants (

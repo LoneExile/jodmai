@@ -18,8 +18,9 @@ import {
   THREAD_LIMITS,
   type ThreadMail,
 } from '@jodmai/core/thread';
-import { sql } from 'kysely';
+import { type RawBuilder, type Selectable, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
+import type { DB } from '../db/schema.ts';
 
 type Node = ThreadMail & {
   id: string;
@@ -29,9 +30,16 @@ type Node = ThreadMail & {
   subject: string;
   topic: string;
   newcomer: boolean;
+  open: boolean;
 };
 
-type Context = { trx: Db; ownerId: string; isOwner: (address: string) => boolean };
+type Context = {
+  trx: Db;
+  ownerId: string;
+  /** The owner's addresses as listed; a plus tag on one is also the owner's. */
+  owned: string[];
+  isOwner: (address: string) => boolean;
+};
 
 const COLUMNS = [
   'id',
@@ -51,6 +59,7 @@ const COLUMNS = [
   'subject',
   'topic',
   'newcomer',
+  'open',
 ] as const;
 
 const DAY = 86_400_000;
@@ -59,7 +68,7 @@ const later = (date: Date, days: number) => new Date(date.getTime() + days * DAY
 const mails = ({ trx, ownerId }: Context) =>
   trx.selectFrom('messages').select(COLUMNS).where('owner_id', '=', ownerId);
 
-type Row = Awaited<ReturnType<ReturnType<typeof mails>['execute']>>[number];
+type Row = Pick<Selectable<DB['messages']>, (typeof COLUMNS)[number]>;
 
 async function nodes({ trx, isOwner }: Context, rows: Row[]): Promise<Node[]> {
   if (rows.length === 0) return [];
@@ -100,6 +109,7 @@ async function nodes({ trx, isOwner }: Context, rows: Row[]): Promise<Node[]> {
       subject: row.subject,
       topic: row.topic,
       newcomer: row.newcomer,
+      open: row.open,
     };
   });
 }
@@ -118,46 +128,130 @@ const inThread = async (context: Context, threadId: string) =>
 
 const byReceipt = (a: ThreadMail, b: ThreadMail) => (receivedBefore(a, b) ? -1 : 1);
 
-/** The mails claiming an id, received before `mail` or after it, earliest first. */
+/** Those of these addresses the owner has written to or accepted. */
+async function knownAmong(
+  { trx, ownerId }: Context,
+  addresses: (string | null)[],
+): Promise<Set<string>> {
+  const wanted = [...new Set(addresses)].filter((address) => address !== null);
+  if (wanted.length === 0) return new Set();
+  const rows = await trx
+    .selectFrom('person_addresses as a')
+    .innerJoin('people as p', 'p.id', 'a.person_id')
+    .select('a.address_key')
+    .where('a.owner_id', '=', ownerId)
+    .where('a.address_key', 'in', wanted)
+    .where((eb) => eb.or([eb('p.known', '=', true), eb('p.accepted', '=', true)]))
+    .execute();
+  return new Set(rows.map((row) => row.address_key));
+}
+
+/**
+ * The first few senders who claim an id, or cite it, each found by stepping along the
+ * index past the one before: what one of them sent makes no difference to the cost.
+ */
+async function sendersOf(
+  { trx, ownerId }: Context,
+  table: 'messages' | 'message_citations',
+  id: string,
+): Promise<string[]> {
+  const from = sql.table(table);
+  const column = sql.ref(table === 'messages' ? 'message_id' : 'cited_id');
+  const { rows } = await sql<{ key: string }>`
+    with recursive senders (key) as (
+      (select from_key from ${from}
+        where owner_id = ${ownerId} and ${column} = ${id} and from_key is not null
+        order by from_key limit 1)
+      union all
+      select next.from_key from senders cross join lateral (
+        select from_key from ${from}
+          where owner_id = ${ownerId} and ${column} = ${id} and from_key > senders.key
+          order by from_key limit 1
+      ) as next
+    )
+    select key from senders limit ${THREAD_LIMITS.senders}
+  `.execute(trx);
+  return rows.map((row) => row.key);
+}
+
+const each = (values: (string | null)[]) => [...new Set(values)].filter((value) => value !== null);
+
+/** A few claims of an id from each of these senders, those that passed the check first. */
+async function claimsBy(
+  { trx, ownerId }: Context,
+  id: string,
+  mail: Node,
+  senders: string[],
+  when: RawBuilder<unknown>,
+): Promise<Row[]> {
+  if (senders.length === 0) return [];
+  const { rows } = await sql<Row>`
+    select claim.* from unnest(${senders}::text[]) as sender (key)
+    cross join lateral (
+      select ${sql.join(COLUMNS.map((column) => sql.ref(column)))} from messages
+        where owner_id = ${ownerId} and message_id = ${id} and from_key = sender.key
+          and id <> ${mail.id} and ${when}
+        order by verified desc, received_at
+        limit ${THREAD_LIMITS.perSender}
+    ) as claim
+  `.execute(trx);
+  return rows;
+}
+
+/**
+ * The mails claiming an id, received before `mail` or after it, earliest first. Whoever
+ * the mail has to do with is always looked at, so that no number of claims by others can
+ * push one out.
+ */
 async function claimants(
   context: Context,
   id: string,
   mail: Node,
   side: 'before' | 'after',
 ): Promise<Node[]> {
-  // Two queries, so that each can stop at its limit along an index.
-  const claiming = (column: 'message_id' | 'wire_id') => {
-    const query = mails(context)
-      .where(column, '=', id)
+  const before = side === 'before';
+  // Only a mail this one was written to, or for the owner's mail another of the owner's,
+  // can take it later, and only one that passed the check: ask for no others.
+  const senders = before
+    ? each([...(await sendersOf(context, 'messages', id)), mail.from, ...mail.recipients])
+    : each([...mail.recipients, ...(mail.own ? context.owned : [])]);
+  const when = before
+    ? sql`received_at <= ${mail.receivedAt}`
+    : sql`received_at >= ${mail.receivedAt} and verified`;
+  const rows = await claimsBy(context, id, mail, senders, when);
+
+  // The provider's id of the owner's sent mail, and claims by mail with no sender.
+  const others = () =>
+    mails(context)
       .where('id', '!=', mail.id)
-      .where('received_at', side === 'before' ? '<=' : '>=', mail.receivedAt)
+      .where('received_at', before ? '<=' : '>=', mail.receivedAt)
       .orderBy('received_at')
-      .orderBy('fingerprint')
-      .limit(THREAD_LIMITS.claimants);
-    if (side === 'before') return query;
-    // Only a mail this one was written to, or for the owner's mail another of the owner's,
-    // can take it later: ask for no others.
-    return query.where((eb) =>
-      eb.or([
-        eb('from_key', 'in', ['', ...mail.recipients]),
-        ...(mail.own ? [eb('direction', '=', 'out')] : []),
-      ]),
-    );
-  };
-  const rows = [
-    ...(await claiming('message_id').execute()),
-    ...(await claiming('wire_id').execute()),
-  ];
+      .limit(THREAD_LIMITS.perSender);
+  rows.push(...(await others().where('wire_id', '=', id).execute()));
+  if (before) {
+    const unsigned = others().where('message_id', '=', id).where('from_key', 'is', null);
+    rows.push(...(await unsigned.execute()));
+  }
   const unique = [...new Map(rows.map((row) => [row.id, row])).values()];
   return (await nodes(context, unique))
-    .filter((other) => receivedBefore(other, mail) === (side === 'before'))
-    .sort(byReceipt)
-    .slice(0, THREAD_LIMITS.claimants);
+    .filter((other) => receivedBefore(other, mail) === before)
+    .sort(byReceipt);
+}
+
+/** Whether a stranger started a thread: a reply without headers never joins one he did. */
+async function byStranger(context: Context, starter: Node): Promise<boolean> {
+  if (starter.own) return false;
+  // A From line that failed the check says nothing about who it is.
+  if (starter.failed) return true;
+  if (starter.mine) return false;
+  return !(await knownAmong(context, [starter.from])).size;
 }
 
 /**
- * For a reply that names no mail we hold: the latest mail of its subject, in the 30 days
- * before it, in a thread where its sender (of the owner's mail: a recipient) took part.
+ * For a reply that names no mail we hold: a mail of its subject, in the 30 days before it,
+ * in a thread that no stranger started and where its sender (of the owner's mail: a
+ * recipient) takes part. Of several threads one the owner wrote in, or whose starter the
+ * reply is from or to, goes before the others; else the latest.
  */
 async function bySubject(context: Context, mail: Node): Promise<Node | null> {
   if (mail.failed || !mail.topic || !isReplyOrForward(mail.subject)) return null;
@@ -165,6 +259,8 @@ async function bySubject(context: Context, mail: Node): Promise<Node | null> {
   if (others.length === 0) return null;
   const rows = await mails(context)
     .where('topic', '=', mail.topic)
+    // No stranger's thread is read, so strangers cannot fill the places.
+    .where('open', '=', true)
     .where('received_at', '>=', later(mail.receivedAt, -THREAD_LIMITS.subjectDays))
     .where('received_at', '<=', mail.receivedAt)
     .where('id', '!=', mail.id)
@@ -185,10 +281,10 @@ async function bySubject(context: Context, mail: Node): Promise<Node | null> {
   const candidates = (await nodes(context, rows)).filter((c) => receivedBefore(c, mail));
 
   const stored = new Map<string, Node[]>();
-  // Keyed by starter: what is one thread now may have been two when the reply came.
-  const refused = new Set<string>();
+  /** By starter, since what is one thread now may have been two when the reply came. */
+  const verdicts = new Map<string, 'preferred' | 'possible' | 'no'>();
+  let possible: Node | null = null;
   for (const candidate of candidates) {
-    if (refused.size === THREAD_LIMITS.subjectThreads) break;
     let thread = stored.get(candidate.threadId);
     if (!thread) {
       thread = await inThread(context, candidate.threadId);
@@ -210,15 +306,27 @@ async function bySubject(context: Context, mail: Node): Promise<Node | null> {
       return at;
     };
     const starter = top(candidate);
-    if (refused.has(starter.id)) continue;
-    const members = membersOf(
-      [...earlier.values()].filter((other) => top(other).id === starter.id),
-      starter,
-    );
-    if (others.some((address) => members.has(address))) return candidate;
-    refused.add(starter.id);
+    let verdict = verdicts.get(starter.id);
+    if (!verdict) {
+      if (verdicts.size === THREAD_LIMITS.subjectThreads) break;
+      const tree = [...earlier.values()].filter((other) => top(other).id === starter.id);
+      const members = membersOf(tree, starter);
+      if ((await byStranger(context, starter)) || !others.some((a) => members.has(a))) {
+        verdict = 'no';
+      } else {
+        const preferred =
+          tree.some((other) => other.own) ||
+          starter.from === mail.from ||
+          (!starter.mine && starter.from !== null && mail.recipients.includes(starter.from));
+        verdict = preferred ? 'preferred' : 'possible';
+      }
+      verdicts.set(starter.id, verdict);
+    }
+    // The candidates come latest first.
+    if (verdict === 'preferred') return candidate;
+    if (verdict === 'possible') possible ??= candidate;
   }
-  return null;
+  return possible;
 }
 
 async function parentOf(context: Context, mail: Node): Promise<Node | null> {
@@ -226,7 +334,16 @@ async function parentOf(context: Context, mail: Node): Promise<Node | null> {
   if (mail.answersId) return (await find(context, mail.answersId)) ?? null;
   const cites = mail.cites.slice(0, THREAD_LIMITS.cites);
   for (const id of cites) {
-    const chosen = answeredAmong(mail, await claimants(context, id, mail, 'before'));
+    const claims = await claimants(context, id, mail, 'before');
+    if (claims.length === 0) continue;
+    const acquainted = await knownAmong(
+      context,
+      claims.map((claim) => claim.from),
+    );
+    const chosen = answeredAmong(mail, claims, {
+      isOwner: context.isOwner,
+      isKnown: (address) => acquainted.has(address),
+    });
     if (chosen === 'ambiguous') return null;
     if (chosen) return chosen;
   }
@@ -284,6 +401,12 @@ async function summarize(context: Context, threadId: string): Promise<Node[]> {
         changed.map((mail) => mail.id),
       )
       .execute();
+  }
+  const open = !(await byStranger(context, starter));
+  const stale = all.filter((mail) => mail.open !== open).map((mail) => mail.id);
+  if (stale.length > 0) {
+    await trx.updateTable('messages').set({ open }).where('id', 'in', stale).execute();
+    for (const mail of all) mail.open = open;
   }
   const others = [starter.from ?? '', ...starter.recipients].filter((a) => a && !isOwner(a));
   await trx
@@ -385,39 +508,124 @@ async function hang(
   await summarize(context, target);
 }
 
+type Citer = { id: string; received_at: Date };
+
 /**
  * The mails citing this one whose place its coming can change: a citer placed under an
  * earlier mail stays where it is. Left are those with no place, those that came later, and
- * those that hang under a later claimant. Three queries, so that each follows an index
- * and none reads through all who cite a much cited id.
+ * those that hang under a later claimant. Each is found from its own end, a few for each
+ * sender, so that no number of citations by one costs another its turn.
  */
 async function citers(context: Context, mail: Node): Promise<string[]> {
   if (mail.ids.length === 0) return [];
   const { trx, ownerId } = context;
   const ids = sql`${mail.ids}::text[]`;
-  const cites = sql<boolean>`(messages.refs && ${ids} or messages.in_reply_to && ${ids})`;
-  const citing = () =>
-    trx
-      .selectFrom('messages')
-      .select(['messages.id', 'messages.received_at'])
-      .where('messages.owner_id', '=', ownerId)
-      .where('messages.id', '!=', mail.id)
-      .where(cites)
-      .orderBy('messages.received_at')
-      .limit(THREAD_LIMITS.reconsidered);
-  const rows = [
-    ...(await citing().where('messages.parent_id', 'is', null).execute()),
-    ...(await citing().where('messages.received_at', '>=', mail.receivedAt).execute()),
-    ...(await citing()
-      .innerJoin('messages as parent', 'parent.id', 'messages.parent_id')
-      .where('parent.owner_id', '=', ownerId)
-      .where('parent.received_at', '>=', mail.receivedAt)
-      .execute()),
-  ];
+  const cites = sql`(refs && ${ids} or in_reply_to && ${ids})`;
+
+  // Materialized, so that the indexes of loose mail are what is read.
+  const loose = await sql<Citer>`
+    with citing as materialized (
+      select id, received_at, from_key from messages
+        where owner_id = ${ownerId} and parent_id is null and ${cites} and id <> ${mail.id}
+    )
+    select id, received_at from (
+      select id, received_at,
+          row_number() over (partition by from_key order by received_at) as place
+        from citing
+    ) as ranked
+    where place <= ${THREAD_LIMITS.perSender}
+    order by received_at limit ${THREAD_LIMITS.reconsidered}
+  `.execute(trx);
+  const rows = loose.rows;
+
+  for (const id of mail.ids) {
+    const citing = await sendersOf(context, 'message_citations', id);
+    const senders = each([...citing, mail.from, ...mail.recipients]);
+    const later = await sql<Citer>`
+      select citer.id, citer.received_at from unnest(${senders}::text[]) as sender (key)
+      cross join lateral (
+        select message_id as id, received_at from message_citations
+          where owner_id = ${ownerId} and cited_id = ${id} and from_key = sender.key
+            and received_at >= ${mail.receivedAt} and message_id <> ${mail.id}
+          order by received_at limit ${THREAD_LIMITS.perSender}
+      ) as citer
+    `.execute(trx);
+    rows.push(...later.rows);
+
+    const claiming = await sendersOf(context, 'messages', id);
+    const claims = await claimsBy(
+      context,
+      id,
+      mail,
+      each([...claiming, mail.from, ...mail.recipients]),
+      sql`received_at >= ${mail.receivedAt}`,
+    );
+    if (claims.length === 0) continue;
+    const under = await sql<Citer>`
+      with children as materialized (
+        select id, received_at from messages
+          where parent_id = any(${claims.map((claim) => claim.id)}::uuid[])
+            and ${cites} and id <> ${mail.id}
+      )
+      select id, received_at from children
+        order by received_at limit ${THREAD_LIMITS.reconsidered}
+    `.execute(trx);
+    rows.push(...under.rows);
+  }
   return [...new Map(rows.map((row) => [row.id, row])).values()]
     .sort((a, b) => a.received_at.getTime() - b.received_at.getTime())
     .map((row) => row.id)
     .slice(0, THREAD_LIMITS.reconsidered);
+}
+
+/**
+ * The replies without headers that may belong elsewhere now: those hanging in its thread
+ * by their subject, and those received later that may join it.
+ */
+async function subjectReplies(context: Context, mail: Node): Promise<string[]> {
+  const { trx, ownerId, owned } = context;
+  const thread = await inThread(context, mail.threadId);
+  const byId = new Map(thread.map((other) => [other.id, other]));
+  // What was joinable when they were hung here may not be any more.
+  const hung = thread
+    .filter((other) => {
+      const parent = other.parentId === null ? undefined : byId.get(other.parentId);
+      return parent && !other.answersId && !other.cites.some((id) => parent.ids.includes(id));
+    })
+    .sort(byReceipt)
+    .map((other) => other.id);
+  // No reply joins a thread a stranger started.
+  if (!thread.some((other) => other.open)) return hung;
+  const { members } = await trx
+    .selectFrom('threads')
+    .select('members')
+    .where('id', '=', mail.threadId)
+    .executeTakeFirstOrThrow();
+  // At most one more than a thread holds, so the spread is bounded.
+  const last = new Date(
+    Math.max(mail.receivedAt.getTime(), ...thread.map((m) => m.receivedAt.getTime())),
+  );
+  const topics = each([mail.topic, ...thread.map((m) => m.topic)])
+    .filter(Boolean)
+    .slice(0, THREAD_LIMITS.topics);
+  if (topics.length === 0) return hung;
+  const senders = each([...owned, ...members]).slice(0, THREAD_LIMITS.thread);
+  // Those received at the same moment are ordered by their fingerprints.
+  const { rows } = await sql<Citer & { subject: string }>`
+    select reply.id, reply.subject, reply.received_at
+    from unnest(${topics}::text[]) as subject_of (name)
+    cross join unnest(${senders}::text[]) as sender (key)
+    cross join lateral (
+      select id, subject, received_at from messages
+        where owner_id = ${ownerId} and topic = subject_of.name and from_key = sender.key
+          and received_at >= ${mail.receivedAt}
+          and received_at <= ${later(last, THREAD_LIMITS.subjectDays)}
+          and id <> ${mail.id}
+        order by received_at limit ${THREAD_LIMITS.perSender}
+    ) as reply
+    order by reply.received_at limit ${THREAD_LIMITS.reconsidered}
+  `.execute(trx);
+  return [...hung, ...rows.filter((row) => isReplyOrForward(row.subject)).map((row) => row.id)];
 }
 
 /**
@@ -433,25 +641,29 @@ async function dependents(context: Context, mail: Node, left: string): Promise<s
     .where('id', '!=', mail.id)
     .limit(THREAD_LIMITS.reconsidered)
     .execute();
-  const found = [...roots.map((row) => row.id), ...(await citers(context, mail))];
-  // Replies that came later may join its thread by their subject.
-  const thread = await inThread(context, mail.threadId);
-  // At most one more than a thread holds, so the spread is bounded.
-  const last = new Date(
-    Math.max(mail.receivedAt.getTime(), ...thread.map((m) => m.receivedAt.getTime())),
-  );
-  const replies = await mails(context)
-    .where('topic', 'in', [...new Set(thread.map((m) => m.topic).filter(Boolean)), mail.topic])
-    .where('topic', '!=', '')
-    .where('id', '!=', mail.id)
-    // Those received at the same moment are ordered by their fingerprints.
-    .where('received_at', '>=', mail.receivedAt)
-    .where('received_at', '<=', later(last, THREAD_LIMITS.subjectDays))
-    .orderBy('received_at')
-    .limit(THREAD_LIMITS.reconsidered)
+  return [
+    ...roots.map((row) => row.id),
+    ...(await citers(context, mail)),
+    ...(await subjectReplies(context, mail)),
+  ];
+}
+
+/** Notes what a mail cites, to find it again from the other end. */
+async function noteCitations({ trx, ownerId }: Context, mail: Node): Promise<void> {
+  if (mail.cites.length === 0) return;
+  await trx
+    .insertInto('message_citations')
+    .values(
+      mail.cites.map((cited) => ({
+        message_id: mail.id,
+        cited_id: cited,
+        owner_id: ownerId,
+        from_key: mail.from ?? '',
+        received_at: mail.receivedAt,
+      })),
+    )
+    .onConflict((conflict) => conflict.columns(['message_id', 'cited_id']).doNothing())
     .execute();
-  found.push(...replies.filter((row) => isReplyOrForward(row.subject)).map((row) => row.id));
-  return found;
 }
 
 /** Places a mail just inserted in a thread of its own, and whatever it bears on. */
@@ -465,10 +677,12 @@ export async function placeMail(trx: Db, ownerId: string, messageId: string): Pr
   const context: Context = {
     trx,
     ownerId,
+    owned: [...owned],
     isOwner: (address) => owned.has(address) || owned.has(untagged(address)),
   };
   const added = await find(context, messageId);
   if (!added) return;
+  await noteCitations(context, added);
   await summarize(context, added.threadId);
 
   const queue = [messageId];

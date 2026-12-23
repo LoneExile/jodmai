@@ -1,6 +1,8 @@
 /** Commands run on the server, next to the app: `jodmai <command>`. */
 import { parseArgs } from 'node:util';
+import { openBlobStore } from './blobs/open.ts';
 import { addressAdd } from './cli/address.ts';
+import { importMail } from './cli/import.ts';
 import { passkeyList, passkeyRemove } from './cli/passkey.ts';
 import { recover } from './cli/recover.ts';
 import { sessionsEnd } from './cli/sessions.ts';
@@ -8,25 +10,35 @@ import { type Config, ConfigError, loadConfig } from './config.ts';
 import { createDb, type Db } from './db/client.ts';
 import { migrate } from './db/migrate.ts';
 import { consoleLog as log } from './log.ts';
+import { createMailReader } from './mail/reader.ts';
 
 const USAGE = `usage:
   jodmai recover                            a one-time sign-in link for the owner
   jodmai sessions end                       sign out every device
   jodmai passkey list                       the passkeys that can sign in
   jodmai passkey remove <id>                forget a passkey and end what it signed in
-  jodmai address add <address> [--external] add one of your addresses`;
+  jodmai address add <address> [--external] add one of your addresses
+  jodmai import <path> [--label <name>] [--sent]
+                                            take in .eml and mbox files`;
 
 type Command = {
   /** How many arguments follow the command's words. */
   args: number;
-  run(
-    db: Db,
-    ownerId: string,
-    config: Config,
-    argument: string,
-    external: boolean,
-  ): Promise<number>;
+  run(db: Db, ownerId: string, config: Config, argument: string, flags: Flags): Promise<number>;
 };
+
+type Flags = { external: boolean; sent: boolean; label?: string | undefined };
+
+async function runImport(db: Db, ownerId: string, config: Config, path: string, flags: Flags) {
+  const reader = createMailReader();
+  try {
+    const deps = { db, blobs: openBlobStore(config.storage), reader, log };
+    const { label, sent } = flags;
+    return await importMail(deps, ownerId, path, { sent, ...(label && { label }) });
+  } finally {
+    await reader.close();
+  }
+}
 
 const COMMANDS = new Map<string, Command>([
   ['recover', { args: 0, run: (db, owner, config) => recover(db, config, owner, log) }],
@@ -37,9 +49,10 @@ const COMMANDS = new Map<string, Command>([
     'address add',
     {
       args: 1,
-      run: (db, owner, _, address, external) => addressAdd(db, owner, address, external, log),
+      run: (db, owner, _, address, { external }) => addressAdd(db, owner, address, external, log),
     },
   ],
+  ['import', { args: 1, run: runImport }],
 ]);
 
 async function run(): Promise<number> {
@@ -49,7 +62,11 @@ async function run(): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { external: { type: 'boolean', default: false } },
+    options: {
+      external: { type: 'boolean', default: false },
+      sent: { type: 'boolean', default: false },
+      label: { type: 'string' },
+    },
   });
   // A command is one or two words.
   const words = COMMANDS.has(positionals[0] ?? '') ? 1 : 2;
@@ -72,7 +89,7 @@ async function run(): Promise<number> {
       log.error(`no account yet: open ${config.appUrl.origin} and finish setup first`);
       return 1;
     }
-    return await command.run(db, owner.id, config, args[0] ?? '', values.external);
+    return await command.run(db, owner.id, config, args[0] ?? '', values);
   } finally {
     await db.destroy();
   }

@@ -171,7 +171,10 @@ const ENTRIES: Record<string, Entry> = {
   'answeredAmong and adopts': {
     build: (filler) => threadMail(`a${filler}z@b.example`, filler.split('')),
     run: (mail: ThreadMail) => {
-      answeredAmong(mail, [mail, threadMail('c@example.com', mail.recipients)]);
+      answeredAmong(mail, [mail, threadMail('c@example.com', mail.recipients)], {
+        isOwner: () => false,
+        isKnown: () => false,
+      });
       adopts(mail, mail);
     },
   },

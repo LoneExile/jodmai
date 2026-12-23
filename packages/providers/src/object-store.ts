@@ -5,7 +5,7 @@ import {
   ListObjectsV2Command,
   NoSuchKey,
   PutObjectCommand,
-  type S3Client,
+  S3Client,
 } from '@aws-sdk/client-s3';
 import type { ObjectStore } from './types.ts';
 
@@ -37,6 +37,22 @@ export function memoryObjectStore(): ObjectStore {
     },
   };
 }
+
+/** A client for S3 or for a store that speaks it, which is then addressed by path. */
+export const s3Client = (options: {
+  region: string;
+  endpoint?: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+}) =>
+  new S3Client({
+    region: options.region,
+    ...(options.endpoint && { endpoint: options.endpoint, forcePathStyle: true }),
+    credentials: {
+      accessKeyId: options.accessKeyId,
+      secretAccessKey: options.secretAccessKey,
+    },
+  });
 
 export function s3ObjectStore(client: S3Client, bucket: string): ObjectStore {
   const remove = async (key: string) => {
