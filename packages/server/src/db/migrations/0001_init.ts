@@ -1,0 +1,209 @@
+import { type Kysely, sql } from 'kysely';
+
+export async function up(db: Kysely<unknown>): Promise<void> {
+  await sql`
+    create table users (
+      id uuid primary key default gen_random_uuid(),
+      name text not null,
+      role text not null check (role in ('owner', 'member')),
+      created_at timestamptz not null default now()
+    );
+    -- Two people claiming a new server at the same moment: one of them loses.
+    create unique index users_one_owner on users (role) where role = 'owner';
+
+    create table settings (
+      owner_id uuid primary key references users on delete cascade,
+      data jsonb not null default '{}'
+    );
+
+    create table people (
+      id uuid primary key default gen_random_uuid(),
+      owner_id uuid not null references users on delete cascade,
+      name text not null default '',
+      name_locked boolean not null default false,
+      known boolean not null default false,
+      accepted boolean not null default false,
+      category_override text check (category_override in ('person', 'update')),
+      blocked boolean not null default false,
+      notify text check (notify in ('always', 'never')),
+      images_allowed boolean not null default false
+    );
+    create index people_owner on people (owner_id);
+
+    create table person_addresses (
+      owner_id uuid not null references users on delete cascade,
+      address_key text not null,
+      address text not null,
+      person_id uuid not null references people on delete cascade,
+      manual boolean not null default false,
+      primary key (owner_id, address_key)
+    );
+    create index person_addresses_person on person_addresses (person_id);
+
+    create table passkeys (
+      id text primary key,
+      user_id uuid not null references users on delete cascade,
+      public_key bytea not null,
+      counter bigint not null,
+      transports text[] not null default '{}',
+      name text not null,
+      created_at timestamptz not null default now(),
+      last_used_at timestamptz
+    );
+    create index passkeys_user on passkeys (user_id);
+
+    create table sessions (
+      token_hash text primary key,
+      user_id uuid not null references users on delete cascade,
+      created_at timestamptz not null default now(),
+      last_seen_at timestamptz not null default now(),
+      expires_at timestamptz not null,
+      user_agent text not null default ''
+    );
+    create index sessions_user on sessions (user_id);
+
+    -- address holds the comparison key of the address, so one mailbox has one row.
+    create table addresses (
+      address text primary key,
+      owner_id uuid not null references users on delete cascade,
+      kind text not null check (kind in ('primary', 'alias', 'external')),
+      can_send boolean not null default false,
+      enabled boolean not null default true,
+      display_name text not null default '',
+      signature text not null default ''
+    );
+    create index addresses_owner on addresses (owner_id);
+
+    create table blobs (
+      sha256 text primary key,
+      size bigint not null,
+      created_at timestamptz not null default now(),
+      unused_since timestamptz
+    );
+
+    create table threads (
+      id uuid primary key default gen_random_uuid(),
+      owner_id uuid not null references users on delete cascade,
+      subject_norm text not null,
+      participant_key text not null,
+      last_at timestamptz not null
+    );
+    create index threads_recent on threads (owner_id, last_at desc, id);
+    create index threads_subject on threads (owner_id, subject_norm, last_at);
+
+    create table messages (
+      id uuid primary key default gen_random_uuid(),
+      owner_id uuid not null references users on delete cascade,
+      thread_id uuid not null references threads,
+      blob text not null references blobs,
+      direction text not null check (direction in ('in', 'out')),
+      fingerprint text not null,
+      wire_id text,
+      message_id text,
+      in_reply_to text[] not null default '{}',
+      refs text[] not null default '{}',
+      from_addr text,
+      from_name text,
+      subject text not null,
+      sent_at timestamptz,
+      received_at timestamptz not null,
+      body_text text not null,
+      preview text not null,
+      quote_start integer,
+      signature_start integer,
+      has_html boolean not null,
+      has_layout boolean not null,
+      list_id text,
+      list_post text,
+      list_unsubscribe boolean not null,
+      precedence text,
+      auto_submitted text,
+      spf text not null check (spf in ('pass', 'fail', 'none', 'unknown')),
+      dkim text not null check (dkim in ('pass', 'fail', 'none', 'unknown')),
+      dmarc text not null check (dmarc in ('pass', 'fail', 'none', 'unknown')),
+      spf_domain text,
+      dkim_domains text[] not null default '{}',
+      seen boolean not null default false,
+      starred boolean not null default false,
+      imported boolean not null default false,
+      index_version integer not null,
+      created_seq bigint not null,
+      unique (owner_id, fingerprint)
+    );
+    create index messages_arrival on messages (owner_id, received_at desc, id);
+    create index messages_thread on messages (thread_id, received_at);
+    create index messages_wire_id on messages (owner_id, wire_id);
+    create index messages_message_id on messages (owner_id, message_id);
+
+    create table deliveries (
+      id uuid primary key default gen_random_uuid(),
+      owner_id uuid not null references users on delete cascade,
+      source_key text not null unique,
+      blob text not null references blobs,
+      envelope_from text,
+      envelope_to text,
+      received_at timestamptz not null,
+      spf text not null check (spf in ('pass', 'fail', 'none', 'unknown')),
+      dkim text not null check (dkim in ('pass', 'fail', 'none', 'unknown')),
+      dmarc text not null check (dmarc in ('pass', 'fail', 'none', 'unknown')),
+      spam text check (spam in ('pass', 'fail', 'none', 'unknown')),
+      state text not null default 'pending' check (state in ('pending', 'indexed', 'error')),
+      error text,
+      message_ref uuid references messages on delete set null
+    );
+    create index deliveries_pending on deliveries (received_at) where state = 'pending';
+    create index deliveries_message on deliveries (message_ref);
+
+    create table message_participants (
+      message_id uuid not null references messages on delete cascade,
+      owner_id uuid not null references users on delete cascade,
+      role text not null check (role in ('from', 'to', 'cc', 'bcc', 'reply-to')),
+      position integer not null,
+      address text not null,
+      address_key text not null,
+      name text,
+      primary key (message_id, role, position)
+    );
+    create index message_participants_address on message_participants (owner_id, address_key);
+
+    create table labels (
+      id uuid primary key default gen_random_uuid(),
+      owner_id uuid not null references users on delete cascade,
+      name text not null,
+      color text,
+      system text check (system in ('inbox', 'junk', 'trash')),
+      unique (owner_id, name)
+    );
+    create unique index labels_system on labels (owner_id, system) where system is not null;
+
+    create table message_labels (
+      message_id uuid not null references messages on delete cascade,
+      label_id uuid not null references labels on delete cascade,
+      owner_id uuid not null references users on delete cascade,
+      primary key (message_id, label_id)
+    );
+    create index message_labels_label on message_labels (label_id, message_id);
+
+    create table attachments (
+      id uuid primary key default gen_random_uuid(),
+      message_id uuid not null references messages on delete cascade,
+      owner_id uuid not null references users on delete cascade,
+      part_id text not null,
+      filename text not null,
+      content_type text not null,
+      size bigint not null,
+      content_id text,
+      inline boolean not null
+    );
+    create index attachments_message on attachments (message_id);
+
+    create table changes (
+      seq bigserial primary key,
+      owner_id uuid not null references users on delete cascade,
+      kind text not null,
+      ref uuid not null,
+      at timestamptz not null default now()
+    );
+    create index changes_owner on changes (owner_id, seq);
+  `.execute(db);
+}

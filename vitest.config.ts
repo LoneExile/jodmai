@@ -2,6 +2,21 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    include: ['packages/*/test/**/*.test.{ts,tsx}'],
+    projects: [
+      {
+        test: {
+          name: 'unit',
+          include: ['packages/{core,providers}/test/**/*.test.ts'],
+        },
+      },
+      {
+        test: {
+          name: 'server',
+          include: ['packages/server/test/**/*.test.ts'],
+          // Starts PostgreSQL unless TEST_DATABASE_URL already names one.
+          globalSetup: 'packages/server/test/global-setup.ts',
+        },
+      },
+    ],
   },
 });

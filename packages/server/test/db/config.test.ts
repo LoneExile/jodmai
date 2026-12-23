@@ -1,0 +1,94 @@
+import { randomBytes } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { ConfigError, loadConfig } from '../../src/config.ts';
+
+const key = randomBytes(32).toString('base64');
+const env = {
+  APP_URL: 'http://localhost:3000',
+  APP_KEY: key,
+  DATABASE_URL: 'postgres://db.test/jodmai',
+};
+
+describe('loadConfig', () => {
+  it('fills in the defaults', () => {
+    const config = loadConfig(env);
+    expect(config.appUrl.origin).toBe('http://localhost:3000');
+    expect(config.appKey).toHaveLength(32);
+    expect(config.storage).toEqual({ kind: 'fs', dataDir: '/data' });
+    expect(config).toMatchObject({ host: '127.0.0.1', port: 3000 });
+    expect(config.setupCode).toBeUndefined();
+  });
+
+  it.each(['APP_URL', 'APP_KEY', 'DATABASE_URL'])('names %s when it is missing', (name) => {
+    expect(() => loadConfig({ ...env, [name]: '' })).toThrow(new RegExp(name));
+    expect(() => loadConfig({ ...env, [name]: '' })).toThrow(ConfigError);
+  });
+
+  it('wants a key of 32 bytes and never repeats it', () => {
+    for (const bad of [randomBytes(16).toString('base64'), 'not base64 at all!', `${key}AAAA`]) {
+      let message = '';
+      try {
+        loadConfig({ ...env, APP_KEY: bad });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toContain('APP_KEY');
+      expect(message).not.toContain(bad);
+    }
+  });
+
+  it('wants https for anything but this machine', () => {
+    expect(() => loadConfig({ ...env, APP_URL: 'http://mail.example.org' })).toThrow(/https/);
+    expect(loadConfig({ ...env, APP_URL: 'https://mail.example.org' }).appUrl.protocol).toBe(
+      'https:',
+    );
+    for (const url of ['http://127.0.0.1:8080', 'http://[::1]:8080', 'http://mail.localhost']) {
+      expect(() => loadConfig({ ...env, APP_URL: url })).not.toThrow();
+    }
+    expect(() => loadConfig({ ...env, APP_URL: 'https://mail.example.org/app' })).toThrow(
+      /APP_URL/,
+    );
+  });
+
+  it('reads S3 storage and names what it lacks', () => {
+    expect(() => loadConfig({ ...env, STORAGE: 's3' })).toThrow(
+      /S3_BUCKET.*S3_ACCESS_KEY_ID.*S3_SECRET_ACCESS_KEY/s,
+    );
+    const config = loadConfig({
+      ...env,
+      STORAGE: 's3',
+      S3_BUCKET: 'mail',
+      S3_ACCESS_KEY_ID: 'id',
+      S3_SECRET_ACCESS_KEY: 'secret',
+      S3_ENDPOINT: 'https://s3.example.com',
+    });
+    expect(config.storage).toEqual({
+      kind: 's3',
+      bucket: 'mail',
+      region: 'auto',
+      endpoint: 'https://s3.example.com',
+      accessKeyId: 'id',
+      secretAccessKey: 'secret',
+    });
+    expect(() => loadConfig({ ...env, STORAGE: 'disk' })).toThrow(/STORAGE/);
+  });
+
+  it('reads the optional settings', () => {
+    const config = loadConfig({
+      ...env,
+      DATA_DIR: '/srv/mail',
+      SETUP_CODE: 'abc-123',
+      TRUSTED_PROXY_HEADER: 'X-Forwarded-For',
+      HOST: '0.0.0.0',
+      PORT: '8080',
+    });
+    expect(config).toMatchObject({
+      storage: { kind: 'fs', dataDir: '/srv/mail' },
+      setupCode: 'abc-123',
+      trustedProxyHeader: 'x-forwarded-for',
+      host: '0.0.0.0',
+      port: 8080,
+    });
+    expect(() => loadConfig({ ...env, PORT: '70000' })).toThrow(/PORT/);
+  });
+});

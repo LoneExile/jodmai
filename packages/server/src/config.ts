@@ -1,0 +1,92 @@
+/** The environment, checked once at start. Messages name variables, never their values. */
+
+export class ConfigError extends Error {
+  override name = 'ConfigError';
+}
+
+export type Storage =
+  | { kind: 'fs'; dataDir: string }
+  | {
+      kind: 's3';
+      bucket: string;
+      region: string;
+      endpoint?: string;
+      accessKeyId: string;
+      secretAccessKey: string;
+    };
+
+export type Config = {
+  appUrl: URL;
+  /** 32 bytes that encrypt the secrets kept in the database. */
+  appKey: Uint8Array;
+  databaseUrl: string;
+  storage: Storage;
+  host: string;
+  port: number;
+  setupCode?: string;
+  /** Lower-case header holding the client address, set only behind a proxy that writes it. */
+  trustedProxyHeader?: string;
+};
+
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/;
+
+function appUrl(value: string, problems: string[]): URL {
+  const url = URL.parse(value);
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    problems.push('APP_URL must be the address people open, such as https://mail.example.com');
+  } else if (url.pathname !== '/' || url.search || url.hash) {
+    problems.push('APP_URL must not have a path: the app is served at the root');
+  } else if (url.protocol === 'http:' && !LOCAL_HOST.test(url.hostname)) {
+    problems.push('APP_URL must use https for anything but localhost');
+  }
+  return url ?? new URL('http://localhost');
+}
+
+export function loadConfig(env: Record<string, string | undefined>): Config {
+  const problems: string[] = [];
+  const required = (name: string): string => {
+    const value = env[name];
+    if (!value) problems.push(`${name} is not set`);
+    return value ?? '';
+  };
+
+  const url = required('APP_URL');
+  const key = required('APP_KEY');
+  const databaseUrl = required('DATABASE_URL');
+  const appKey = Buffer.from(key, 'base64');
+  if (key && !(/^[A-Za-z0-9+/]+={0,2}$/.test(key) && appKey.length === 32)) {
+    problems.push('APP_KEY must be 32 random bytes in base64 (openssl rand -base64 32)');
+  }
+
+  let storage: Storage = { kind: 'fs', dataDir: env.DATA_DIR || '/data' };
+  if (env.STORAGE === 's3') {
+    storage = {
+      kind: 's3',
+      bucket: required('S3_BUCKET'),
+      region: env.S3_REGION || 'auto',
+      ...(env.S3_ENDPOINT && { endpoint: env.S3_ENDPOINT }),
+      accessKeyId: required('S3_ACCESS_KEY_ID'),
+      secretAccessKey: required('S3_SECRET_ACCESS_KEY'),
+    };
+  } else if (env.STORAGE && env.STORAGE !== 'fs') {
+    problems.push('STORAGE must be fs or s3');
+  }
+
+  const port = Number(env.PORT || 3000);
+  if (!(Number.isInteger(port) && port > 0 && port < 65536)) problems.push('PORT must be 1-65535');
+
+  const config: Config = {
+    appUrl: url ? appUrl(url, problems) : new URL('http://localhost'),
+    appKey,
+    databaseUrl,
+    storage,
+    host: env.HOST || '127.0.0.1',
+    port,
+    ...(env.SETUP_CODE && { setupCode: env.SETUP_CODE }),
+    ...(env.TRUSTED_PROXY_HEADER && {
+      trustedProxyHeader: env.TRUSTED_PROXY_HEADER.toLowerCase(),
+    }),
+  };
+  if (problems.length > 0) throw new ConfigError(`configuration: ${problems.join('; ')}`);
+  return config;
+}

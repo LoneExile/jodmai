@@ -1,0 +1,159 @@
+/** The tables of the migrations, as Kysely sees them. */
+import type { Verdict } from '@jodmai/core/types';
+import type { ColumnType, Generated, JSONColumnType } from 'kysely';
+
+/** Read as a Date; set by the database unless given. */
+type Created = ColumnType<Date, Date | undefined, Date>;
+
+export type Role = 'owner' | 'member';
+export type AddressKind = 'primary' | 'alias' | 'external';
+export type SystemLabel = 'inbox' | 'junk' | 'trash';
+export type ParticipantRole = 'from' | 'to' | 'cc' | 'bcc' | 'reply-to';
+
+export interface DB {
+  users: { id: Generated<string>; name: string; role: Role; created_at: Created };
+  settings: { owner_id: string; data: JSONColumnType<Record<string, unknown>> };
+  people: {
+    id: Generated<string>;
+    owner_id: string;
+    name: Generated<string>;
+    name_locked: Generated<boolean>;
+    known: Generated<boolean>;
+    accepted: Generated<boolean>;
+    category_override: 'person' | 'update' | null;
+    blocked: Generated<boolean>;
+    notify: 'always' | 'never' | null;
+    images_allowed: Generated<boolean>;
+  };
+  person_addresses: {
+    owner_id: string;
+    address_key: string;
+    address: string;
+    person_id: string;
+    manual: Generated<boolean>;
+  };
+  passkeys: {
+    id: string;
+    user_id: string;
+    public_key: Buffer;
+    counter: number;
+    transports: Generated<string[]>;
+    name: string;
+    created_at: Created;
+    last_used_at: Date | null;
+  };
+  sessions: {
+    token_hash: string;
+    user_id: string;
+    created_at: Created;
+    last_seen_at: Created;
+    expires_at: Date;
+    user_agent: Generated<string>;
+  };
+  addresses: {
+    address: string;
+    owner_id: string;
+    kind: AddressKind;
+    can_send: Generated<boolean>;
+    enabled: Generated<boolean>;
+    display_name: Generated<string>;
+    signature: Generated<string>;
+  };
+  blobs: { sha256: string; size: number; created_at: Created; unused_since: Date | null };
+  threads: {
+    id: Generated<string>;
+    owner_id: string;
+    subject_norm: string;
+    participant_key: string;
+    last_at: Date;
+  };
+  messages: {
+    id: Generated<string>;
+    owner_id: string;
+    thread_id: string;
+    blob: string;
+    direction: 'in' | 'out';
+    fingerprint: string;
+    wire_id: string | null;
+    message_id: string | null;
+    in_reply_to: Generated<string[]>;
+    refs: Generated<string[]>;
+    from_addr: string | null;
+    from_name: string | null;
+    subject: string;
+    sent_at: Date | null;
+    received_at: Date;
+    body_text: string;
+    preview: string;
+    quote_start: number | null;
+    signature_start: number | null;
+    has_html: boolean;
+    has_layout: boolean;
+    list_id: string | null;
+    list_post: string | null;
+    list_unsubscribe: boolean;
+    precedence: string | null;
+    auto_submitted: string | null;
+    spf: Verdict;
+    dkim: Verdict;
+    dmarc: Verdict;
+    spf_domain: string | null;
+    dkim_domains: Generated<string[]>;
+    seen: Generated<boolean>;
+    starred: Generated<boolean>;
+    imported: Generated<boolean>;
+    index_version: number;
+    created_seq: number;
+  };
+  deliveries: {
+    id: Generated<string>;
+    owner_id: string;
+    source_key: string;
+    blob: string;
+    envelope_from: string | null;
+    envelope_to: string | null;
+    received_at: Date;
+    spf: Verdict;
+    dkim: Verdict;
+    dmarc: Verdict;
+    spam: Verdict | null;
+    state: Generated<'pending' | 'indexed' | 'error'>;
+    error: string | null;
+    message_ref: string | null;
+  };
+  message_participants: {
+    message_id: string;
+    owner_id: string;
+    role: ParticipantRole;
+    position: number;
+    address: string;
+    address_key: string;
+    name: string | null;
+  };
+  labels: {
+    id: Generated<string>;
+    owner_id: string;
+    name: string;
+    color: string | null;
+    system: SystemLabel | null;
+  };
+  message_labels: { message_id: string; label_id: string; owner_id: string };
+  attachments: {
+    id: Generated<string>;
+    message_id: string;
+    owner_id: string;
+    part_id: string;
+    filename: string;
+    content_type: string;
+    size: number;
+    content_id: string | null;
+    inline: boolean;
+  };
+  changes: {
+    seq: Generated<number>;
+    owner_id: string;
+    kind: string;
+    ref: string;
+    at: Created;
+  };
+}

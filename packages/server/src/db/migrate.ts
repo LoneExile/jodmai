@@ -1,0 +1,41 @@
+import { type Kysely, sql } from 'kysely';
+import type { Db } from './client.ts';
+import * as init from './migrations/0001_init.ts';
+
+/** Forward only, in this order. A released migration is never edited. */
+const MIGRATIONS: { name: string; up: (db: Kysely<unknown>) => Promise<void> }[] = [
+  { name: '0001_init', up: init.up },
+];
+
+export class NewerDatabaseError extends Error {
+  override name = 'NewerDatabaseError';
+}
+
+/** Any number no other user of this database takes. */
+const LOCK = 0x6a6f646d;
+
+/** Brings the schema up to date in one transaction, one process at a time. */
+export async function migrate(db: Db): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    await sql`select pg_advisory_xact_lock(${LOCK})`.execute(trx);
+    await sql`
+      create table if not exists schema_migrations (
+        name text primary key,
+        applied_at timestamptz not null default now()
+      )`.execute(trx);
+    const { rows } = await sql<{ name: string }>`select name from schema_migrations`.execute(trx);
+    const applied = new Set(rows.map((row) => row.name));
+    const unknown = [...applied].filter((name) => !MIGRATIONS.some((m) => m.name === name));
+    if (unknown.length > 0) {
+      throw new NewerDatabaseError(
+        `the database was migrated by a newer version (${unknown.sort().join(', ')}); ` +
+          'run that version, or restore a backup made before it',
+      );
+    }
+    for (const { name, up } of MIGRATIONS) {
+      if (applied.has(name)) continue;
+      await up(trx as unknown as Kysely<unknown>);
+      await sql`insert into schema_migrations (name) values (${name})`.execute(trx);
+    }
+  });
+}

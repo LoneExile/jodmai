@@ -3,5 +3,16 @@
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@jodmai/core": "workspace:*",
+    "@jodmai/providers": "workspace:*",
+    "kysely": "0.29.10",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@testcontainers/postgresql": "12.2.3",
+    "@types/pg": "8.23.1",
+    "vitest": "5.1.2"
+  }
 }
