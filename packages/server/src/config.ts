@@ -1,4 +1,5 @@
 /** The environment, checked once at start. Messages name variables, never their values. */
+import { fileURLToPath } from 'node:url';
 
 export class ConfigError extends Error {
   override name = 'ConfigError';
@@ -23,6 +24,8 @@ export type Config = {
   storage: Storage;
   host: string;
   port: number;
+  /** The built web page. */
+  webDir: string;
   setupCode?: string;
   /** Lower-case header holding the client address, set only behind a proxy that writes it. */
   trustedProxyHeader?: string;
@@ -74,6 +77,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 
   const port = Number(env.PORT || 3000);
   if (!(Number.isInteger(port) && port > 0 && port < 65536)) problems.push('PORT must be 1-65535');
+  if (env.SETUP_CODE && env.SETUP_CODE.replace(/[\s-]/g, '').length < 8) {
+    problems.push('SETUP_CODE must have at least 8 characters, or be left unset');
+  }
 
   const config: Config = {
     appUrl: url ? appUrl(url, problems) : new URL('http://localhost'),
@@ -82,6 +88,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     storage,
     host: env.HOST || '127.0.0.1',
     port,
+    webDir: env.WEB_DIR || fileURLToPath(new URL('../../web/dist', import.meta.url)),
     ...(env.SETUP_CODE && { setupCode: env.SETUP_CODE }),
     ...(env.TRUSTED_PROXY_HEADER && {
       trustedProxyHeader: env.TRUSTED_PROXY_HEADER.toLowerCase(),

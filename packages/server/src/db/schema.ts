@@ -50,6 +50,7 @@ export interface DB {
     expires_at: Date;
     user_agent: Generated<string>;
   };
+  sign_in_links: { token_hash: string; user_id: string; expires_at: Date };
   addresses: {
     address: string;
     owner_id: string;

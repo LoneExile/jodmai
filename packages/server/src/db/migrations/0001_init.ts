@@ -62,6 +62,13 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     );
     create index sessions_user on sessions (user_id);
 
+    -- One-time links made on the server for an owner who lost their passkey.
+    create table sign_in_links (
+      token_hash text primary key,
+      user_id uuid not null references users on delete cascade,
+      expires_at timestamptz not null
+    );
+
     -- address holds the comparison key of the address, so one mailbox has one row.
     create table addresses (
       address text primary key,

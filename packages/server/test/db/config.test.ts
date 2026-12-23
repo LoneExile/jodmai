@@ -77,18 +77,19 @@ describe('loadConfig', () => {
     const config = loadConfig({
       ...env,
       DATA_DIR: '/srv/mail',
-      SETUP_CODE: 'abc-123',
+      SETUP_CODE: 'abcd-1234',
       TRUSTED_PROXY_HEADER: 'X-Forwarded-For',
       HOST: '0.0.0.0',
       PORT: '8080',
     });
     expect(config).toMatchObject({
       storage: { kind: 'fs', dataDir: '/srv/mail' },
-      setupCode: 'abc-123',
+      setupCode: 'abcd-1234',
       trustedProxyHeader: 'x-forwarded-for',
       host: '0.0.0.0',
       port: 8080,
     });
     expect(() => loadConfig({ ...env, PORT: '70000' })).toThrow(/PORT/);
+    expect(() => loadConfig({ ...env, SETUP_CODE: '1234-56' })).toThrow(/SETUP_CODE/);
   });
 });
