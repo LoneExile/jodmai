@@ -1,7 +1,10 @@
 #!/bin/sh
-# Checks every commit about to be published, including those made without the other hooks.
+# Checks everything about to be published, including commits made without the other hooks.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
+# Check the bytes git sends, not what a replace ref puts in their place.
+export GIT_NO_REPLACE_OBJECTS=1
+remote="$1"
 command -v gitleaks >/dev/null 2>&1 || {
   echo 'gitleaks 8.30 or newer is required on PATH' >&2
   exit 1
@@ -9,8 +12,14 @@ command -v gitleaks >/dev/null 2>&1 || {
 zero=0000000000000000000000000000000000000000
 while read -r _ local_sha remote_ref remote_sha; do
   [ "$local_sha" = "$zero" ] && continue
-  range="$local_sha"
-  [ "$remote_sha" = "$zero" ] || range="$remote_sha..$local_sha"
-  BRANCH_NAME="$remote_ref" node scripts/public-rules.mjs --all --range "$range"
-  gitleaks git --redact --no-banner --log-opts="$range"
+  # What this remote is not known to hold. A URL matches no tracking ref: all history.
+  set -- "$local_sha" --not "--remotes=$remote"
+  if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    set -- "$@" "$remote_sha"
+  fi
+  BRANCH_NAME="$remote_ref" node scripts/public-rules.mjs --all --range "$@"
+  # `-m`: a merge commit shows no diff without it.
+  gitleaks git --redact --no-banner --log-opts="-m $*"
+  messages=$(git log --format=%B "$@")
+  printf '%s\n' "$messages" | gitleaks stdin --redact --no-banner -c .gitleaks.toml
 done

@@ -1,3 +1,4 @@
 # Hosts that may appear in a URL: real dependencies and the supported providers.
 github.com
 biomejs.dev
+www.w3.org

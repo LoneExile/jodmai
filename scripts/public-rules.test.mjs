@@ -6,6 +6,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -14,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, afterEach, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkText, checkTree, loadPatterns } from './public-rules.mjs';
+import { checkText, checkTree, loadPatterns, tooOld } from './public-rules.mjs';
 
 // Every string that must be refused is assembled here at run time, so that this
 // file passes the checks it tests.
@@ -33,6 +34,8 @@ const fakeKey = [
 const documentName = ['PLAN', 'md'].join('.');
 
 const rules = (findings) => findings.map((f) => f.rule);
+const thaiToneFirst = 'ก\u0E48\u0E38';
+const thaiVowelFirst = 'ก\u0E38\u0E48';
 
 describe('checkTree', () => {
   it('refuses documents, design files and unknown places', () => {
@@ -134,6 +137,40 @@ describe('checkText', () => {
     assert.deepEqual(rules(checkText('pnpm-lock.yaml', text, patterns)), ['private']);
   });
 
+  it('sees through look-alike spellings of a private string', () => {
+    const patterns = loadPatterns(`zebra[- ]internal\n${thaiVowelFirst}\nทำงาน`);
+    for (const line of [
+      `zeb\u200bra-intern\u00adal`,
+      `ｚｅｂｒａ－ｉｎｔｅｒｎａｌ`,
+      `zebra\u00a0internal`,
+      thaiToneFirst,
+      'ทำงาน'.normalize('NFKC'),
+      'ทำงาน',
+    ]) {
+      assert.deepEqual(rules(checkText('a.ts', line, patterns)), ['private'], JSON.stringify(line));
+    }
+  });
+
+  it('passes the SVG namespace and names of pictures with a scale', () => {
+    const text = '<svg xmlns="http://www.w3.org/2000/svg"><image href="logo@2x.png"/></svg>';
+    assert.deepEqual(checkText('a.svg', text, []), []);
+  });
+
+  it('reads a very long line in a moment', () => {
+    const started = performance.now();
+    checkText('a.ts', `${'a'.repeat(200_000)} x@${'a.'.repeat(40_000)}`, []);
+    assert.ok(performance.now() - started < 1000);
+  });
+
+  it('refuses a pattern with a trailing comment, which would never match', () => {
+    assert.throws(() => loadPatterns('ok\nzebra # the animal'), /line 2/);
+  });
+
+  it('knows which Node versions are too old to be trusted', () => {
+    for (const old of ['18.20.0', '20.20.2', '24.1.0', '26.12.1']) assert.ok(tooOld(old), old);
+    for (const fine of ['26.13.0', '26.15.1', '28.0.0']) assert.ok(!tooOld(fine), fine);
+  });
+
   it('names the line of an invalid pattern without repeating it', () => {
     assert.throws(
       () => loadPatterns('ok\n(broken-secret'),
@@ -199,6 +236,7 @@ function scratchRepo() {
   const write = (path, content) => {
     mkdirSync(dirname(join(repo, path)), { recursive: true });
     writeFileSync(join(repo, path), content);
+    return path;
   };
   const stage = (path, content) => {
     write(path, content);
@@ -212,6 +250,30 @@ function scratchRepo() {
   };
   return { dir, repo, patterns, start, run, git, write, stage, reset };
 }
+
+describe('a fresh checkout', () => {
+  const prepare = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts.prepare;
+  const install = (cwd) => spawnSync('sh', ['-c', prepare], { cwd, env: cleanEnv() });
+
+  it('gets the hooks when its dependencies are installed', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'prepare-'));
+    spawnSync('git', ['init', '-q'], { cwd: dir, env: cleanEnv() });
+    assert.equal(install(dir).status, 0);
+    const path = spawnSync('git', ['config', 'core.hooksPath'], {
+      cwd: dir,
+      env: cleanEnv(),
+      encoding: 'utf8',
+    });
+    assert.equal(path.stdout.trim(), '.githooks');
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('installs outside a git checkout too', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'prepare-'));
+    assert.equal(install(dir).status, 0);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
 
 describe('the hooks refuse a commit that breaks a rule', () => {
   let r;
@@ -329,6 +391,75 @@ describe('the hooks refuse a commit that breaks a rule', () => {
     refused(commit(), /git config jodmai\.privatePatterns/);
   });
 
+  it('an address in the author name', () => {
+    r.stage('packages/core/src/a.ts', 'export const a = 1;\n');
+    refused(commit('feat: change', [], { GIT_AUTHOR_NAME: personalAddress }), /author:1 email/);
+  });
+
+  it('a secret in the commit message', () => {
+    r.stage('packages/core/src/a.ts', 'export const a = 1;\n');
+    refused(commit(`feat: change\n\n${fakeKey}`), /leaks found/);
+  });
+
+  it('a private string under a # line or a scissors line that git keeps', () => {
+    const scissors = `# ${'-'.repeat(24)} >8 ${'-'.repeat(24)}`;
+    for (const message of [
+      `feat: change\n\n# notes\n${privateWord}`,
+      `feat: change\n\n${scissors}\n${privateWord}`,
+    ]) {
+      r.stage('packages/core/src/a.ts', 'export const a = 1;\n');
+      refused(commit(message), /private/);
+      r.reset();
+    }
+  });
+
+  it('but drops the diff git itself cuts from a verbose message', () => {
+    r.stage('packages/core/src/a.ts', `// ${privateWord}\n`);
+    r.git('commit', '-q', '--no-verify', '-m', 'feat: a');
+    r.stage('packages/core/src/a.ts', 'export const a = 1;\n');
+    r.git('config', 'core.editor', 'true');
+    // The verbose diff below the scissors line shows the removed private line.
+    const message = r.write('../message', 'fix: remove it\n');
+    const result = r.run('git', ['commit', '-v', '-e', '-F', message]);
+    assert.equal(result.status, 0, result.out);
+  });
+
+  it('a Thai string in a legacy charset', () => {
+    writeFileSync(r.patterns, 'ลับ\n');
+    const tis620 = Buffer.from([0x53, 0x75, 0x62, 0x3a, 0x20, 0xc5, 0xd1, 0xba, 0x0a]);
+    r.stage('test/corpus/a.eml', tis620);
+    refused(commit(), /a\.eml:1 private/);
+    writeFileSync(r.patterns, '# invented for this test\n\nzebra[- ]internal\n');
+  });
+
+  it('a private string inside an icon, but not random picture bytes', () => {
+    const noise = randomBytes(64 * 1024);
+    r.stage('packages/web/public/icons/app.png', noise);
+    const clean = commit();
+    assert.equal(clean.status, 0, clean.out);
+    r.reset();
+    r.stage(
+      'packages/web/public/icons/app.png',
+      Buffer.concat([noise, Buffer.from(`\0tEXt ${privateWord}\0`)]),
+    );
+    refused(commit(), /app\.png:\d+ private/);
+  });
+
+  it('any commit while the private list holds no pattern', () => {
+    writeFileSync(r.patterns, '# nothing yet\n');
+    r.stage('packages/core/src/a.ts', 'export const a = 1;\n');
+    refused(commit(), /holds no pattern/);
+    writeFileSync(r.patterns, '# invented for this test\n\nzebra[- ]internal\n');
+  });
+
+  it('any commit under a Node that is too old to run the check', () => {
+    const fake =
+      'data:text/javascript,Object.defineProperty(process.versions,"node",{value:"20.20.2"})';
+    const result = r.run('node', ['--import', fake, 'scripts/public-rules.mjs', '--all']);
+    assert.notEqual(result.status, 0, result.out);
+    assert.match(result.out, /Node 26\.13 or newer/);
+  });
+
   it('but not when a contributor without the list says none', () => {
     r.stage('packages/core/src/a.ts', `// ${privateWord}\n`);
     r.git('config', 'jodmai.privatePatterns', 'none');
@@ -370,6 +501,113 @@ describe('pre-push and CI refuse history that skipped the commit hooks', () => {
   it('pushes a clean history', () => {
     const result = push();
     assert.equal(result.status, 0, result.out);
+  });
+
+  it('a private string added by editing an existing file, then reverted', () => {
+    r.stage('packages/core/src/a.ts', 'export const a = 1;\n');
+    r.git('commit', '-q', '-m', 'feat: a');
+    sneakAndHide(`export const a = 1; // ${privateWord}\n`);
+    refused(push(), /private/);
+  });
+
+  it('a private string that only a merge commit holds', () => {
+    r.git('checkout', '-q', '-b', 'side');
+    sneak('packages/core/src/side.ts', 'export const side = 1;\n');
+    r.git('checkout', '-q', 'main');
+    sneak('packages/core/src/a.ts', 'export const a = 1;\n');
+    r.git('merge', '-q', '--no-ff', '--no-commit', 'side');
+    sneak('packages/core/src/a.ts', `// ${privateWord}\n`);
+    sneak('packages/core/src/a.ts', 'export const a = 1;\n');
+    refused(push(), /private/);
+  });
+
+  it('a secret that only a merge commit holds', () => {
+    r.git('checkout', '-q', '-b', 'side2');
+    sneak('packages/core/src/side.ts', 'export const side = 1;\n');
+    r.git('checkout', '-q', 'main');
+    sneak('packages/core/src/a.ts', 'export const a = 1;\n');
+    r.git('merge', '-q', '--no-ff', '--no-commit', 'side2');
+    sneak('packages/core/src/key.ts', `export const key = \`${fakeKey}\`;\n`);
+    r.git('rm', '-q', 'packages/core/src/key.ts');
+    r.git('commit', '-q', '--no-verify', '-m', 'chore: tidy');
+    refused(push(), /leaks found/);
+  });
+
+  it('a private string in a first commit with no parent', () => {
+    r.git('checkout', '-q', '--orphan', 'lonely');
+    sneak('packages/core/src/a.ts', `// ${privateWord}\n`);
+    sneak('packages/core/src/a.ts', 'export const a = 1;\n');
+    refused(r.run('git', ['push', 'origin', 'lonely:refs/heads/lonely']), /private/);
+  });
+
+  it('a committer without a no-reply address, pushed with --no-verify history', () => {
+    r.stage('packages/core/src/a.ts', 'export const a = 1;\n');
+    const env = { GIT_COMMITTER_EMAIL: 'someone@example.com' };
+    assert.equal(r.run('git', ['commit', '-q', '--no-verify', '-m', 'feat: a'], env).status, 0);
+    refused(push(), /committer:0 author/);
+  });
+
+  it('the second of two branches pushed together', () => {
+    r.git('branch', '-f', 'fine', r.start);
+    r.git('checkout', '-q', '-b', 'worse');
+    sneakAndHide(`// ${privateWord}\n`);
+    refused(
+      r.run('git', ['push', 'origin', 'fine:refs/heads/fine', 'worse:refs/heads/worse']),
+      /private/,
+    );
+  });
+
+  it('a tag on something that is not a commit, and a private tag inside a tag', () => {
+    const blob = r.git('rev-parse', 'HEAD:scripts/allowed-hosts.txt');
+    refused(r.run('git', ['push', 'origin', `${blob}:refs/tags/blob`]), /file/);
+    r.git('tag', '-a', 'inner', '-m', `notes for ${privateWord}`);
+    r.git('tag', '-a', 'outer', '-m', 'outer notes', 'inner');
+    refused(r.run('git', ['push', 'origin', 'refs/tags/outer']), /private/);
+    r.git('tag', '-d', 'inner', 'outer');
+  });
+
+  it('what a replace ref hides', () => {
+    sneak('packages/core/src/a.ts', `// ${privateWord}\n`);
+    const private_ = r.git('rev-parse', 'HEAD:packages/core/src/a.ts');
+    r.write('clean.txt', 'export const a = 1;\n');
+    const clean = r.git('hash-object', '-w', 'clean.txt');
+    r.git('replace', private_, clean);
+    const [pushed, checked] = [push(), ci()];
+    r.git('replace', '-d', private_);
+    refused(pushed, /private/);
+    refused(checked, /private/);
+  });
+
+  it('a secret in a commit message', () => {
+    r.stage('packages/core/src/a.ts', 'export const a = 1;\n');
+    r.git('commit', '-q', '--no-verify', '-m', `feat: a\n\n${fakeKey}`);
+    refused(push(), /leaks found/);
+  });
+
+  it('lets a new branch and tag go out although published history now breaks a rule', () => {
+    r.git('checkout', '-q', '-b', 'published');
+    sneak('packages/core/src/old.ts', 'export const old = 1;\n', ['--author', 'C <c@example.com>']);
+    r.git('push', '-q', '--no-verify', 'origin', 'published');
+    sneak('packages/core/src/new.ts', 'export const fresh = 1;\n');
+    const branch = r.run('git', ['push', 'origin', 'HEAD:refs/heads/next']);
+    assert.equal(branch.status, 0, branch.out);
+    r.git('tag', '-a', 'v0.0.2', '-m', 'second');
+    const tag = r.run('git', ['push', 'origin', 'refs/tags/v0.0.2']);
+    assert.equal(tag.status, 0, tag.out);
+    r.git('tag', '-d', 'v0.0.2');
+  });
+
+  it('a tree that still holds what the list now names, even if already published', () => {
+    r.git('checkout', '-q', '-b', 'kept');
+    sneak('packages/core/src/kept.ts', '// otter lodge\n');
+    r.git('push', '-q', '--no-verify', 'origin', 'kept');
+    writeFileSync(r.patterns, 'otter lodge\n');
+    refused(r.run('git', ['push', 'origin', 'kept:refs/heads/kept-2']), /private/);
+    r.git('rm', '-q', 'packages/core/src/kept.ts');
+    r.git('commit', '-q', '--no-verify', '-m', 'chore: drop');
+    const after = r.run('git', ['push', 'origin', 'HEAD:refs/heads/kept-3']);
+    writeFileSync(r.patterns, '# invented for this test\n\nzebra[- ]internal\n');
+    assert.equal(after.status, 0, after.out);
   });
 
   for (const [what, content, expected, args] of [

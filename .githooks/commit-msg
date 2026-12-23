@@ -1,3 +1,9 @@
 #!/bin/sh
 set -eu
-node "$(git rev-parse --show-toplevel)/scripts/public-rules.mjs" --message "$1"
+top=$(git rev-parse --show-toplevel)
+node "$top/scripts/public-rules.mjs" --message "$1"
+command -v gitleaks >/dev/null 2>&1 || {
+  echo 'gitleaks 8.30 or newer is required on PATH' >&2
+  exit 1
+}
+gitleaks stdin --redact --no-banner -c "$top/.gitleaks.toml" < "$1"

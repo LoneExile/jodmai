@@ -10,6 +10,7 @@
   "scripts": {
     "test": "node --test \"scripts/*.test.mjs\" && vitest run",
     "check": "biome ci && tsc -b --noEmit",
+    "prepare": "test ! -e .git || git config core.hooksPath .githooks",
     "rules": "node scripts/public-rules.mjs --all"
   },
   "devDependencies": {
