@@ -8,7 +8,7 @@
     "node": ">=26.13"
   },
   "scripts": {
-    "build": "pnpm --filter @jodmai/web build",
+    "build": "pnpm --filter @jodmai/web build && pnpm --filter @jodmai/server build",
     "test": "node --test \"scripts/*.test.mjs\" && vitest run",
     "e2e": "pnpm build && playwright test -c test/e2e",
     "check": "biome ci && tsc -b --noEmit . packages/web",

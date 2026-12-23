@@ -1,0 +1,10 @@
+# Only what the image is built from.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!packages
+**/node_modules
+**/dist
+packages/*/test
