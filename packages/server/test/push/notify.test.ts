@@ -222,6 +222,40 @@ describe('what reaches the phone', () => {
     expect(await rings(() => arrive(reply))).toHaveLength(1);
   });
 
+  it('a sender a forgery was junked under, imported or live', async () => {
+    const alert = () =>
+      arrive(
+        mail('Bank <security@bank.example>', 'New sign-in to your account', [
+          'Auto-Submitted: auto-generated',
+        ]),
+      );
+    await imported(mail('security@bank.example', 'Forged, long ago'), 'Junk');
+    expect(await rings(alert)).toHaveLength(1);
+    const forged = await arrive(mail('security@bank.example', 'Forged, today'), FAILED);
+    await browser.post('/api/actions', {
+      action: 'junk',
+      target: { messageIds: [forged] },
+      upTo: 1_000_000,
+    });
+    expect(await rings(alert)).toHaveLength(1);
+    // One that passed the check does speak for its sender.
+    const real = await arrive(mail('security@bank.example', 'Real'));
+    await browser.post('/api/actions', {
+      action: 'junk',
+      target: { messageIds: [real] },
+      upTo: 1_000_000,
+    });
+    await notify();
+    expect(await rings(alert)).toHaveLength(0);
+  });
+
+  it('mail that arrives after an import brought a copy of it', async () => {
+    await wroteTo('bo@example.com');
+    const moved = mail('bo@example.com', 'Sent to both');
+    expect(await rings(() => imported(moved, 'Inbox'))).toEqual([]);
+    expect(await rings(() => arrive(moved))).toHaveLength(1);
+  });
+
   it('the same message once, however often it arrives', async () => {
     const twice = mail('cy@example.net', 'Hello');
     await arrive(twice);
@@ -306,6 +340,22 @@ describe('not lost on the way', () => {
         .where('sent_at', 'is', null)
         .execute(),
     ).toEqual([]);
+  });
+});
+
+describe('a push service that hangs', () => {
+  it('does not hold up new mail behind its retries', async () => {
+    await subscribe(LAPTOP);
+    answers[LAPTOP] = 500;
+    await arrive(mail('cy@example.net', 'One'));
+    await notify();
+    // The retry is due before the new mail comes.
+    server.clock.now = new Date(server.clock.now.getTime() + 61_000);
+    await arrive(mail('cy@example.net', 'Two'));
+    server.clock.now = new Date(server.clock.now.getTime() + 1_000);
+    sent = [];
+    await notify();
+    expect(sent.map(({ alert }) => alert.body)).toEqual(['Two', 'One']);
   });
 });
 

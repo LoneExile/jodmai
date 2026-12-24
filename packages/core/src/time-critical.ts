@@ -15,9 +15,12 @@ const NEAR = 200;
 const CODE_WORD =
   /\bcodes?\b(?<!\b(?:postal|zip|area|country|promo|promotion|promotional|coupon|discount|dress|booking|qr|source)[\s-]{0,3}codes?)|\b(?:verify|verification|otp|one[- ]time|passcode)\b|รหัส(?!ไปรษณีย์|ส่วนลด|โปร|การจอง)|ยืนยัน/giu;
 
-/** 4 to 8 digits, or 6 to 8 letters and digits: no part of a longer number, date, time or sum. */
+/**
+ * 4 to 8 digits, 6 to 8 letters and digits, or two groups of 2 to 4 digits with one space or
+ * hyphen between: no part of a longer number, date, time or sum.
+ */
 const TOKEN =
-  /(?<![a-z0-9]|\d[.,:/-]|[฿$€£]\s?)(?:\d{4,8}|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{6,8})(?![a-z0-9]|[.,:/-]\d|\s?(?:บาท|thb|usd|eur|baht))/giu;
+  /(?<![a-z0-9]|\d[.,:/-]|[฿$€£]\s?)(?:(?<!\d[ \u00a0\u202f])\d{2,4}[ \u00a0\u202f-]\d{2,4}(?![ \u00a0\u202f]\d)|\d{4,8}|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{6,8})(?![a-z0-9]|[.,:/-]\d|\s?(?:บาท|thb|usd|eur|baht))/giu;
 
 /** A subject that says outright a code is inside: it counts even beside an unsubscribe header. */
 const SAYS_CODE = /\b(?:verification|sign[- ]?in|security) code\b|\botp\b|รหัสยืนยัน/iu;

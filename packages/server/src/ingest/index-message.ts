@@ -462,8 +462,10 @@ export async function indexDelivery(deps: IndexDeps, deliveryId: string): Promis
         const current = await held(trx, deliveryId);
         if (!current || current.state === 'indexed') return current?.message_ref ?? null;
         const made = await apply(trx, current, mail, reason);
-        // In the same transaction: a mail taken in is never left untold.
-        if (made) await queueNotification(trx, made, deps.clock?.() ?? new Date());
+        // In the same transaction: a mail that arrived is never left untold.
+        if (made && current.folder === null) {
+          await queueNotification(trx, made, current.received_at, deps.clock?.() ?? new Date());
+        }
         return made;
       });
     }

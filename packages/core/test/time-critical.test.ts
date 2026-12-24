@@ -29,6 +29,9 @@ describe('a code that cannot wait', () => {
     ['ยืนยันการเข้าใช้', 'รหัส OTP ของคุณคือ 551204 ห้ามบอกผู้อื่น'],
     ['แจ้งเตือน', 'รหัสยืนยัน123456ใช้ได้5นาที'],
     ['Passcode', 'G-204881 is your passcode.'],
+    ['Sign in', '123 456 is your verification code.'],
+    ['Sign in', 'Your code: 123-456'],
+    ['Sign in', 'รหัส OTP 4829 13'],
   ])('%s: %s', async (subject, body) => {
     expect(await kind(subject, body)).toBe('code');
   });
@@ -57,6 +60,12 @@ describe('a code that cannot wait', () => {
 
   it('never counts from a list', async () => {
     expect(await kind('Your sign-in code', 'code 482913', ['List-Id: <x.example.com>'])).toBeNull();
+  });
+
+  it('is found whole when written in two groups', () => {
+    expect(findCodes('Code', 'Your code is 123 456.')).toEqual(['123 456']);
+    expect(findCodes('Code', 'รหัส 4829-13')).toEqual(['4829-13']);
+    expect(findCodes('Code', 'code 2026-12-24')).toEqual([]);
   });
 
   it('is found however long the mail is, and only next to a word for it', () => {

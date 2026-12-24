@@ -45,6 +45,24 @@ describe('a push', () => {
     expect(pushPayload(two, signIn, SHOWN).title).toBe('Sign-in code from Bo');
   });
 
+  it('hides a code written in two groups, and counts two writings of one as one', () => {
+    const mail = about('123 456 is your code', 'Your code is 123456.');
+    expect(JSON.stringify(pushPayload(mail, signIn, FULL))).not.toMatch(/123.?456/);
+    expect(JSON.stringify(pushPayload(mail, plain, FULL))).not.toMatch(/123.?456/);
+    expect(pushPayload(mail, signIn, SHOWN).title).toMatch(/^Sign-in code from Bo: 123 ?456$/);
+  });
+
+  it('fits what a push service takes, however long the names and subject are', () => {
+    const mail = {
+      ...about('เรื่องยาวมาก'.repeat(400)),
+      from: { name: '🙂'.repeat(500), address: 'x@example.net' },
+    };
+    const alert = pushPayload(mail, { mark: 'new', signIn: false }, FULL);
+    expect(Buffer.byteLength(JSON.stringify(alert))).toBeLessThan(3000);
+    expect(alert.title.isWellFormed()).toBe(true);
+    expect(alert.title).toContain('(new sender)');
+  });
+
   it('drops the subject of ordinary mail that has a code in it', () => {
     const door = about('Door code 4512', 'See you.');
     expect(pushPayload(door, plain, FULL)).toEqual({ title: 'New mail from Bo' });

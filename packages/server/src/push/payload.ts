@@ -12,6 +12,17 @@ export type Alert = { title: string; body?: string };
 
 const MARKS = { new: 'new sender', unverified: 'unverified sender' } as const;
 
+/** A push service takes 4096 bytes in all, and a lock screen shows less than this. */
+const MOST_SENDER = 100;
+const MOST_SUBJECT = 200;
+
+/** Cut at a whole character. */
+function clip(text: string, most: number): string {
+  if (text.length <= most) return text;
+  const cut = text.slice(0, most - 1);
+  return `${cut.isWellFormed() ? cut : cut.slice(0, -1)}…`;
+}
+
 /** A name stands alone only for an address he knows; else the address stands with it. */
 function senderOf({ from, you }: About): string {
   if (you) return 'You';
@@ -30,19 +41,21 @@ export function pushPayload(
   }
   const codes = findCodes(mail.subject, mail.text);
   const sender = senderOf(mail);
-  // A sender may have put the code in their name.
-  const who = showCodes
-    ? sender
-    : codes.reduce((name, code) => name.replaceAll(code, '•••'), sender);
+  // A sender may have put the code in their name. Masked first: a cut could leave half of it.
+  const who = clip(
+    showCodes ? sender : codes.reduce((name, code) => name.replaceAll(code, '•••'), sender),
+    MOST_SENDER,
+  );
   const titled = (title: string) => (mark ? `${title} (${MARKS[mark]})` : title);
+  const body = clip(mail.subject, MOST_SUBJECT);
   if (signIn) {
     if (!showCodes) return { title: titled(`Sign-in code from ${who}`) };
-    // Which of several it is cannot be told.
-    const code = codes.length === 1 ? `: ${codes[0]}` : '';
-    return { title: titled(`Sign-in code from ${who}${code}`), body: mail.subject };
+    // Which of several it is cannot be told; one written in two ways is one.
+    const one = new Set(codes.map((code) => code.replace(/[ \u00a0\u202f-]/g, ''))).size === 1;
+    return { title: titled(`Sign-in code from ${who}${one ? `: ${codes[0]}` : ''}`), body };
   }
   if (!showCodes && codes.some((code) => mail.subject.includes(code))) {
     return { title: titled(`New mail from ${who}`) };
   }
-  return { title: titled(who), body: mail.subject };
+  return { title: titled(who), body };
 }

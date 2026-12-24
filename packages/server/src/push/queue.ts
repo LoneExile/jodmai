@@ -21,8 +21,8 @@ const LONGEST_RETRY_MS = 60 * 60_000;
 const LOOK_MS = 2_000;
 const BATCH = 20;
 
-/** What the rules need to know of a mail that has just been taken in. */
-async function ask(trx: Db, messageId: string, now: Date) {
+/** What the rules need to know of a mail that has just arrived. */
+async function ask(trx: Db, messageId: string) {
   const row = await trx
     .selectFrom('messages')
     .select([
@@ -30,6 +30,7 @@ async function ask(trx: Db, messageId: string, now: Date) {
       'thread_id',
       'direction',
       'imported',
+      'seen',
       'received_at',
       'from_addr',
       'from_name',
@@ -43,9 +44,9 @@ async function ask(trx: Db, messageId: string, now: Date) {
     ])
     .where('id', '=', messageId)
     .executeTakeFirst();
-  // His own copies and history are not news, and neither is mail days late.
-  if (!row || row.direction === 'out' || row.imported) return null;
-  if (now.getTime() - row.received_at.getTime() > LIFETIME_MS) return null;
+  // His own copies are not news. History is not either, until it arrives: an imported
+  // message a verified copy of which comes in is marked unread by that.
+  if (!row || row.direction === 'out' || (row.imported && row.seen)) return null;
   const subscribed = await trx
     .selectFrom('push_subscriptions')
     .select('id')
@@ -71,11 +72,12 @@ async function ask(trx: Db, messageId: string, now: Date) {
       exists (select 1 from deliveries d
           where d.message_ref = ${messageId} and d.spam = 'fail')
         -- From the junk folder outwards: it is small, and senders have no index of their own.
+        -- Only mail that passed the check says anything of its sender: a forgery does not.
         or exists (select 1 from labels l
           join message_labels ml on ml.label_id = l.id
           join messages m on m.id = ml.message_id
           where l.owner_id = ${row.owner_id} and l.system = 'junk'
-            and m.from_key = ${row.from_key}) as spam
+            and m.from_key = ${row.from_key} and m.verified) as spam
   `.execute(trx);
   const { answered = false, spam = false } = held[0] ?? {};
 
@@ -116,8 +118,16 @@ async function ask(trx: Db, messageId: string, now: Date) {
   return { ownerId: row.owner_id, input, signIn };
 }
 
-export async function queueNotification(trx: Db, messageId: string, now: Date): Promise<void> {
-  const asked = await ask(trx, messageId, now);
+/** For a delivery that arrived at `arrived`, not one brought in by an import. */
+export async function queueNotification(
+  trx: Db,
+  messageId: string,
+  arrived: Date,
+  now: Date,
+): Promise<void> {
+  // Days late, it is no news.
+  if (now.getTime() - arrived.getTime() > LIFETIME_MS) return;
+  const asked = await ask(trx, messageId);
   if (!asked) return;
   const { push, mark } = notifyDecision(asked.input);
   if (!push) return;
@@ -148,6 +158,8 @@ const dueNotifications = (db: Db, now: Date) =>
     .selectAll()
     .where('sent_at', 'is', null)
     .where('next_at', '<=', now)
+    // New ones first: a push service that hangs must not hold them up behind its retries.
+    .orderBy('attempts')
     .orderBy('next_at')
     .limit(BATCH)
     .execute();
