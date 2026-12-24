@@ -1,12 +1,14 @@
 /** What the specs that read mail share: signing in, making mail and bringing it in. */
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page } from '@playwright/test';
+import { POKE_HEADER, pokeSignature } from '../../packages/providers/src/cloudflare/wire.ts';
 import { virtualAuthenticator } from './passkey.ts';
-import { ENV_FILE, SETUP_CODE } from './settings.ts';
+import { BUCKET, ENV_FILE, ORIGIN, POKE_SECRET, SETUP_CODE } from './settings.ts';
 
 export const root = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -40,6 +42,25 @@ export function eml(
     body,
     '',
   ].join('\r\n');
+}
+
+/** A mail arriving: left in the bucket as the Worker leaves it, and the app told of it. */
+export async function receive(raw: string, from = 'ann@example.com'): Promise<void> {
+  const domain = from.split('@')[1];
+  const verdict = `Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=${domain}`;
+  await fetch(`${BUCKET}/inbound/${Date.now()}-${randomUUID()}.eml`, {
+    method: 'PUT',
+    headers: { 'x-amz-meta-from': from, 'x-amz-meta-to': 'me@example.org', 'x-amz-meta-v': '1' },
+    body: `${verdict}\r\n${raw}`,
+  });
+  const t = Math.floor(Date.now() / 1000);
+  const n = randomUUID();
+  const v1 = await pokeSignature(POKE_SECRET, t, n, '');
+  const poked = await fetch(`${ORIGIN}/api/poke`, {
+    method: 'POST',
+    headers: { [POKE_HEADER]: `t=${t},n=${n},v1=${v1}` },
+  });
+  expect(poked.status).toBe(204);
 }
 
 /** A directory holding these files, each under its folder, ready for `jodmai import`. */

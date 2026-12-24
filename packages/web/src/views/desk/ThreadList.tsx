@@ -1,6 +1,6 @@
 import type { Folder, Listed } from '@jodmai/core/api';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { CircleAlert, Paperclip, TriangleAlert } from 'lucide-react';
+import { CircleAlert, Paperclip, Star, TriangleAlert } from 'lucide-react';
 import { explain } from '../../api/errors.ts';
 import { listThreads } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
@@ -51,6 +51,9 @@ function Row({ item, open, onOpen }: { item: Listed; open: boolean; onOpen: () =
               )}
               {item.count > 1 && <span className="shrink-0 text-text-muted">{item.count}</span>}
             </span>
+            {item.starred && (
+              <Star className="size-3.5 shrink-0 fill-current text-warn" aria-label="Starred" />
+            )}
             <span
               className={`shrink-0 text-caption ${item.unread ? 'font-semibold text-accent' : 'text-text-muted'}`}
             >
@@ -97,6 +100,14 @@ function Row({ item, open, onOpen }: { item: Listed; open: boolean; onOpen: () =
   );
 }
 
+export const useThreads = (folder: Folder) =>
+  useInfiniteQuery({
+    queryKey: ['threads', folder],
+    queryFn: ({ pageParam }) => listThreads(folder, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.next ?? undefined,
+  });
+
 export function ThreadList({
   folder,
   open,
@@ -108,12 +119,7 @@ export function ThreadList({
   unread: number | undefined;
   onOpen: (thread: string) => void;
 }) {
-  const list = useInfiniteQuery({
-    queryKey: ['threads', folder],
-    queryFn: ({ pageParam }) => listThreads(folder, pageParam),
-    initialPageParam: null as string | null,
-    getNextPageParam: (page) => page.next ?? undefined,
-  });
+  const list = useThreads(folder);
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <>
