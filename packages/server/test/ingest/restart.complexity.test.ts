@@ -18,8 +18,11 @@ import { testDatabase } from '../database.ts';
 import { ownedMailbox, snapshot } from './snapshot.ts';
 
 const MAILS = 150;
-/** Fixed, so that the address holds across the restart. */
-const PORT = 56_000 + (process.pid % 1000);
+/**
+ * Fixed, so that the address holds across the restart; below the ports the system hands to
+ * outgoing connections (from 32768), so that none of them can be holding it.
+ */
+const PORT = 22_000 + (process.pid % 1000);
 
 let server: StartedTestContainer;
 let directory: string;
@@ -53,7 +56,8 @@ beforeAll(async () => {
 }, 300_000);
 
 afterAll(async () => {
-  await server.stop();
+  // Undefined when it never started: its own error is the one to report.
+  await server?.stop();
   await rm(directory, { recursive: true, force: true });
 });
 
