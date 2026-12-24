@@ -519,6 +519,75 @@ describe('purge', () => {
     expect((await of()).members).not.toContain(sly);
   });
 
+  const placed = (...ids: string[]) =>
+    Promise.all(
+      ids.map((id) =>
+        server.db
+          .selectFrom('messages')
+          .select(['thread_id as thread', 'newcomer'])
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow(),
+      ),
+    );
+
+  const sly = 'sly@example.net';
+
+  it('keeps the id of purged mail from anybody else, so that nobody takes its place', async () => {
+    const first = await arrive(mail('plans'), CHECKED);
+    const intruder = await arrive(
+      mail(
+        'Re: plans',
+        ['References: <ghost@example.com>', 'In-Reply-To: <plans@example.com>'],
+        sly,
+      ),
+      CHECKED,
+    );
+    const friend = await arrive(
+      mail('Re: plans after all', ['In-Reply-To: <Re:.plans@example.com>']),
+      CHECKED,
+    );
+    const before = await placed(intruder, friend);
+    await doing('trash', { messageIds: [first] });
+    await doing('purge', { messageIds: [first] });
+
+    // A follow-up to the purged mail, the stranger in copy; then his mail under its id, and
+    // one under an older id that his own reply cited.
+    const followUp = await arrive(
+      mail('Re: plans once more', ['In-Reply-To: <plans@example.com>', `Cc: ${sly}`]),
+      CHECKED,
+    );
+    const alone = await placed(followUp);
+    const claim = await arrive(mail('plans', [], sly), CHECKED);
+    const older = await arrive(mail('ghost', [], sly), CHECKED);
+    expect(await placed(intruder, friend, followUp)).toEqual([...before, ...alone]);
+    for (const { thread } of await placed(claim, older)) {
+      expect([before[0]?.thread, alone[0]?.thread]).not.toContain(thread);
+    }
+
+    // The friend's own mail, arriving again, may be answered to as before.
+    const again = await arrive(mail('plans'), CHECKED);
+    const answer = await arrive(
+      mail('Re: plans answered', ['In-Reply-To: <plans@example.com>']),
+      CHECKED,
+    );
+    const [one, two] = await placed(again, answer);
+    expect(two?.thread).toBe(one?.thread);
+  });
+
+  it('leaves a friend unmarked when a stranger copies the id of what was purged', async () => {
+    const first = await arrive(mail('plans'), CHECKED);
+    const toAll = await arrive(
+      mail('Re: plans', ['In-Reply-To: <plans@example.com>', `Cc: ${sly}`]),
+      CHECKED,
+    );
+    const before = await placed(toAll);
+    await doing('trash', { messageIds: [first] });
+    await doing('purge', { messageIds: [first] });
+    const claim = await arrive(mail('plans', [], sly), CHECKED);
+    expect(await placed(toAll)).toEqual(before);
+    expect((await placed(claim))[0]?.thread).not.toBe(before[0]?.thread);
+  });
+
   it('puts the conversation back where its remaining mail has it', async () => {
     const { first, own, last, thread } = await conversation();
     await doing('trash', { messageIds: [own, last] });

@@ -73,6 +73,7 @@ describe('migrate', () => {
     expect((await sql`select subject_norm, kept from threads`.execute(db)).rows).toEqual([
       { subject_norm: 'plans', kept: null },
     ]);
+    expect((await sql`select message_id from removed_ids`.execute(db)).rows).toEqual([]);
   });
 
   it('lets two processes migrate at the same moment', async () => {

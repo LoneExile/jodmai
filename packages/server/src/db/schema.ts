@@ -128,6 +128,13 @@ export interface DB {
     topic: string;
     index_version: number;
     created_seq: number;
+    severed: Generated<boolean>;
+  };
+  removed_ids: {
+    owner_id: string;
+    message_id: string;
+    from_key: string;
+    removed_seq: number;
   };
   message_citations: {
     message_id: string;

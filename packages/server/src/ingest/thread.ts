@@ -32,6 +32,7 @@ type Node = ThreadMail & {
   topic: string;
   newcomer: boolean;
   open: boolean;
+  severed: boolean;
 };
 
 type Context = {
@@ -61,6 +62,8 @@ const COLUMNS = [
   'topic',
   'newcomer',
   'open',
+  'created_seq',
+  'severed',
 ] as const;
 
 const DAY = 86_400_000;
@@ -111,6 +114,7 @@ async function nodes({ trx, isOwner }: Context, rows: Row[]): Promise<Node[]> {
       topic: row.topic,
       newcomer: row.newcomer,
       open: row.open,
+      severed: row.severed,
     };
   });
 }
@@ -200,6 +204,27 @@ async function claimsBy(
 }
 
 /**
+ * The id of mail removed for good is not up for grabs: of the mails that came after the
+ * removal, only its own sender's, passing the check, may claim it.
+ */
+async function unremoved({ trx, ownerId }: Context, id: string, claims: Row[]): Promise<Row[]> {
+  if (claims.length === 0) return claims;
+  const removed = await trx
+    .selectFrom('removed_ids')
+    .select(['from_key', 'removed_seq'])
+    .where('owner_id', '=', ownerId)
+    .where('message_id', '=', id)
+    .execute();
+  if (removed.length === 0) return claims;
+  const since = Math.min(...removed.map((one) => one.removed_seq));
+  return claims.filter(
+    (claim) =>
+      claim.created_seq <= since ||
+      (claim.verified && removed.some((one) => one.from_key === claim.from_key)),
+  );
+}
+
+/**
  * The mails claiming an id, received before `mail` or after it, earliest first. Whoever
  * the mail has to do with is always looked at, so that no number of claims by others can
  * push one out.
@@ -235,7 +260,7 @@ async function claimants(
     rows.push(...(await unsigned.execute()));
   }
   const unique = [...new Map(rows.map((row) => [row.id, row])).values()];
-  return (await nodes(context, unique))
+  return (await nodes(context, await unremoved(context, id, unique)))
     .filter((other) => receivedBefore(other, mail) === before)
     .sort(byReceipt);
 }
@@ -571,6 +596,7 @@ function weakest(thread: Map<string, Node>, mail: Node, parent: Node): Node {
 
 /** Puts a mail where it belongs now; returns whether that is somewhere else than before. */
 async function place(context: Context, mail: Node): Promise<boolean> {
+  if (mail.severed) return false;
   let parent = await parentOf(context, mail);
   if ((parent?.id ?? null) === mail.parentId) return false;
 
@@ -860,6 +886,15 @@ export async function removeMail(trx: Db, ownerId: string, ids: string[]): Promi
     );
     await trx.updateTable('threads').set({ kept }).where('id', '=', thread_id).execute();
   }
+  await sql`
+    insert into removed_ids (owner_id, message_id, from_key, removed_seq)
+      select ${ownerId}, claimed.message_id, coalesce(m.from_key, ''),
+          (select coalesce(max(seq), 0) from changes where owner_id = ${ownerId})
+        from messages m cross join lateral unnest(array[m.message_id, m.wire_id]) as claimed (message_id)
+        where m.id = any(${ids}::uuid[]) and claimed.message_id is not null
+    on conflict do nothing
+  `.execute(trx);
+  await trx.updateTable('messages').set({ severed: true }).where('parent_id', 'in', ids).execute();
   await trx.deleteFrom('messages').where('id', 'in', ids).execute();
   for (const { thread_id } of threads) await summarize(context, thread_id);
 }

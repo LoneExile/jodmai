@@ -1,12 +1,12 @@
 import { type Kysely, sql } from 'kysely';
 import type { Db } from './client.ts';
 import * as init from './migrations/0001_init.ts';
-import * as keptMembers from './migrations/0002_kept_members.ts';
+import * as removedMail from './migrations/0002_removed_mail.ts';
 
 /** Forward only, in this order. A released migration is never edited. */
 const MIGRATIONS: { name: string; up: (db: Kysely<unknown>) => Promise<void> }[] = [
   { name: '0001_init', up: init.up },
-  { name: '0002_kept_members', up: keptMembers.up },
+  { name: '0002_removed_mail', up: removedMail.up },
 ];
 
 export class NewerDatabaseError extends Error {
