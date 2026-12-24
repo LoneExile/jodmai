@@ -27,14 +27,17 @@ export function MessageFrame({ html, onShown }: { html: string; onShown: () => v
     const asSent = body.style.zoom;
     const refitted = document.getElementsByTagName('*').length <= MOST_REFITTED;
     const wide = () => page.scrollWidth > page.clientWidth + 1;
-    /** The boxes that hide part of what they hold; one of no height hides it all on purpose. */
-    const hidden = (box: HTMLElement) => box.scrollHeight - box.clientHeight;
-    const cropped = () =>
+    /**
+     * The boxes too low for what they hold, which they cut off or let run over what follows.
+     * One of no height hides it all on purpose, and one that scrolls loses nothing.
+     */
+    const beyond = (box: HTMLElement) => box.scrollHeight - box.clientHeight;
+    const overfull = () =>
       Array.from(body.querySelectorAll<HTMLElement>('*')).filter(
         (box) =>
           box.clientHeight >= SHORTEST_BOX &&
-          hidden(box) > 1 &&
-          /hidden|clip/.test(document.defaultView?.getComputedStyle(box).overflowY ?? ''),
+          beyond(box) > 1 &&
+          !/auto|scroll/.test(document.defaultView?.getComputedStyle(box).overflowY ?? ''),
       );
     let width = 0;
     let fits = 0;
@@ -48,7 +51,7 @@ export function MessageFrame({ html, onShown }: { html: string; onShown: () => v
       // A layout wider than the screen lets go of one thing after another (see `frame.ts`);
       // if that is not enough, the whole of it is drawn smaller.
       if (refitted && wide()) {
-        const asMeant = new Map(cropped().map((box) => [box, hidden(box)]));
+        const asMeant = new Map(overfull().map((box) => [box, beyond(box)]));
         for (const step of LET_GO) if (wide()) page.classList.add(step);
         if (wide()) {
           const zoom = Number(body.style.zoom) || 1;
@@ -56,9 +59,9 @@ export function MessageFrame({ html, onShown }: { html: string; onShown: () => v
             Math.max(SMALLEST, (zoom * page.clientWidth) / page.scrollWidth),
           );
         }
-        // Narrower, a box of fixed height may have lost words it held: it grows instead.
-        for (const box of cropped()) {
-          if (hidden(box) <= (asMeant.get(box) ?? 0) + 1) continue;
+        // Narrower, a box of fixed height may have become too low: it grows instead. All are
+        // read before one is written, or each write would lay the mail out again.
+        for (const box of overfull().filter((box) => beyond(box) > (asMeant.get(box) ?? 0) + 1)) {
           box.style.setProperty('height', 'auto', 'important');
           box.style.setProperty('max-height', 'none', 'important');
         }

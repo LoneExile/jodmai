@@ -44,13 +44,16 @@ const faults = ([name, smallest]: readonly [string, number]) => {
       if (/auto|scroll/.test(overflowX) && element.scrollWidth > element.clientWidth + 1) {
         found.push(`${where} <${element.localName}> scrolls sideways`);
       }
+      // Cut off, or a line or more run over what follows. (Large letters stick out of their
+      // line by a few pixels as sent.)
+      const slack = /hidden|clip/.test(overflowY) ? 4 : 20;
       if (
         where === 'mail' &&
-        /hidden|clip/.test(overflowY) &&
+        !/auto|scroll/.test(overflowY) &&
         element.clientHeight >= 8 &&
-        element.scrollHeight > element.clientHeight + 1
+        element.scrollHeight > element.clientHeight + slack
       ) {
-        found.push(`${where} <${element.localName}> cuts words off at its foot`);
+        found.push(`${where} <${element.localName}> is too low for its words`);
       }
     }
     // Words past the edge are cut off where nothing scrolls to them.
