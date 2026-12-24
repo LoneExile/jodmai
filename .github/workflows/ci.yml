@@ -73,7 +73,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec biome ci
-      - run: pnpm exec tsc -b --noEmit . packages/web
+      - run: pnpm exec tsc -b --noEmit . packages/web packages/worker
       - run: node scripts/licences.mjs check
 
   test:

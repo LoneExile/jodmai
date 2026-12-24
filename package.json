@@ -9,10 +9,10 @@
     "node": ">=26.13"
   },
   "scripts": {
-    "build": "pnpm --filter @jodmai/web build && pnpm --filter @jodmai/server build && node scripts/licences.mjs write packages/web/dist/third-party.txt",
+    "build": "pnpm --filter @jodmai/web build && pnpm --filter @jodmai/server build && pnpm --filter @jodmai/worker build && node scripts/licences.mjs write packages/web/dist/third-party.txt",
     "test": "node --test \"scripts/*.test.mjs\" && vitest run",
     "e2e": "pnpm build && playwright test -c test/e2e",
-    "check": "biome ci && tsc -b --noEmit . packages/web && node scripts/licences.mjs check",
+    "check": "biome ci && tsc -b --noEmit . packages/web packages/worker && node scripts/licences.mjs check",
     "prepare": "test ! -e .git || git config core.hooksPath .githooks",
     "rules": "node scripts/public-rules.mjs --all"
   },

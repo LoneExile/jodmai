@@ -5,3 +5,5 @@ allowBuilds:
   cpu-features: false
   protobufjs: false
   ssh2: false
+  esbuild: false
+  workerd: false

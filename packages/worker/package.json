@@ -4,5 +4,20 @@
   "private": true,
   "license": "Apache-2.0",
   "author": "LoneExile",
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "test": "vitest run",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@jodmai/providers": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.13.2",
+    "@cloudflare/workers-types": "5.20261217.1",
+    "vite": "8.4.5",
+    "vitest": "5.1.2",
+    "wrangler": "4.177.0"
+  }
 }

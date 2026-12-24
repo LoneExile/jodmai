@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "jodmai-door",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  // Nothing reaches it over the web: it only takes mail, queued notices and its own clock.
+  "workers_dev": false,
+  "preview_urls": false,
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "jodmai-mail" }],
+  "triggers": { "crons": ["*/15 * * * *"] }
+
+  // To have the app told at once that mail has come, set its address here and give the same
+  // secret to both: `wrangler secret put POKE_SECRET`.
+  // "vars": { "POKE_URL": "https://mail.example.org/api/poke" },
+
+  // To be written to when mail waits too long (the app is down), at a verified destination:
+  // "send_email": [{ "name": "ALERT", "destination_address": "you@example.net" }],
+  // and in "vars": "ALERT_TO": "you@example.net", "ALERT_FROM": "jodmai@example.org"
+}
