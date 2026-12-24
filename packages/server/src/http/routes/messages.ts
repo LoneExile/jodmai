@@ -48,7 +48,9 @@ export function messageRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
     const { view, html, tooComplex } = message;
     const body =
       view.marks.suspicious && html !== null ? await defused(html) : { html, linksOff: null };
-    return c.json({ ...view, ...body, tooComplex } satisfies MessageView);
+    // What could not be made safe to show is read as words, and the page says why.
+    const unshown = html !== null && body.html === null;
+    return c.json({ ...view, ...body, tooComplex: tooComplex || unshown } satisfies MessageView);
   });
 
   routes.get('/messages/:id/raw', async (c) => {

@@ -95,7 +95,8 @@ async function open(page: Page) {
 }
 
 test('opening every message runs nothing and asks nothing of anyone else', async ({ page }) => {
-  test.setTimeout(120_000);
+  // Every conversation on the server, what the other specs brought in included.
+  test.setTimeout(300_000);
   const { elsewhere, dialogs } = await open(page);
   const title = await page.title();
   let opened = 0;
@@ -103,7 +104,8 @@ test('opening every message runs nothing and asks nothing of anyone else', async
     await page.goto(`/${folder}`);
     await expect(rows(page).first()).toBeVisible();
     const more = page.getByRole('button', { name: 'Load more' });
-    while (await more.isVisible()) await more.click();
+    // The button goes as the last page arrives, maybe under the pointer.
+    while (await more.isVisible()) await more.click({ timeout: 2_000 }).catch(() => {});
     const count = await rows(page).count();
     for (let i = 0; i < count; i++) {
       await rows(page).nth(i).click();

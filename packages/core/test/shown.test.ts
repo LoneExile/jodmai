@@ -59,6 +59,19 @@ describe('readShown: what would hold up a page', () => {
   });
 });
 
+describe('readShown: styles that would crash a browser', () => {
+  it('stops rules and functions nested deeper than anyone writes, in sheets and attributes', () => {
+    const sheet = (depth: number) => `<style>${'a{'.repeat(depth)}${'}'.repeat(depth)}</style>`;
+    expect(tooComplex(sheet(8))).toBe(false);
+    expect(tooComplex(sheet(65))).toBe(true);
+    // A closer of another kind closes nothing.
+    expect(tooComplex(`<style>${'a{)'.repeat(65)}</style>`)).toBe(true);
+    expect(tooComplex(`<p style="width:calc${'('.repeat(65)}">x</p>`)).toBe(true);
+    // Side by side is not nested.
+    expect(tooComplex(`<style>${'a{b:calc(1px)}'.repeat(500)}</style>`)).toBe(false);
+  });
+});
+
 describe('readShown: the pictures of its own a body shows', () => {
   it('lists the sources of the pictures that stay when it is cleaned', () => {
     const html =

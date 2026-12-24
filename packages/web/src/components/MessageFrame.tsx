@@ -5,8 +5,15 @@ import { frameDocument, SANDBOX } from './frame.ts';
 /** Content that grows with its frame would otherwise do so for ever. */
 const MOST_FITS = 40;
 const TALLEST = 100_000;
+const LET_GO = ['jm-fit', 'jm-wrap'];
+/** Each step lays the whole mail out again: past this many elements it stays as it is. */
+const MOST_REFITTED = 10_000;
+/** A wide mail is not drawn smaller than this; past it, it scrolls sideways. */
+const SMALLEST = 0.4;
+/** How long after it is painted a mail that has not taken the tab down is taken to be well. */
+const SETTLED_MS = 500;
 
-export function MessageFrame({ html }: { html: string }) {
+export function MessageFrame({ html, onShown }: { html: string; onShown: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [loaded, setLoaded] = useState(0);
 
@@ -14,21 +21,54 @@ export function MessageFrame({ html }: { html: string }) {
     const element = frame.current;
     const document = element?.contentDocument;
     if (!loaded || !element || !document?.body) return;
+    const { documentElement: page, body } = document;
+    const asSent = body.style.zoom;
+    const refitted = document.getElementsByTagName('*').length <= MOST_REFITTED;
+    const wide = () => page.scrollWidth > page.clientWidth + 1;
+    let width = 0;
     let fits = 0;
     const fit = () => {
-      const { documentElement: page } = document;
-      // Room for the bar that scrolls a wide layout sideways.
-      const bar = page.scrollWidth > page.clientWidth ? 16 : 0;
+      if (page.clientWidth !== width) {
+        // The screen was turned or resized: the mail is measured afresh.
+        width = page.clientWidth;
+        page.classList.remove(...LET_GO);
+        body.style.zoom = asSent;
+      }
+      // A layout wider than the screen lets go of one thing after another (see `frame.ts`);
+      // if that is not enough, the whole of it is drawn smaller.
+      for (const step of LET_GO) if (refitted && wide()) page.classList.add(step);
+      if (refitted && wide()) {
+        const zoom = Number(body.style.zoom) || 1;
+        body.style.zoom = String(Math.max(SMALLEST, (zoom * page.clientWidth) / page.scrollWidth));
+      }
+      // Room for the bar that scrolls what is still too wide.
+      const bar = wide() ? 16 : 0;
       const height = Math.min(Math.ceil(page.getBoundingClientRect().height) + bar, TALLEST);
       if (element.clientHeight !== height && fits++ < MOST_FITS) {
         element.style.height = `${height}px`;
       }
     };
     const watch = new ResizeObserver(fit);
-    watch.observe(document.body);
+    watch.observe(page);
+    watch.observe(body);
     fit();
     return () => watch.disconnect();
   }, [loaded]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    let timer = 0;
+    // Layout comes after `load`: two frames on, it has been painted.
+    let next = requestAnimationFrame(() => {
+      next = requestAnimationFrame(() => {
+        timer = window.setTimeout(onShown, SETTLED_MS);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(next);
+      window.clearTimeout(timer);
+    };
+  }, [loaded, onShown]);
 
   return (
     <div className="overflow-hidden rounded-md border border-line-strong bg-[#fff] p-3">

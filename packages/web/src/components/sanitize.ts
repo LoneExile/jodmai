@@ -2,12 +2,13 @@
  * Makes a sender's HTML fit to be shown: the first wall, complete without the frame's
  * policy. Nothing that acts, loads or connects is left in it.
  */
-import { unspacedBreaker } from '@jodmai/core/line-breaks';
+import { BREAK, unspacedBreaker } from '@jodmai/core/line-breaks';
 import DOMPurify from 'dompurify';
 
 /** Elements that act, send, embed or move the reader, none of which a letter needs. */
 const DROPPED = [
-  // Nested, a browser takes for ever to lay them out; their words stay.
+  // In numbers, a browser takes for ever over them or crashes; their words stay.
+  'marquee',
   'rb',
   'rp',
   'rt',
@@ -47,6 +48,8 @@ const DROPPED_ATTRIBUTES = [
   'formaction',
   'ping',
   'poster',
+  // Of a `<col>`: thousands of columns each. (`colspan` is another attribute.)
+  'span',
   'srcdoc',
   'srcset',
 ];
@@ -80,11 +83,10 @@ const MOST_KEPT_TEXT = 80_000;
  */
 const MOST_SQUARES = 1_000_000;
 /**
- * The runs that cost: any run without a space, and of Thai and its like, broken by dictionary,
- * only one longer than their phrases are.
+ * The runs that still cost once long ones have their breaks: of Thai and its like, broken by
+ * dictionary, one longer than their phrases are.
  */
-const RUNS =
-  /[^\t\n\f\r \u200b\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]+|[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]{101,}/g;
+const RUNS = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]{101,}/g;
 /** Selectors that read through attribute values. */
 const MOST_READING = 100;
 /** Longer than any honest declaration, and generated text or list marks multiply it. */
@@ -273,10 +275,21 @@ function styles(root: Element): { sheet: string; blocked: number; tooCostly: boo
   };
 }
 
+/**
+ * A picture given both sides keeps their shape when it is made narrower: not the shape of
+ * what was sent, which for a spacer is a single dot.
+ */
+function keepShape(picture: Element): void {
+  const width = Number(picture.getAttribute('width'));
+  const height = Number(picture.getAttribute('height'));
+  if (width > 0 && height > 0) (picture as HTMLElement).style.aspectRatio = `${width} / ${height}`;
+}
+
 /** Only pictures the message carries are shown; returns how many elsewhere were not. */
 function pictures(root: Element, cidUrl: (source: string) => string | null): number {
   let blocked = 0;
   for (const picture of root.querySelectorAll('img, image')) {
+    keepShape(picture);
     const source = picture.getAttribute('src');
     if (source === null) continue;
     if (/^\s*cid:/i.test(source)) {
@@ -291,19 +304,42 @@ function pictures(root: Element, cidUrl: (source: string) => string | null): num
   return blocked;
 }
 
+/** Elements that start on a line of their own, so that a run of letters ends before them. */
+const OWN_LINE = new Set(
+  'address article aside blockquote br caption center dd div dl dt figure footer h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section table tbody td th tr ul'.split(
+    ' ',
+  ),
+);
+
 /**
  * Long unspaced runs get their breaks, through whatever elements they run. Says whether the
- * body can afford to have the rest of its long words broken wherever a line ends.
+ * body can afford to have the rest of its long words broken where they do not fit a line.
  */
 function breakRuns(body: Element): boolean {
   const broken = unspacedBreaker();
-  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  const texts: (Text | null)[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node instanceof Text) texts.push(node);
+    else if (OWN_LINE.has((node as Element).localName)) texts.push(null);
+  }
+  let marked = '';
+  for (const node of texts) {
+    if (!node) {
+      marked += broken(' ');
+      continue;
+    }
     const written = broken(node.data);
-    if (written !== node.data) node.data = written;
+    marked += written;
+    if (written === node.data) continue;
+    node.replaceWith(
+      ...written
+        .split(BREAK)
+        .flatMap((piece, i) => (i === 0 ? [piece] : [document.createElement('wbr'), piece])),
+    );
   }
   let squares = 0;
-  for (const [run] of (body.textContent ?? '').matchAll(RUNS)) squares += run.length ** 2;
+  for (const [run] of marked.matchAll(RUNS)) squares += run.length ** 2;
   return squares <= MOST_SQUARES;
 }
 
@@ -324,8 +360,9 @@ export function sanitizeMailHtml(
   const other = links(root);
   const blockedRemote = pictures(root, cidUrl) + blocked;
   const body = root.querySelector('body');
-  // So that a long address in a narrow column does not widen the whole mail.
-  const anywhere = body && breakRuns(body) ? 'body { overflow-wrap: anywhere; }\n' : '';
-  const head = `<style>${anywhere}${sheet}</style>`;
+  // A long word that does not fit its line is broken. Not `anywhere`, which would let a
+  // table squeeze a column until its words come apart.
+  const wrap = body && breakRuns(body) ? 'body { overflow-wrap: break-word; }\n' : '';
+  const head = `<style>${wrap}${sheet}</style>`;
   return { html: `${head}${body?.outerHTML ?? ''}`, tooCostly, blockedRemote, elsewhere: other };
 }

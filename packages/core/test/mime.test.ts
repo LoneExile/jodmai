@@ -110,6 +110,20 @@ describe('bodies', () => {
     expect(mail.html).toContain('<i>HTML</i>');
   });
 
+  it('takes the words of the HTML when the plain part only stands in for them', async () => {
+    const letter = `<p>${'The order has left the shop. '.repeat(40)}</p>`;
+    const mail = (plain: string) =>
+      parseMail(
+        text(
+          `Content-Type: multipart/alternative; boundary="a"\n\n--a\nContent-Type: text/plain\n\n${plain}\n--a\nContent-Type: text/html\n\n${letter}\n--a--\n`,
+        ),
+      );
+    expect((await mail('View this message in your browser.')).text).toContain('left the shop');
+    // A plain part that says as much in its own way is the sender's to choose.
+    const own = 'Your order is on its way. '.repeat(30);
+    expect((await mail(own)).text.trim()).toBe(own.trim());
+  });
+
   it('writes the text of an HTML-only message itself, quotes marked', async () => {
     const mail = await parse('html-only.eml');
     expect(mail.html).toContain('<blockquote>');

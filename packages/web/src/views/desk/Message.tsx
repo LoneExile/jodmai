@@ -1,15 +1,17 @@
 import { type Attachment, type MessageView, pictureLookup, type Summary } from '@jodmai/core/api';
-import { unspacedBreaker } from '@jodmai/core/line-breaks';
+import { BREAK, unspacedBreaker } from '@jodmai/core/line-breaks';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileText, ImageIcon, TriangleAlert } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { explain } from '../../api/errors.ts';
 import { fetchMessage } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
+import { Fallible } from '../../components/Fallible.tsx';
 import { MessageFrame } from '../../components/MessageFrame.tsx';
 import { type Cleaned, sanitizeMailHtml } from '../../components/sanitize.ts';
 import { Avatar } from './Avatar.tsx';
 import { fileSize, fullTime, hasThai, shortTime } from './format.ts';
+import { useOpening } from './opening.ts';
 import { Address, besideName, NotTheirs, personName } from './Sender.tsx';
 
 const WEB_ADDRESS = /(https?:\/\/[^\s<>"'()[\]]+)/g;
@@ -23,6 +25,19 @@ const MOST_LINKS = 200;
  */
 function Words({ text, off }: { text: string; off: boolean }) {
   const broken = unspacedBreaker();
+  // Where a long run may be broken; a copy of it stays whole.
+  const words = (piece: string): ReactNode[] =>
+    broken(piece)
+      .split(BREAK)
+      .flatMap((part, i) =>
+        i === 0
+          ? [part]
+          : [
+              // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one text never move
+              <wbr key={i} />,
+              part,
+            ],
+      );
   return (
     <div
       lang={hasThai(text) ? 'th' : undefined}
@@ -30,11 +45,12 @@ function Words({ text, off }: { text: string; off: boolean }) {
     >
       {text.split(WEB_ADDRESS).map((piece, i) =>
         i % 2 === 0 || i > 2 * MOST_LINKS ? (
-          broken(piece)
+          // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one text never move
+          <Fragment key={i}>{words(piece)}</Fragment>
         ) : off ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one text never move
           <span key={i} className="text-text-muted line-through">
-            {piece}
+            {words(piece)}
           </span>
         ) : (
           <a
@@ -45,7 +61,7 @@ function Words({ text, off }: { text: string; off: boolean }) {
             rel="noopener noreferrer"
             className="text-accent underline"
           >
-            {piece}
+            {words(piece)}
           </a>
         ),
       )}
@@ -141,7 +157,15 @@ function useCleaned(message: MessageView): Cleaned | null {
   }, [html, attachments, picturesTooLarge]);
 }
 
-function HtmlBody({ message, cleaned }: { message: MessageView; cleaned: Cleaned }) {
+function HtmlBody({
+  message,
+  cleaned,
+  onShown,
+}: {
+  message: MessageView;
+  cleaned: Cleaned;
+  onShown: () => void;
+}) {
   const { picturesTooLarge } = message;
   return (
     <>
@@ -163,7 +187,7 @@ function HtmlBody({ message, cleaned }: { message: MessageView; cleaned: Cleaned
         </p>
       )}
       <Elsewhere links={cleaned.elsewhere} />
-      <MessageFrame html={cleaned.html} />
+      <MessageFrame html={cleaned.html} onShown={onShown} />
     </>
   );
 }
@@ -271,20 +295,15 @@ function Warnings({ message }: { message: MessageView }) {
   );
 }
 
-/** A body that would hold up the page is read as its words. */
-function AsText({ message }: { message: MessageView }) {
-  return (
-    <>
-      <p className="mb-3 rounded-md bg-bg-subtle p-3 text-small text-text-muted">
-        This message is too complex to show as it was sent, so here are its words.{' '}
-        <Original message={message} />
-      </p>
-      <TextBody message={message} />
-    </>
-  );
-}
-
-function Body({ message, cleaned }: { message: MessageView; cleaned: Cleaned | null }) {
+function Body({
+  message,
+  cleaned,
+  onShown,
+}: {
+  message: MessageView;
+  cleaned: Cleaned | null;
+  onShown: () => void;
+}) {
   if (message.marks.attention) {
     return (
       <p className="rounded-md bg-bg-subtle p-4">
@@ -293,20 +312,76 @@ function Body({ message, cleaned }: { message: MessageView; cleaned: Cleaned | n
       </p>
     );
   }
-  if (message.tooComplex || cleaned?.tooCostly) return <AsText message={message} />;
+  if (message.tooComplex || cleaned?.tooCostly) {
+    return (
+      <AsWords message={message}>
+        This message is too complex to show as it was sent, so here are its words.
+      </AsWords>
+    );
+  }
   return cleaned ? (
-    <HtmlBody message={message} cleaned={cleaned} />
+    <HtmlBody message={message} cleaned={cleaned} onShown={onShown} />
   ) : (
     <TextBody message={message} />
   );
 }
 
-function Content({ message }: { message: MessageView }) {
-  const cleaned = useCleaned(message);
+/** A mail read as its words because it could not be, or must not be, built as sent. */
+function AsWords({ message, children }: { message: MessageView; children: ReactNode }) {
   return (
     <>
-      <Body message={message} cleaned={cleaned} />
-      <Files message={message} bodyShown={cleaned !== null && !cleaned.tooCostly} />
+      <p className="mb-3 rounded-md bg-bg-subtle p-3 text-small text-text-muted">
+        {children} <Original message={message} />
+      </p>
+      <TextBody message={message} />
+    </>
+  );
+}
+
+function Content({ message }: { message: MessageView }) {
+  const opening = useOpening(message.id);
+  if (opening.state === 'asking') return null;
+  if (opening.state === 'held') {
+    return (
+      <>
+        <AsWords message={message}>
+          This message did not open cleanly last time, so here are its words.{' '}
+          <button type="button" onClick={opening.retry} className="font-semibold text-accent">
+            Show it as sent
+          </button>
+        </AsWords>
+        <Files message={message} bodyShown={false} />
+      </>
+    );
+  }
+  // Whatever goes wrong while one mail is built stays with that mail.
+  return (
+    <Fallible
+      fallback={
+        <>
+          <AsWords message={message}>
+            This message could not be shown as it was sent, so here are its words.
+          </AsWords>
+          <Files message={message} bodyShown={false} />
+        </>
+      }
+    >
+      <Opened message={message} onShown={opening.shown} />
+    </Fallible>
+  );
+}
+
+function Opened({ message, onShown }: { message: MessageView; onShown: () => void }) {
+  const cleaned = useCleaned(message);
+  const framed = cleaned !== null && !cleaned.tooCostly;
+  // Words alone are on the screen at once; a frame says for itself when it is.
+  useEffect(() => {
+    if (!framed) onShown();
+  }, [framed, onShown]);
+  return (
+    <>
+      <Body message={message} cleaned={cleaned} onShown={onShown} />
+      <Files message={message} bodyShown={framed} />
     </>
   );
 }

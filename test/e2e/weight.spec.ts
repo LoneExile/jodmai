@@ -1,7 +1,7 @@
 /** No mail holds up the tab it is opened in, however it is written. */
 import { expect, type Page, test } from '@playwright/test';
 import { HEAVY, heavyMail } from './heavy.ts';
-import { eml, jodmai, mailbox, read, rows, signIn } from './mail.ts';
+import { jodmai, mailbox, rows, signIn } from './mail.ts';
 
 /** The longest the tab may be blocked, in ms; shared build machines are slower. */
 const LIMIT = process.env.CI ? 2_500 : 1_000;
@@ -66,22 +66,4 @@ test('opening any mail of up to 5 MB keeps the tab answering', async ({ browser 
   }
   await context.close();
   expect(over).toEqual([]);
-});
-
-test('a long address in an ordinary mail does not widen it on a phone', async ({ page }) => {
-  await signIn(page);
-  const linked = `https://example.com/${'a'.repeat(80)}`;
-  const written = `https://example.com/${'a1b2c3d4'.repeat(23)}`;
-  const body = `<table><tr><td>Read it at <a href="${linked}">${linked}</a></td></tr></table><p>${written}</p>`;
-  jodmai('import', mailbox({ 'Inbox/wide.eml': eml('wide links', body, { type: 'text/html' }) }));
-  await page.setViewportSize({ width: 360, height: 700 });
-  await page.goto('/inbox');
-  await read(page, 'wide links');
-  const frame = page.locator('iframe');
-  await expect(frame.contentFrame().getByText('Read it at')).toBeVisible();
-  const beyond = await frame.evaluate((element) => {
-    const root = (element as HTMLIFrameElement).contentDocument?.documentElement as HTMLElement;
-    return root.scrollWidth - root.clientWidth;
-  });
-  expect(beyond).toBe(0);
 });

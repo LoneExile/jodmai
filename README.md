@@ -110,8 +110,11 @@ and styles that would do the same are ignored.
   under that mail, which is marked as new.
 - A link to a conversation can stop working after older mail is imported; open it from the list.
 - Not every look-alike letter is recognised. The address always stands beside a name you do not know.
-- In a styled mail with very many long unbroken words, those words are not split and the mail
-  scrolls sideways.
+- A mail laid out wider than the screen has its widths loosened, and a wide table may then be
+  drawn smaller. Very long words are broken where they do not fit.
+- A mail that asks too much of a browser is shown as its words, with a note and the original to
+  download. A mail crafted for it can still freeze or crash the tab it is opened in. Only that
+  conversation is affected: reload, and that mail is shown as its words. Nothing in it runs.
 - Tried in Chromium only. A browser may refuse to keep the sign-in cookie on plain
   `http://localhost`; reach Jodmai over HTTPS with such a browser.
 - A mailing list that puts a sender's address into the name is shown by the name before the `@`, "via"
@@ -124,8 +127,8 @@ and styles that would do the same are ignored.
 
 ## Security
 
-Please report a security problem privately: on this repository's Security tab, choose "Report a
-vulnerability".
+Please report a security problem privately at
+<https://github.com/LoneExile/jodmai/security/advisories/new>, not in a public issue.
 
 ## Development
 

@@ -15,6 +15,9 @@ const MAX_NODES = 30_000;
 const MAX_DEPTH = 120;
 const MAX_CLASSES = 50;
 const MAX_SHOWN_TEXT = 80_000;
+/** Rules and functions of a style nested deeper than anyone writes crash the browser. */
+const MAX_NESTING = 64;
+const CLOSERS: Record<string, string> = { '{': '}', '(': ')', '[': ']' };
 /** A picture written into the mail weighs nothing to lay out. */
 const DATA_PAYLOAD = /data:[^"'\s>)]*/gi;
 const RUN_OF_SPACE = /[ \t\r\n\f]{2,}/g;
@@ -35,12 +38,28 @@ type Child = DefaultTreeAdapterTypes.ChildNode;
 
 const TOO_MUCH = new Error('more than a page lays out quickly');
 
+/**
+ * Reads on in a style, `open` holding the closers it still waits for. As a browser pairs them,
+ * a closer of another kind closes nothing.
+ */
+function nest(css: string, open: string[]): void {
+  for (const [mark] of css.matchAll(/[{}()[\]]/g)) {
+    const closer = CLOSERS[mark];
+    if (closer) {
+      if (open.push(closer) > MAX_NESTING) throw TOO_MUCH;
+    } else if (open.at(-1) === mark) {
+      open.pop();
+    }
+  }
+}
+
 /** The builder `parse5` is given: it stops as soon as the page would be too much. */
 function counting(): typeof defaultTreeAdapter {
   let nodes = 0;
   let text = 0;
   const depth = new WeakMap<object, number>();
   const preserved = new WeakSet<object>();
+  const sheets = new WeakMap<object, string[]>();
   const node = () => {
     if (++nodes > MAX_NODES) throw TOO_MUCH;
   };
@@ -53,6 +72,11 @@ function counting(): typeof defaultTreeAdapter {
     }
   };
   const written = (parent: Parent, chars: string) => {
+    if ('tagName' in parent && parent.tagName === 'style') {
+      const open = sheets.get(parent) ?? [];
+      sheets.set(parent, open);
+      nest(chars, open);
+    }
     if ('tagName' in parent && UNSEEN.has(parent.tagName)) return;
     text += chars.length;
     if (!preserved.has(parent)) {
@@ -66,6 +90,8 @@ function counting(): typeof defaultTreeAdapter {
       node();
       const classes = attrs.find((one) => one.name === 'class')?.value;
       if (classes && (classes.match(/\S+/g)?.length ?? 0) > MAX_CLASSES) throw TOO_MUCH;
+      const style = attrs.find((one) => one.name === 'style')?.value;
+      if (style) nest(style, []);
       return defaultTreeAdapter.createElement(tagName, namespaceURI, attrs);
     },
     createCommentNode(data) {

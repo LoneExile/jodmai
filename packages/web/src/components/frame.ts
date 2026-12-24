@@ -28,6 +28,20 @@ const BASE = `
   a { color: #2347b8; }
   .jm-off, .jm-off * { color: #5b6270 !important; text-decoration: line-through !important;
     cursor: default !important; }
+  /* In a layer, so that none of the mail's own \`!important\` rules wins. */
+  @layer jm {
+    wbr { display: inline !important; }
+    /* A layout wider than the screen lets go of its widths (\`jm-fit\`), and if that is not
+       enough, of what keeps its lines whole (\`jm-wrap\`). */
+    .jm-wrap body * { text-wrap-mode: wrap !important; }
+    .jm-fit body { overflow-wrap: break-word !important; }
+    /* Not \`max-width: 100%\` on everything: nested grids take Chromium down with it. */
+    .jm-fit body * { min-width: 0 !important; }
+    .jm-fit body :not(img, table) { width: auto !important; }
+    .jm-fit body table { width: 100% !important; }
+    .jm-fit body img { max-width: 100% !important; }
+    .jm-fit body :is(td, th) { padding-left: 4px !important; padding-right: 4px !important; }
+  }
 `;
 
 export const frameDocument = (html: string, origin: string) => `<!doctype html><html><head>

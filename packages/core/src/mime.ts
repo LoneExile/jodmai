@@ -299,6 +299,12 @@ async function parse(raw: Uint8Array, trusted: string | undefined): Promise<Pars
   const html = own('html') ? body(email.html ?? '') : null;
   let text =
     html === null || (own('plain') && email.text?.trim()) ? (email.text ?? '') : htmlToText(html);
+  // A body too much to show is read as its words, which must then all be there: a plain part
+  // with only a fraction of what the HTML says ("view this in a browser") stands in for it.
+  if (html !== null && html.length > 3 * text.length + 500) {
+    const full = htmlToText(html);
+    if (full.length > 3 * text.length + 500) text = full;
+  }
   if (!text && html === null && email.attachments.length === 0) {
     text = lostBody(raw, header('content-type') ?? '');
   }
