@@ -1,4 +1,4 @@
-import type { Attachment, MessageView, Summary } from '@jodmai/core/api';
+import { type Attachment, type MessageView, PICTURE_TYPES, type Summary } from '@jodmai/core/api';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileText, ImageIcon, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -9,7 +9,7 @@ import { MessageFrame } from '../../components/MessageFrame.tsx';
 import { type Cleaned, sanitizeMailHtml } from '../../components/sanitize.ts';
 import { Avatar } from './Avatar.tsx';
 import { fileSize, fullTime, hasThai, shortTime } from './format.ts';
-import { personName } from './ThreadList.tsx';
+import { Address, besideName, NotTheirs, personName } from './Sender.tsx';
 
 const WEB_ADDRESS = /(https?:\/\/[^\s<>"'()[\]]+)/g;
 
@@ -94,12 +94,14 @@ function Elsewhere({ links }: { links: Cleaned['elsewhere'] }) {
 function HtmlBody({ message, html }: { message: MessageView; html: string }) {
   const { attachments, picturesTooLarge } = message;
   const cleaned = useMemo(() => {
-    // Only those counted as shown: the server's limit is over exactly these.
-    const shown = picturesTooLarge ? [] : attachments.filter((a) => a.inline);
+    const shown = picturesTooLarge
+      ? []
+      : attachments.filter((a) => PICTURE_TYPES.test(a.contentType));
     const parts = new Map(shown.map((a) => [a.contentId, a.id]));
     return sanitizeMailHtml(html, {
       cidUrl: (cid) => {
-        const id = parts.get(cid);
+        // As written, or percent encoded as some programs write it.
+        const id = parts.get(cid) ?? parts.get(cid.replace(/%40/gi, '@'));
         return id ? `/api/attachments/${id}` : null;
       },
     });
@@ -151,7 +153,12 @@ function LinksOff({ linksOff }: { linksOff: MessageView['linksOff'] }) {
   );
 }
 
-function Files({ files }: { files: Attachment[] }) {
+/** Every file of the message but the pictures seen in its body: the same the row counts. */
+function Files({ message }: { message: MessageView }) {
+  const bodyShown = message.html !== null && !message.tooComplex && !message.marks.attention;
+  const files: Attachment[] = message.attachments.filter(
+    (a) => !(a.inline && bodyShown && !message.picturesTooLarge),
+  );
   if (files.length === 0) return null;
   const total = files.reduce((sum, file) => sum + file.size, 0);
   return (
@@ -237,9 +244,13 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
     queryFn: () => fetchMessage(summary.id),
     enabled: open,
   });
-  const name = summary.marks.you ? 'You' : personName(summary.from);
-  // Of a sender that may be a trick all is shown: cut short, the telling end would be lost.
-  const fit = summary.marks.suspicious ? 'break-all' : 'truncate';
+  const { from, marks } = summary;
+  const name = marks.you ? 'You' : personName(from);
+  const beside = marks.you
+    ? null
+    : (besideName(from) ?? (marks.unverified || marks.unusualAddress ? from.address : null));
+  // An address standing for a name: cut short, the telling end would be lost.
+  const address = !marks.you && !from.name ? from.address : null;
   const to = summary.to.map(personName).join(', ');
 
   if (!open) {
@@ -252,9 +263,19 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
           className="flex w-full items-center gap-3 py-2 text-left hover:bg-bg-hover"
         >
           <Avatar name={name} warn={summary.marks.suspicious} />
-          <span className={`w-32 shrink-0 font-semibold ${fit}`}>{name}</span>
-          <span className="min-w-0 flex-1 truncate text-small text-text-muted">
-            {summary.preview}
+          <span className="w-40 shrink-0">
+            {address ? (
+              <Address address={address} className="font-semibold" />
+            ) : (
+              <span className="block truncate font-semibold">{name}</span>
+            )}
+            {beside && beside !== address && (
+              <Address address={beside} className="text-caption text-text-muted" />
+            )}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-small text-text-muted">{summary.preview}</span>
+            <NotTheirs person={from} />
           </span>
           <span className="shrink-0 text-caption text-text-muted">{shortTime(summary.at)}</span>
         </button>
@@ -266,18 +287,22 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
       <header className="mb-3 flex items-start gap-3">
         <Avatar name={name} warn={summary.marks.suspicious} />
         <div className="min-w-0 flex-1">
-          <p className={`font-semibold ${fit}`}>
+          <p className={`font-semibold ${address ? 'break-all' : 'break-words'}`}>
             {name}
+            {beside && beside !== name && (
+              <span className="ml-2 text-small font-normal break-all text-text-muted">
+                {beside}
+              </span>
+            )}
             {summary.marks.newInThread && (
               <span className="ml-2 rounded-sm bg-warn-soft px-1 text-caption font-normal text-warn">
                 new in this conversation
               </span>
             )}
           </p>
+          <NotTheirs person={from} />
           <p className="truncate text-small text-text-muted">
-            {summary.marks.unverified || summary.marks.unusualAddress
-              ? summary.from.address
-              : `to ${to || 'nobody listed'}`}
+            to {to || 'nobody listed'}
             {summary.marks.unusualAddress && ' · unusual address'}
           </p>
         </div>
@@ -298,7 +323,7 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
           <Warnings message={message.data} />
           <LinksOff linksOff={message.data.linksOff} />
           <Body message={message.data} />
-          <Files files={message.data.attachments.filter((a) => !a.inline)} />
+          <Files message={message.data} />
         </>
       )}
     </article>

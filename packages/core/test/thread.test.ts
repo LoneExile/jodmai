@@ -5,8 +5,8 @@ import {
   addsMembers,
   adopts,
   answeredAmong,
-  isNewcomer,
   membersOf,
+  newcomers,
   type ThreadMail,
 } from '@jodmai/core/thread';
 import { describe, expect, it } from 'vitest';
@@ -210,14 +210,46 @@ describe('who takes part', () => {
     expect(addsMembers(mail('m', me, [cy], { own: true }), now)).toBe(true);
   });
 
+  const marked = (more: ThreadMail[], known: string[] = [], sides: ThreadMail[][] = []) => [
+    ...newcomers([start, ...more], start, sides, (address) => known.includes(address)),
+  ];
+
   it('marks as new whoever takes no part or failed the check', () => {
-    const now = membersOf([start], start);
-    const marked = (m: ThreadMail) => isNewcomer(m, start, now);
-    expect(marked(start)).toBe(false);
-    expect(marked(mail('b', bo, [ann]))).toBe(false);
-    expect(marked(mail('d', dee, [ann]))).toBe(true);
-    expect(marked(mail('b', bo, [ann], { failed: true }))).toBe(true);
-    expect(marked(mail('m', me, [dee], { own: true }))).toBe(false);
-    expect(marked(mail('s', me, [dee]))).toBe(false);
+    expect(marked([])).toEqual([]);
+    expect(marked([mail('b', bo, [ann])])).toEqual([]);
+    expect(marked([mail('d', dee, [ann])])).toEqual(['d']);
+    expect(marked([mail('b', bo, [ann], { failed: true })])).toEqual(['b']);
+    expect(marked([mail('m', me, [dee], { own: true })])).toEqual([]);
+    expect(marked([mail('s', me, [dee])])).toEqual([]);
+  });
+
+  describe('a stranger who began what somebody known is heard in', () => {
+    const begun = mail('x', phisher, [me, ann, dee]);
+    const marks = (...more: ThreadMail[]) => [
+      ...newcomers([begun, ...more], begun, [], (address) => address === ann),
+    ];
+
+    it('is new, unless a word of it was for him', () => {
+      expect(marks()).toEqual([]);
+      // Ann answers the owner alone: nothing she wrote was for the stranger.
+      expect(marks(mail('a', ann, [me]))).toEqual(['x']);
+      expect(marks(mail('a', ann, [me, phisher]))).toEqual([]);
+      expect(marks(mail('a', ann, [me]), mail('m', me, [phisher], { own: true }))).toEqual([]);
+    });
+
+    it('brings in by his word only those the owner knows', () => {
+      expect(marks(mail('a', ann, [me]), mail('d', dee, [me]))).toEqual(['x', 'd']);
+    });
+  });
+
+  it('keeps new whoever was new on either side of a late join, until the owner writes', () => {
+    // Bo answered Ann's follow-up, which did not name him, before the mail that did came.
+    const top = mail('a', ann, [me]);
+    const late = mail('b', bo, [me]);
+    const all = [start, top, late];
+    const sides = [[start], [top, late]];
+    const of = (more: ThreadMail[]) => [...newcomers([...all, ...more], start, sides, () => false)];
+    expect(of([])).toEqual(['b']);
+    expect(of([mail('m', me, [bo], { own: true })])).toEqual([]);
   });
 });

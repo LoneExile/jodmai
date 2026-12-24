@@ -6,9 +6,11 @@ import PostalMime, {
   decodeWords,
   type Email,
 } from 'postal-mime';
+import { PICTURE_TYPES } from './api.ts';
 import { authVerdicts } from './auth-results.ts';
 import { mergeEncodedWords } from './encoded-words.ts';
 import { htmlToText } from './html-text.ts';
+import { picturesIn } from './pictures.ts';
 import type { Addr, AttachmentPart, ParsedMail } from './types.ts';
 
 export class UnreadableMail extends Error {
@@ -28,13 +30,21 @@ const MAX_TEXT = 1_000_000;
 const MAX_NAME_BYTES = 200;
 /** Text shown for a multipart message whose boundaries never match. */
 const MAX_LOST_BODY = 100_000;
+/** Every file has a name, though not every part brings one. */
 const DEFAULT_NAMES = new Map([
   ['message/rfc822', 'message.eml'],
   ['message/delivery-status', 'delivery-status.txt'],
   ['text/calendar', 'invite.ics'],
+  ['application/pdf', 'attachment.pdf'],
+  ['application/pkcs7-signature', 'smime.p7s'],
+  ['application/pgp-signature', 'signature.asc'],
+  ['application/ms-tnef', 'winmail.dat'],
+  ['image/png', 'picture.png'],
+  ['image/jpeg', 'picture.jpg'],
+  ['image/gif', 'picture.gif'],
 ]);
 // Control characters, and the ones that reorder text so that it reads as something else.
-const HIDDEN = /[\p{Cc}\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+const HIDDEN = /[\p{Cc}\p{Bidi_Control}\ufeff]/gu;
 const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu;
 /** Characters a file system gives another meaning. */
 const RESERVED_IN_NAMES = /[<>:"|?*]/g;
@@ -54,7 +64,7 @@ type Node = {
   contentType: {
     value: string;
     multipart: string | false;
-    parsed: { params: Record<string, string> };
+    parsed: { value: string; params: Record<string, string> };
   };
   contentDisposition: { value: string; parsed: { params: Record<string, string> } };
   content: ArrayBuffer | null;
@@ -104,6 +114,7 @@ async function read(raw: Uint8Array): Promise<Parsed> {
   const email = await parser.parse(raw);
   const named = email.headerLines.some(({ line }) => /^[\x21-\x39\x3b-\x7e]+[ \t]*:/.test(line));
   if (!named) throw new UnreadableMail('the message has no headers');
+  listForwarded(email, internals.root);
   // postal-mime writes a missing plain or HTML body from the other one. Which of the two
   // the message really carries only its part tree says.
   const own = (type: 'plain' | 'html') =>
@@ -123,6 +134,29 @@ async function read(raw: Uint8Array): Promise<Parsed> {
     return nodes.get(content);
   };
   return { email, own, nodeOf };
+}
+
+/**
+ * A mail inside a mail that is read into the body is a file of its own as well, after the
+ * others: what is in the body of one message is not where a reader looks for a file.
+ */
+function listForwarded(email: Email, root: Node): void {
+  const listed = new Set<unknown>(email.attachments.map((attachment) => attachment.content));
+  const stack = [root];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    for (const child of node.childNodes.toReversed()) stack.push(child);
+    if (node.contentType.parsed.value !== 'message/rfc822') continue;
+    if (!node.content || listed.has(node.content)) continue;
+    email.attachments.push({
+      filename:
+        node.contentDisposition.parsed.params.filename ??
+        node.contentType.parsed.params.name ??
+        null,
+      mimeType: 'message/rfc822',
+      disposition: null,
+      content: node.content,
+    } as Attachment);
+  }
 }
 
 /** Every throw means the same to a caller: keep the raw message, show nothing of it. */
@@ -221,36 +255,25 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** The Content-IDs the HTML refers to, gathered once. */
-function referencedIds(html: string | null): Set<string> {
-  const ids = new Set<string>();
-  for (const [, reference = ''] of html?.matchAll(/cid:([^"'\s>)]+)/gi) ?? []) {
-    ids.add(reference);
-    try {
-      ids.add(decodeURIComponent(reference));
-    } catch {
-      // Not percent encoding after all: the reference stays as written.
-    }
-  }
-  return ids;
-}
-
 async function part(
   attachment: Attachment,
   index: number,
   node: Node | undefined,
-  referenced: Set<string>,
+  pictures: ReturnType<typeof picturesIn>,
 ): Promise<AttachmentPart> {
   // The default `attachmentEncoding` hands out bytes, never a string.
   const bytes = new Uint8Array(attachment.content as ArrayBuffer);
   const contentId = visible(attachment.contentId ?? '').replace(/^<|>$/g, '') || null;
+  const type = contentType(attachment);
+  const picture = contentId !== null && PICTURE_TYPES.test(type);
   return {
     partId: String(index + 1),
     filename: fileName(attachment, node),
-    contentType: contentType(attachment),
+    contentType: type,
     size: bytes.byteLength,
     contentId,
-    inline: contentId !== null && referenced.has(contentId),
+    placed: picture && pictures.placed.has(contentId),
+    inline: picture && pictures.visible.has(contentId),
     sha256: await sha256(bytes),
   };
 }
@@ -300,7 +323,7 @@ async function parse(raw: Uint8Array, trusted: string | undefined): Promise<Pars
   const subject = merged !== undefined && merged !== used ? decodeWords(merged) : email.subject;
 
   const listId = header('list-id');
-  const referenced = referencedIds(html);
+  const pictures = picturesIn(html);
   return {
     messageId: messageIds(header('message-id'))[0] ?? null,
     inReplyTo: messageIds(header('in-reply-to')),
@@ -319,7 +342,7 @@ async function parse(raw: Uint8Array, trusted: string | undefined): Promise<Pars
     text: body(text).slice(0, MAX_TEXT).toWellFormed(),
     html,
     parts: await Promise.all(
-      email.attachments.map((a, i) => part(a, i, nodeOf(a.content), referenced)),
+      email.attachments.map((a, i) => part(a, i, nodeOf(a.content), pictures)),
     ),
     listId: listId ? visible(/<([^<>]*)>/.exec(listId)?.[1] ?? listId) || null : null,
     listPost: visible(header('list-post') ?? '') || null,

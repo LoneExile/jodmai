@@ -7,7 +7,8 @@ import { createServer, type Server } from 'node:net';
 import { expect, type Page, test } from '@playwright/test';
 import { eml, jodmai, mailbox, read, signIn } from './mail.ts';
 
-const FIRST_PORT = 47100;
+// Below the range Linux gives outgoing connections, which would now and then hold one of them.
+const FIRST_PORT = 21100;
 const at = (name: string) => `http://127.0.0.1:${FIRST_PORT + NAMES.indexOf(name)}/${name}`;
 
 /** `U` is where each one reaches for. */

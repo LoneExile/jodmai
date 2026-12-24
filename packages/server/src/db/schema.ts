@@ -194,6 +194,7 @@ export interface DB {
     content_type: string;
     size: number;
     content_id: string | null;
+    placed: boolean;
     inline: boolean;
   };
   changes: {

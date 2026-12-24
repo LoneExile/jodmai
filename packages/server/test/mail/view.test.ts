@@ -18,13 +18,13 @@ const passed = (domain: string) => ({
   'Authentication-Results': `mx.example; dmarc=pass header.from=${domain}`,
 });
 
-async function arrive(text: string, auth: 'pass' | 'fail' = 'pass') {
+async function arrive(text: string, auth: 'pass' | 'fail' | 'none' = 'pass') {
   const { deliveryId } = await acceptInbound(server.deps, owner, {
     key: `${++keys}.eml`,
     from: 'bounce@example.com',
     to: 'me@example.org',
     receivedAt: new Date(Date.UTC(2026, 11, 1, 0, 0, ++keys)),
-    auth: { spf: auth, dkim: auth, dmarc: auth },
+    ...(auth !== 'none' && { auth: { spf: auth, dkim: auth, dmarc: auth } }),
     raw: async () => new TextEncoder().encode(text),
   });
   return (await indexDelivery(server.deps, deliveryId)).messageId as string;
@@ -59,6 +59,7 @@ beforeAll(async () => {
   owner = (await server.db.selectFrom('users').select('id').executeTakeFirstOrThrow()).id;
   await browser.post('/api/addresses', { address: 'me@example.org' });
   await sent('Noi Srisai <noi@friends.example>');
+  await sent('=?utf-8?B?4Liq4Lih4LiK4Liy4LiiIOC5g+C4iOC4lOC4tQ==?= <somchai@friends.example>');
 });
 afterAll(() => server.close());
 
@@ -71,25 +72,156 @@ const trick = (from: string, subject: string) =>
     PHISH,
   );
 
-describe('a mail that passes itself off', () => {
-  it.each([
-    ['a name showing another address', '"support@bank.example" <x@verify-login.example>'],
-    ['the name of somebody he writes to', 'Noi  Srisai <noi@login.example>'],
-    ['that name with a hidden mark in it', 'Noi Sri\u200Bsai <noi@login.example>'],
-    ['the owner’s own name', 'Arin Example <arin@login.example>'],
-  ])('is shown by its address: %s', async (subject, from) => {
-    const id = await arrive(trick(from, subject));
-    const address = /<(.*)>/.exec(from)?.[1];
-    const claimed = from.slice(0, from.indexOf('<')).trim().replaceAll('"', '');
-    const message = await view(id);
-    expect(message.marks.suspicious).toBe(true);
-    expect(message.from).toMatchObject({ name: null, address });
-    expect(message.from.claimed?.replace(/\s+/g, ' ')).toBe(claimed.replace(/\s+/g, ' '));
-    // The row and the header say the same.
-    expect((await thread(id)).messages.at(-1)?.from).toEqual(message.from);
-    expect((await listed(subject)).people).toEqual([{ ...message.from, you: false }]);
+/** As a header writes a name that is not plain text. */
+const written = (name: string) => `=?utf-8?B?${Buffer.from(name).toString('base64')}?=`;
+/** Arrives as from a stranger's address, named `name`, the check passed or failed. */
+const stranger = (name: string, subject: string, auth: 'pass' | 'fail' = 'pass') =>
+  arrive(
+    eml(
+      {
+        From: `${written(name)} <x${++keys}@login.example>`,
+        Subject: subject,
+        'Content-Type': 'text/html',
+        // The receiver's word in the mail outranks what came with it: only the one asked.
+        ...(auth === 'pass' && passed('login.example')),
+      },
+      PHISH,
+    ),
+    auth,
+  );
+/** What the row, the header and the message say of the sender: one and the same. */
+async function shown(id: string, subject: string) {
+  const message = await view(id);
+  expect((await thread(id)).messages.at(-1)?.from).toEqual(message.from);
+  expect((await listed(subject)).people).toEqual([{ ...message.from, you: false }]);
+  return message;
+}
+
+describe('a sender’s name is his own claim', () => {
+  it('may stand alone only for an address the owner knows', async () => {
+    const noi = await arrive(
+      eml({ From: 'Noi Srisai <noi@friends.example>', Subject: 'n', ...passed('friends.example') }),
+    );
+    expect((await shown(noi, 'n')).from).toEqual({
+      name: 'Noi Srisai',
+      address: 'noi@friends.example',
+      known: true,
+    });
+    const sam = await arrive(
+      eml({ From: 'Sam <sam@somewhere.example>', Subject: 's', ...passed('somewhere.example') }),
+    );
+    expect((await shown(sam, 's')).from).toEqual({ name: 'Sam', address: 'sam@somewhere.example' });
   });
 
+  it.each([
+    ['as written', 'Noi Srisai', 'Noi Srisai'],
+    ['spaced out', 'Noi Srisai', 'Noi  Srisai'],
+    ['turned round', 'Noi Srisai', 'Srisai, Noi'],
+    ['with a zero width space', 'Noi Srisai', 'Noi Sri\u200bsai'],
+    ['with a combining grapheme joiner', 'Noi Srisai', 'Noi\u034f Srisai'],
+    ['with a variation selector', 'Noi Srisai', 'Noi\ufe0f Srisai'],
+    ['with a Hangul filler', 'Noi Srisai', 'Noi Srisai\u3164'],
+    ['with a blank braille cell', 'Noi Srisai', 'Noi Srisai\u2800'],
+    ['with a Cyrillic o', 'Noi Srisai', 'N\u043ei Srisai'],
+    ['with accents', 'Noi Srisai', 'Nói Srisaï'],
+    ['with an emoji', 'Noi Srisai', 'Noi Srisai 🌸'],
+    ['in Thai, turned round', 'สมชาย ใจดี', 'ใจดี สมชาย'],
+    ['in Thai, with a zero width space', 'สมชาย ใจดี', 'สม\u200bชาย ใจดี'],
+  ])('may be somebody’s new address, and says whose it is not: %s', async (how, whose, name) => {
+    const subject = `new ${how}`;
+    const message = await shown(await stranger(name, subject), subject);
+    // Not a trick as far as anyone can tell: it is read and notified like any other.
+    expect(message.marks.suspicious).toBe(false);
+    expect(message.linksOff).toBeNull();
+    expect(message.from).toEqual({ name: null, address: message.from.address, notTheirs: whose });
+  });
+
+  it.each([
+    ['a name showing another address', 'support@bank.example', 'pass'],
+    ['an address broken by a zero width space', `support@bank.${'exam\u200bple'}`, 'pass'],
+    ['an address broken by a soft hyphen', `support@bank.${'exa\u00admple'}`, 'pass'],
+    ['somebody he knows, the check failed', 'Noi Srisai', 'fail'],
+    ['that name with look-alike letters, the check failed', 'N\u043ei Srisai', 'fail'],
+    ['what the app calls him, the check failed', 'You', 'fail'],
+    ['his own name, the check failed', 'Arin Example', 'fail'],
+  ] as const)('may be a trick: %s', async (subject, name, auth) => {
+    const message = await shown(await stranger(name, subject, auth), subject);
+    expect(message.marks.suspicious).toBe(true);
+    expect(message.from).toEqual({
+      name: null,
+      address: message.from.address,
+      claimed: expect.stringMatching(/./),
+    });
+    expect(message.linksOff?.links).toHaveLength(2);
+  });
+
+  it.each([
+    'You',
+    'you',
+    'Me',
+    'Jodmai',
+    'JODMAI',
+    'Arin Example',
+    'Example, Arin',
+    '\u0410rin Example',
+  ])('is never drawn as the owner or the app: %j', async (name) => {
+    const subject = `reserved ${name}`;
+    const message = await shown(await stranger(name, subject), subject);
+    expect(message.marks).toMatchObject({ you: false, suspicious: false });
+    expect(message.from).toEqual({ name: null, address: message.from.address });
+  });
+
+  it('keeps direction and control characters off the screen', async () => {
+    const id = await stranger('\u202eegrahC \u200fknaB\u2066\u061c\u0007', 'bidi');
+    const { from } = await view(id);
+    expect(from.name).toBe('egrahC knaB');
+  });
+
+  it('names no recipient by an address that is not theirs, or as the owner', async () => {
+    const id = await arrive(
+      eml({
+        From: 'Sam <sam@somewhere.example>',
+        To: `${written('You')} <a@x.example>, "boss@example.org" <b@x.example>, me@example.org`,
+        Subject: 'recipients',
+        ...passed('somewhere.example'),
+      }),
+    );
+    expect((await view(id)).to).toEqual([
+      { name: null, address: 'a@x.example' },
+      { name: null, address: 'b@x.example' },
+      { name: null, address: 'me@example.org' },
+    ]);
+  });
+
+  it('takes a claim of the owner’s address without a verdict for a forgery, if it came live', async () => {
+    const forged = await arrive(
+      eml({ From: 'Arin Example <me@example.org>', Subject: 'no verdict' }),
+      'none',
+    );
+    expect((await view(forged)).marks).toMatchObject({
+      you: false,
+      suspicious: true,
+      unverified: true,
+    });
+    // One brought in from the junk of an old mailbox is only unverified.
+    const text = eml({ From: 'Arin Example <me@example.org>', Subject: 'old junk' });
+    const { deliveryId } = await acceptImport(
+      server.deps,
+      owner,
+      new TextEncoder().encode(text),
+      { folder: 'Junk', fromSent: false },
+      new Date(Date.UTC(2026, 10, 2)),
+    );
+    const { messageId } = await indexDelivery(server.deps, deliveryId);
+    expect((await view(messageId as string)).marks).toMatchObject({
+      you: false,
+      suspicious: false,
+      unverified: true,
+    });
+  });
+});
+
+describe('a mail that passes itself off', () => {
   it('has no target left in it, and says where each link went', async () => {
     const id = await arrive(trick('"support@bank.example" <y@verify-login.example>', 'Targets'));
     const message = await view(id);
@@ -128,12 +260,12 @@ describe('a mail that passes itself off', () => {
   });
 
   it('switches at once when the owner comes to know the sender, and back', async () => {
-    const id = await arrive(trick('Noi Srisai <noi.work@login.example>', 'New address'));
+    const id = await arrive(trick('"support@login.example" <help@login.example>', 'Help desk'));
     expect((await view(id)).linksOff).not.toBeNull();
     const { person_id } = await server.db
       .selectFrom('person_addresses')
       .select('person_id')
-      .where('address_key', '=', 'noi.work@login.example')
+      .where('address_key', '=', 'help@login.example')
       .executeTakeFirstOrThrow();
     const accept = (accepted: boolean) =>
       server.db.updateTable('people').set({ accepted }).where('id', '=', person_id).execute();
@@ -141,7 +273,11 @@ describe('a mail that passes itself off', () => {
     const known = await view(id);
     expect(known.marks.suspicious).toBe(false);
     expect(known.linksOff).toBeNull();
-    expect(known.from).toEqual({ name: 'Noi Srisai', address: 'noi.work@login.example' });
+    expect(known.from).toEqual({
+      name: 'support@login.example',
+      address: 'help@login.example',
+      known: true,
+    });
     await accept(false);
     expect((await view(id)).linksOff).not.toBeNull();
   });
@@ -228,6 +364,22 @@ describe('how much at once', () => {
     const one = await browser.request(`/api/attachments/${photos.attachments[2]?.id}`);
     expect(one.status).toBe(200);
     expect((await one.arrayBuffer()).byteLength).toBe(8 * 1024 * 1024);
+  });
+
+  it('counts in the row exactly the files the page lists', async () => {
+    const hidden = pictures(2, 10).replace('<img src="cid:p1">', '<img src="cid:p1" hidden>');
+    for (const [subject, mail, files] of [
+      ['pictures 3', pictures(3, 10), 0],
+      ['pictures 2', hidden, 1],
+      // Over the limit none is shown, so every one is a file.
+      ['pictures 102', pictures(102, 10), 102],
+    ] as const) {
+      const message = await view(await arrive(mail));
+      // The page's own reckoning.
+      const shown = message.html !== null && !message.tooComplex && !message.picturesTooLarge;
+      expect(message.attachments.filter((a) => !(a.inline && shown))).toHaveLength(files);
+      expect((await listed(subject)).attachments, subject).toBe(files);
+    }
   });
 
   it('counts their size too', async () => {

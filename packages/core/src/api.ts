@@ -1,14 +1,22 @@
 /** What the server answers when the page reads mail. */
 import type { Verdict } from './types.ts';
 
+/** Pictures a reader sees in place; anything else is a file whatever refers to it. */
+export const PICTURE_TYPES = /^image\/(png|jpeg|gif|webp|avif)$/;
+
 export const FOLDERS = ['inbox', 'starred', 'sent', 'archive', 'updates', 'junk', 'trash'] as const;
 export type Folder = (typeof FOLDERS)[number];
 
 export type Person = {
+  /** Never a name that passes its bearer off as somebody else: then it is null. */
   name: string | null;
   address: string | null;
+  /** The owner knows this address, so the name may stand alone; else both are shown. */
+  known?: true;
   /** A name that passes itself off: for the warning only, never shown as the sender. */
   claimed?: string;
+  /** It wrote under the name of this person, whom the owner knows at another address. */
+  notTheirs?: string;
 };
 
 /** What a reader is told about a message besides what is in it. */

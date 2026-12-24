@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { parseMail } from '@jodmai/core/mime';
-import { hasFailed, impersonationSigns, isAuthentic, senderCategory } from '@jodmai/core/sender';
+import {
+  hasFailed,
+  impersonationSigns,
+  isAuthentic,
+  nameKeys,
+  sameName,
+  senderCategory,
+} from '@jodmai/core/sender';
 import type { AuthVerdicts, ParsedMail } from '@jodmai/core/types';
 import { describe, expect, it } from 'vitest';
 
@@ -95,6 +102,20 @@ describe('isAuthentic and hasFailed', () => {
 });
 
 describe('impersonationSigns', () => {
+  /** An address whose ending is written in two pieces, around what cannot be seen. */
+  const broken = (ending: string) => `support@bank.${ending}`;
+
+  it.each([
+    broken('exam\u200bple'),
+    broken('exa\u00admple'),
+    'support\u034f@bank.example',
+    'support@bank.example\u2800',
+  ])('reads an address broken up by what nobody sees: %j', (name) => {
+    expect(impersonationSigns({ from: { name, address: 'x@evil.test' } })).toContain(
+      'name_address_mismatch',
+    );
+  });
+
   const signs = async (header: string) =>
     impersonationSigns(await parseMail(new TextEncoder().encode(`From: ${header}\r\n\r\nx\r\n`)));
 
@@ -181,6 +202,49 @@ describe('impersonationSigns', () => {
 
   it('has nothing to say without a sender', async () => {
     expect(impersonationSigns(await corpus('no-from.eml'))).toEqual([]);
+  });
+});
+
+describe('names that read the same', () => {
+  const same = (a: string, b: string) => sameName(nameKeys(a), nameKeys(b));
+
+  it.each([
+    ['as written', 'Ann Smith', 'Ann Smith'],
+    ['in capitals and spaced out', 'Ann Smith', '  ANN   SMITH '],
+    ['closed up', 'Ann Smith', 'AnnSmith'],
+    ['turned round', 'Ann Smith', 'Smith, Ann'],
+    ['with a zero width space', 'Ann Smith', 'Ann\u200b Smith'],
+    ['with a combining grapheme joiner', 'Ann Smith', 'Ann\u034f Smith'],
+    ['with a variation selector', 'Ann Smith', 'Ann\ufe0f Smith'],
+    ['with a Hangul filler', 'Ann Smith', 'Ann Smith\u3164'],
+    ['with a blank braille cell', 'Ann Smith', 'Ann Smith\u2800'],
+    ['with direction marks', 'Ann Smith', '\u202eAnn\u200f Smith\u2066'],
+    ['with an emoji', 'Ann Smith', 'Ann Smith 🌸'],
+    ['with a family emoji', 'Ann Smith', '👩‍👩‍👧 Ann Smith'],
+    ['with a Cyrillic capital', 'Ann Smith', '\u0410nn Smith'],
+    ['with Cyrillic letters inside', 'Peter Poe', 'Реtеr Рое'],
+    ['with a Greek omicron', 'Bob', 'B\u03bfb'],
+    ['with a full width letter', 'Ann Smith', '\uff21nn Smith'],
+    ['with a capital I for an l', 'Alice', 'AIice'],
+    ['without its accents', 'André Müller', 'Andre Muller'],
+    ['with accents put on', 'Andre', 'Ándrè'],
+    ['Thai, spaced apart', 'สมชาย ใจดี', 'สมชาย  ใจดี'],
+    ['Thai, turned round', 'สมชาย ใจดี', 'ใจดี สมชาย'],
+    ['Thai, with a zero width space', 'สมชาย ใจดี', 'สม\u200bชาย ใจดี'],
+    ['Thai, with an emoji', 'น้อย', 'น้อย 🙏'],
+    ['Thai, its marks typed the other way round', 'ปู่', 'ป\u0e48\u0e39'],
+  ])('%s', (_what, known, written) => {
+    expect(same(known, written)).toBe(true);
+  });
+
+  it.each([
+    ['another person', 'Ann Smith', 'Ann Smythe'],
+    ['a first name alone', 'Ann Smith', 'Ann'],
+    ['Thai with another tone mark', 'น้อย', 'น่อย'],
+    ['Thai with another vowel', 'ดี', 'ดู'],
+    ['nothing but an emoji', '🌸', '🌻'],
+  ])('tells apart %s', (_what, known, written) => {
+    expect(same(known, written)).toBe(false);
   });
 });
 

@@ -8,6 +8,7 @@ import { Button } from '../../components/Button.tsx';
 import { Avatar } from './Avatar.tsx';
 import { hasThai, shortTime } from './format.ts';
 import { NAMES } from './Rail.tsx';
+import { Address, besideName, NotTheirs, personName } from './Sender.tsx';
 
 const EMPTY: Record<Folder, string> = {
   inbox: 'No mail yet.',
@@ -19,13 +20,17 @@ const EMPTY: Record<Folder, string> = {
   trash: 'The bin is empty.',
 };
 
-export const personName = (person: { name: string | null; address: string | null }) =>
-  person.name || person.address || 'Unknown sender';
-
 function Row({ item, open, onOpen }: { item: Listed; open: boolean; onOpen: () => void }) {
   const people = item.people.map((p) => (p.you ? 'You' : personName(p)));
   const first = people[0] ?? 'Unknown sender';
   const { marks } = item;
+  // Shown by address alone, one sender's line is that address; with several in the line, or
+  // beside a name the owner cannot vouch for, each address has a line of its own.
+  const alone = item.people.length === 1 && !item.people[0]?.you && !item.people[0]?.name;
+  const addresses = item.people.flatMap((p) => {
+    const address = besideName(p) ?? (!alone && !p.name ? p.address : null);
+    return !p.you && address ? [address] : [];
+  });
   const subject = item.subject || (marks.attention ? '(needs attention)' : '(no subject)');
   return (
     <li>
@@ -38,12 +43,13 @@ function Row({ item, open, onOpen }: { item: Listed; open: boolean; onOpen: () =
         <Avatar name={first} warn={marks.suspicious} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
-            {/* A sender that may be a trick is never cut short: the telling end would go. */}
-            <span
-              className={`min-w-0 flex-1 ${marks.suspicious ? 'break-all' : 'truncate'} ${item.unread ? 'font-semibold' : ''}`}
-            >
-              {people.join(', ')}
-              {item.count > 1 && <span className="text-text-muted"> {item.count}</span>}
+            <span className={`flex min-w-0 flex-1 gap-1 ${item.unread ? 'font-semibold' : ''}`}>
+              {alone && item.people[0]?.address ? (
+                <Address address={item.people[0].address} className="min-w-0" />
+              ) : (
+                <span className="truncate">{people.join(', ')}</span>
+              )}
+              {item.count > 1 && <span className="shrink-0 text-text-muted">{item.count}</span>}
             </span>
             <span
               className={`shrink-0 text-caption ${item.unread ? 'font-semibold text-accent' : 'text-text-muted'}`}
@@ -51,6 +57,12 @@ function Row({ item, open, onOpen }: { item: Listed; open: boolean; onOpen: () =
               {shortTime(item.at)}
             </span>
           </span>
+          {addresses.map((address) => (
+            <Address key={address} address={address} className="text-caption text-text-muted" />
+          ))}
+          {item.people.map((p) => (
+            <NotTheirs key={p.address} person={p} />
+          ))}
           <span
             lang={hasThai(subject) ? 'th' : undefined}
             className={`flex items-center gap-1 ${item.unread ? 'font-semibold' : ''}`}

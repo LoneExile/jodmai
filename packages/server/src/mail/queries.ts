@@ -8,7 +8,7 @@ import type {
   Summary,
   ThreadView,
 } from '@jodmai/core/api';
-import { hasFailed, impersonationSigns } from '@jodmai/core/sender';
+import { hasFailed, impersonationSigns, nameKeys, sameName } from '@jodmai/core/sender';
 import type { Verdict } from '@jodmai/core/types';
 import { type RawBuilder, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
@@ -86,24 +86,30 @@ type Row = {
   away: boolean;
 };
 
+/**
+ * Of the files of message `m`, those listed as files: all but the pictures its body shows,
+ * and those too when the body is not shown or has too many to show them. The page reckons
+ * the same, so the row's number is the number of files listed.
+ */
+const FILES = sql`(select count(*)::int from attachments a where a.message_id = m.id
+  and not (a.inline and m.has_html and m.derived = 'done' and not m.too_complex
+    and not m.unreadable and (
+      select count(*) <= ${sql.lit(MOST_PICTURES)}
+          and coalesce(sum(p.size), 0) <= ${sql.lit(MOST_PICTURE_BYTES)}
+        from attachments p where p.message_id = a.message_id and p.placed)))`;
+
 const columns = sql`m.id, m.thread_id, m.from_addr, m.from_name, m.from_key, m.mine,
   m.verified, m.newcomer, m.derived, m.subject, m.preview, m.received_at, m.seen, m.starred,
   m.imported, m.spf, m.dkim, m.dmarc, m.spf_domain, m.dkim_domains,
-  (select count(*)::int from attachments a where a.message_id = m.id and not a.inline)
-    as attachments`;
+  ${FILES} as attachments`;
 
-/** A name as it reads: the marks nobody sees do not tell two names apart. */
-const folded = (name: string) =>
-  name
-    .normalize('NFKC')
-    .replace(/\p{Cf}/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
+/** What the app calls the owner and itself: nobody else is shown by these. */
+const RESERVED = ['You', 'Me', 'Jodmai'].flatMap(nameKeys);
 
 /**
- * Who the owner knows: whose address he has written to or says he knows, and whose names
- * nobody else may wear. Asked anew each time, so that what he learns counts at once.
+ * Who the owner knows: whose address he has written to, said he knows or given a name, and
+ * whose names nobody else may wear. Asked anew each time, so that what he learns counts at
+ * once.
  */
 async function acquaintances(db: Db, ownerId: string) {
   const rows = await db
@@ -111,44 +117,65 @@ async function acquaintances(db: Db, ownerId: string) {
     .innerJoin('person_addresses as a', 'a.person_id', 'p.id')
     .select(['p.name', 'p.accepted', 'a.address_key'])
     .where('p.owner_id', '=', ownerId)
-    .where((eb) => eb.or([eb('p.known', '=', true), eb('p.accepted', '=', true)]))
+    .where((eb) =>
+      eb.or([
+        eb('p.known', '=', true),
+        eb('p.accepted', '=', true),
+        eb('p.name_locked', '=', true),
+      ]),
+    )
     .execute();
   const owner = await db
     .selectFrom('users')
     .select('name')
     .where('id', '=', ownerId)
     .executeTakeFirst();
-  const mine = await ownerAddresses(db, ownerId);
-  const names = new Map<string, Set<string>>();
+  const named = new Map<string, { name: string; addresses: Set<string> }>();
   const known = new Set<string>();
   const accepted = new Set<string>();
   for (const row of rows) {
     known.add(row.address_key);
     if (row.accepted) accepted.add(row.address_key);
-    const name = folded(row.name);
-    if (name.length < 2) continue;
-    const theirs = names.get(name) ?? new Set();
-    names.set(name, theirs.add(row.address_key));
+    for (const key of row.name.trim().length < 2 ? [] : nameKeys(row.name)) {
+      const person = named.get(key) ?? { name: row.name, addresses: new Set<string>() };
+      named.set(key, person);
+      person.addresses.add(row.address_key);
+    }
   }
-  const own = folded(owner?.name ?? '');
+  const his = [...RESERVED, ...nameKeys(owner?.name ?? '')];
   return {
-    /** He has written to it, or said he knows it. */
+    /** The address is one of the owner's. */
+    mine: await ownerAddresses(db, ownerId),
+    /** He has written to it, said he knows it or named it. */
     knows: (key: string) => known.has(key),
     /** He has said he knows it. */
     accepts: (key: string) => accepted.has(key),
-    /** The name is his own, or that of somebody he knows at another address. */
-    borrowed(name: string, key: string) {
-      const read = folded(name);
-      if (own.length > 1 && read === own && !mine(key)) return true;
-      const theirs = names.get(read);
-      return theirs !== undefined && !theirs.has(key);
+    /** The name is what he, or the app, is called. */
+    reserved: (keys: string[]) => sameName(keys, his),
+    /** The name of somebody he knows, but not at this address. */
+    elsewhere(keys: string[], address: string): string | null {
+      const person = keys.map((key) => named.get(key)).find((found) => found !== undefined);
+      return person && !person.addresses.has(address) ? person.name : null;
     },
   };
 }
 
 type Acquaintances = Awaited<ReturnType<typeof acquaintances>>;
 
-/** What a message's sender is to the owner: its marks, and the name it may go by. */
+/** A recipient as named, unless the name is an address or the owner's and theirs is not. */
+function addressee(person: Person, owner: Acquaintances): Person {
+  const { name, address } = person;
+  if (!name || !address || owner.mine(address)) return person;
+  const posing =
+    impersonationSigns({ from: { name, address } }).includes('name_address_mismatch') ||
+    owner.reserved(nameKeys(name));
+  return posing ? { name: null, address } : person;
+}
+
+/**
+ * What a message's sender is to the owner: its marks, and the name it may go by. A name is
+ * the sender's own claim. One that passes him off as somebody else never stands as his name.
+ */
 function judge(row: Row, owner: Acquaintances): { from: Person; marks: Marks } {
   const you = row.mine && row.verified;
   const address = row.from_addr;
@@ -158,12 +185,6 @@ function judge(row: Row, owner: Acquaintances): { from: Person; marks: Marks } {
     you || !address ? [] : impersonationSigns({ from: { address, ...(name && { name }) } });
   // A sender who passed the check: his word about an address he knows counts for its name.
   const accepted = row.verified && owner.accepts(key);
-  const claims =
-    !you &&
-    name !== null &&
-    !accepted &&
-    (signs.includes('name_address_mismatch') ||
-      (!(row.verified && owner.knows(key)) && owner.borrowed(name, key)));
   // A check that failed is not put right by knowing the address it claims.
   const failed =
     !you &&
@@ -179,14 +200,36 @@ function judge(row: Row, owner: Acquaintances): { from: Person; marks: Marks } {
       },
       address,
     );
+  // Claiming to be him, to our own receiver, which writes a verdict on all it takes in: a
+  // mail without one is a forgery or a fault. One imported is only unverified.
+  const forged = row.mine && !row.verified && !row.imported;
   const unusualAddress = signs.includes('lookalike_domain');
+
+  const keys = you || accepted || !name ? [] : nameKeys(name);
+  const posesAsAddress = !accepted && signs.includes('name_address_mismatch');
+  const posesAsOwner = owner.reserved(keys);
+  const posesAs = posesAsOwner || row.mine ? null : owner.elsewhere(keys, key);
+  // Under somebody's name from an address not his: perhaps his new one, if the check passed.
+  const doubtful = !row.verified || failed || unusualAddress;
+  const imitation =
+    posesAsAddress || (doubtful && (posesAs !== null || (posesAsOwner && !row.mine)));
+
+  const from: Person =
+    posesAsAddress || posesAsOwner || posesAs !== null
+      ? {
+          name: null,
+          address,
+          ...(imitation && name && { claimed: name }),
+          ...(!imitation && posesAs !== null && { notTheirs: posesAs }),
+        }
+      : { name, address, ...(row.verified && owner.knows(key) && { known: true as const }) };
   return {
-    from: claims ? { name: null, address, claimed: name } : { name, address },
+    from,
     marks: {
       you,
       unverified: !row.verified,
       // An unusual address is only unusual, until the check fails as well.
-      suspicious: claims || failed || (unusualAddress && !row.verified && !accepted),
+      suspicious: imitation || failed || forged || (unusualAddress && !row.verified && !accepted),
       unusualAddress,
       newInThread: row.newcomer,
       attention: row.derived === 'attention',
@@ -282,7 +325,13 @@ export async function unreadCounts(db: Db, ownerId: string) {
 }
 
 /** Who each message went to: so many of them named, the rest counted. */
-async function recipients(db: Db, ownerId: string, messageIds: string[], most: number) {
+async function recipients(
+  db: Db,
+  ownerId: string,
+  messageIds: string[],
+  most: number,
+  owner: Acquaintances,
+) {
   const { rows } = await sql<{
     message_id: string;
     role: ParticipantRole;
@@ -309,7 +358,7 @@ async function recipients(db: Db, ownerId: string, messageIds: string[], most: n
     };
     const totals = new Map<ParticipantRole, number>();
     for (const { role, name, address, total } of byMessage.get(messageId) ?? []) {
-      lists[role].push({ name, address });
+      lists[role].push(addressee({ name, address }, owner));
       totals.set(role, total);
     }
     let unlisted = 0;
@@ -373,6 +422,7 @@ export async function threadView(
     ownerId,
     page.map((row) => row.id),
     LISTED,
+    owner,
   );
   const oldest = page[0] as (typeof page)[number];
   return {
@@ -405,11 +455,11 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
   `.execute(db);
   const row = rows[0];
   if (!row) return null;
-  const of = await recipients(db, ownerId, [id], LISTED_ALONE);
   const owner = await acquaintances(db, ownerId);
+  const of = await recipients(db, ownerId, [id], LISTED_ALONE, owner);
   const attachments = await db
     .selectFrom('attachments')
-    .select(['id', 'filename', 'content_type', 'size', 'content_id', 'inline'])
+    .select(['id', 'filename', 'content_type', 'size', 'content_id', 'inline', 'placed'])
     .where('owner_id', '=', ownerId)
     .where('message_id', '=', id)
     .orderBy(sql`string_to_array(part_id, '.')::int[]`)
@@ -417,7 +467,7 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
   const { to, cc, bcc, replyTo, unlisted } = of(id);
   const { attachments: _, ...rest } = summary(row, owner, { to, cc, unlisted });
   // Those the HTML shows: the page loads them by itself. A file only attached is asked for.
-  const pictures = attachments.filter((a) => a.inline);
+  const pictures = attachments.filter((a) => a.placed);
   const view: Omit<MessageView, 'html' | 'linksOff' | 'tooComplex'> = {
     ...rest,
     threadId: row.thread_id,

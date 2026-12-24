@@ -12,8 +12,8 @@ import { isReplyOrForward } from '@jodmai/core/subject';
 import {
   adopts,
   answeredAmong,
-  isNewcomer,
   membersOf,
+  newcomers,
   receivedBefore,
   THREAD_LIMITS,
   type ThreadMail,
@@ -241,11 +241,15 @@ async function claimants(
 
 /** Whether a stranger started a thread: a reply without headers never joins one he did. */
 async function byStranger(context: Context, starter: Node): Promise<boolean> {
+  return isStranger(starter, await knownAmong(context, [starter.from]));
+}
+
+function isStranger(starter: Node, known: Set<string>): boolean {
   if (starter.own) return false;
   // A From line that failed the check says nothing about who it is.
   if (starter.failed) return true;
   if (starter.mine) return false;
-  return !(await knownAmong(context, [starter.from])).size;
+  return starter.from === null || !known.has(starter.from);
 }
 
 /**
@@ -350,13 +354,8 @@ async function parentOf(context: Context, mail: Node): Promise<Node | null> {
   }
   const subject = await bySubject(context, mail);
   if (subject) return subject;
-  // Nothing it could hang under was here when it came: the first to arrive after that is.
-  let first: Node | null = null;
-  for (const id of cites) {
-    const claimant = (await claimants(context, id, mail, 'after')).find((c) => adopts(c, mail));
-    if (claimant && (!first || receivedBefore(claimant, first))) first = claimant;
-  }
-  return first;
+  // Nothing it could hang under was here when it came: one that arrived after that may.
+  return lateParent(context, mail);
 }
 
 export async function newThread(
@@ -377,6 +376,78 @@ export async function newThread(
   return id;
 }
 
+/** The mail `mail` hangs under, and what that hangs under, as far as `up` allows. */
+function lineOf(thread: Map<string, Node>, mail: Node, up = (_below: Node, _above: Node) => true) {
+  const line = [mail];
+  for (let at = mail; line.length <= thread.size; ) {
+    const above = thread.get(at.parentId ?? '');
+    if (!above || !up(at, above)) break;
+    line.push(above);
+    at = above;
+  }
+  return line;
+}
+
+/**
+ * The parts of a thread that a mail received late has joined: what hangs together by mails
+ * that came in turn, each with the mail at its top first. `all` is in order of receipt.
+ */
+function sidesOf(all: Node[]): Node[][] {
+  const thread = new Map(all.map((mail) => [mail.id, mail]));
+  const inTurn = (below: Node, above: Node) => receivedBefore(above, below);
+  const sides = new Map<string, Node[]>();
+  for (const mail of all) {
+    const top = lineOf(thread, mail, inTurn).at(-1) as Node;
+    const side = sides.get(top.id) ?? [];
+    sides.set(top.id, side);
+    side.push(mail);
+  }
+  return [...sides.values()];
+}
+
+/** Whether a mail is new where it hangs, going by what it hangs under alone. */
+async function newWhereItHangs(context: Context, mail: Node): Promise<boolean> {
+  const thread = new Map((await inThread(context, mail.threadId)).map((m) => [m.id, m]));
+  const line = lineOf(thread, mail).toReversed();
+  const known = await knownAmong(
+    context,
+    line.map((m) => m.from),
+  );
+  return newcomers(line, line[0] as Node, [], (address) => known.has(address)).has(mail.key);
+}
+
+/**
+ * The first mail to arrive after `mail` that may take it under itself. None that would
+ * carry the owner's mail off: what he wrote stays where it was, so a mail that came after
+ * it takes nothing it hangs on. None that is itself new where it hangs: whoever takes no
+ * part brings nothing with him.
+ */
+async function lateParent(context: Context, mail: Node): Promise<Node | null> {
+  const cites = mail.cites.slice(0, THREAD_LIMITS.cites);
+  if (cites.length === 0) return null;
+  const thread = new Map((await inThread(context, mail.threadId)).map((m) => [m.id, m]));
+  const owners = [...branch(thread, mail.id)]
+    .map((id) => thread.get(id) as Node)
+    .filter((m) => m.own);
+  const carriesOff = (claimant: Node) =>
+    !claimant.own && owners.some((own) => receivedBefore(own, claimant));
+  let first: Node | null = null;
+  for (const id of cites) {
+    for (const claimant of await claimants(context, id, mail, 'after')) {
+      if (first && !receivedBefore(claimant, first)) break;
+      if (!adopts(claimant, mail) || carriesOff(claimant)) continue;
+      if (await newWhereItHangs(context, claimant)) continue;
+      // One that joins this mail's conversation by its subject hangs in it, not above it.
+      // Taken as the parent first, it would make the conversation a stranger's, and closed.
+      const joins = !claimant.parentId && (await bySubject(context, claimant));
+      if (joins && joins.threadId === mail.threadId) continue;
+      first = claimant;
+      break;
+    }
+  }
+  return first;
+}
+
 /** Works out again who takes part in a thread and who is new in it. */
 async function summarize(context: Context, threadId: string): Promise<Node[]> {
   const { trx, isOwner } = context;
@@ -388,9 +459,14 @@ async function summarize(context: Context, threadId: string): Promise<Node[]> {
     return all;
   }
   const members = membersOf(all, starter);
+  const known = await knownAmong(
+    context,
+    all.map((mail) => mail.from),
+  );
+  const marked = newcomers(all, starter, sidesOf(all), (address) => known.has(address));
   for (const newcomer of [true, false]) {
     const changed = all.filter(
-      (mail) => isNewcomer(mail, starter, members) === newcomer && mail.newcomer !== newcomer,
+      (mail) => marked.has(mail.key) === newcomer && mail.newcomer !== newcomer,
     );
     if (changed.length === 0) continue;
     await trx
@@ -403,11 +479,31 @@ async function summarize(context: Context, threadId: string): Promise<Node[]> {
       )
       .execute();
   }
-  const open = !(await byStranger(context, starter));
-  const stale = all.filter((mail) => mail.open !== open).map((mail) => mail.id);
-  if (stale.length > 0) {
-    await trx.updateTable('messages').set({ open }).where('id', 'in', stale).execute();
-    for (const mail of all) mail.open = open;
+  // Open: when it came, its conversation was not one a stranger started. A mail received later
+  // may hang it under a stranger's, but cannot hide it from a reply that came before that one.
+  const byId = new Map(all.map((mail) => [mail.id, mail]));
+  const wasOpen = (mail: Node) => {
+    let top = mail;
+    for (let steps = 0; steps < all.length; steps++) {
+      const up = byId.get(top.parentId ?? '');
+      if (!up || !receivedBefore(up, mail)) break;
+      top = up;
+    }
+    return !isStranger(top, known);
+  };
+  for (const open of [true, false]) {
+    const stale = all.filter((mail) => wasOpen(mail) === open && mail.open !== open);
+    if (stale.length === 0) continue;
+    await trx
+      .updateTable('messages')
+      .set({ open })
+      .where(
+        'id',
+        'in',
+        stale.map((mail) => mail.id),
+      )
+      .execute();
+    for (const mail of stale) mail.open = open;
   }
   const others = [starter.from ?? '', ...starter.recipients].filter((a) => a && !isOwner(a));
   await trx
@@ -649,6 +745,35 @@ async function dependents(context: Context, mail: Node, left: string): Promise<s
   ];
 }
 
+/**
+ * What the move or arrival of `id` has unsettled in its thread. A link made by a mail
+ * received later no longer holds where the owner's mail is now among what it carried off,
+ * or where what stands over the later mail changed so that it is new there; and what hangs
+ * nowhere, citing something that moved, may now find it fit to hang under.
+ */
+async function unsettled(context: Context, id: string): Promise<string[]> {
+  const mail = await find(context, id);
+  if (!mail) return [];
+  const thread = new Map((await inThread(context, mail.threadId)).map((m) => [m.id, m]));
+  const known = await knownAmong(
+    context,
+    [...thread.values()].map((m) => m.from),
+  );
+  const broken = (one: Node) => {
+    const above = thread.get(one.parentId ?? '');
+    if (!above || above.own || !receivedBefore(one, above)) return false;
+    const carried = [...branch(thread, one.id)].map((under) => thread.get(under) as Node);
+    if (carried.some((under) => under.own && receivedBefore(under, above))) return true;
+    const line = lineOf(thread, above).toReversed();
+    return newcomers(line, line[0] as Node, [], (address) => known.has(address)).has(above.key);
+  };
+  const links = [...thread.values()].filter(broken).map((one) => one.id);
+  // What cites the moved mail itself is asked anyway; this is for what hangs below it.
+  const below = [...branch(thread, id)].slice(1, THREAD_LIMITS.reconsidered);
+  for (const under of below) links.push(...(await citers(context, thread.get(under) as Node)));
+  return links;
+}
+
 /** Notes what a mail cites, to find it again from the other end. */
 async function noteCitations({ trx, ownerId }: Context, mail: Node): Promise<void> {
   if (mail.cites.length === 0) return;
@@ -692,7 +817,12 @@ export async function placeMail(trx: Db, ownerId: string, messageId: string): Pr
     const mail = await find(context, id);
     if (!mail) continue;
     const moved = await place(context, mail);
-    if (!moved && id !== messageId) continue;
+    // The new mail's arrival is followed up once, on the first look; after that only moves.
+    if (!moved && looked > 0) continue;
+    // What this move has unsettled is asked again before anything else.
+    for (const other of await unsettled(context, id)) {
+      if (!queue.includes(other)) queue.unshift(other);
+    }
     const next = await find(context, id);
     for (const other of next ? await dependents(context, next, mail.threadId) : []) {
       if (!queue.includes(other)) queue.push(other);

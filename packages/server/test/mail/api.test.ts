@@ -57,7 +57,8 @@ const subjects = async (folder: string) => (await list(folder)).map((item) => it
 beforeAll(async () => {
   server = await harness();
   browser = server.browser();
-  await browser.claim();
+  // Not "Ann": a sender called what the owner is called is shown by address.
+  await browser.claim('Arin Example');
   owner = (await server.db.selectFrom('users').select('id').executeTakeFirstOrThrow()).id;
   await browser.post('/api/addresses', { address: 'me@example.org' });
 });
@@ -253,6 +254,7 @@ describe('reading', () => {
         content_type: 'text/plain',
         size: 1,
         content_id: null,
+        placed: false,
         inline: false,
       })
       .returning('id')

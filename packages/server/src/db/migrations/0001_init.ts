@@ -174,7 +174,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       automated boolean not null default false,
       -- Its words could not be read: it shows what its headers say, and is there to download.
       unreadable boolean not null default false,
-      -- Its thread may be joined by a reply without headers: no stranger started it.
+      -- A reply without headers may join it: when it came, no stranger had started its thread.
       open boolean not null default false,
       -- The subject without reply and forward marks.
       topic text not null,
@@ -309,6 +309,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       content_type text not null,
       size bigint not null,
       content_id text,
+      placed boolean not null,
       inline boolean not null
     );
     create index attachments_message on attachments (message_id);

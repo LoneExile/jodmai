@@ -416,7 +416,8 @@ describe('forwarded messages', () => {
     ].join('\n');
     const mail = await parseMail(text(`Content-Type: message/rfc822\n\n${inner}\n`));
     expect(mail.text).toContain('forwarded words');
-    expect(mail.parts.map((p) => p.filename)).toEqual(['notes.txt']);
+    // And the mail itself is a file, though its words are read in the body.
+    expect(mail.parts.map((p) => p.filename)).toEqual(['notes.txt', 'message.eml']);
   });
 });
 
@@ -509,7 +510,8 @@ describe('what the review found', () => {
     const parts = Array.from({ length: 1900 }, (_, i) =>
       part(['Content-Type: image/png', `Content-ID: <p${i}@x.example>`], 'x'),
     ).join('\n');
-    const html = `<img src="cid:p7%40x.example">${'<p>filler</p>'.repeat(400_000)}`;
+    // Megabytes of body, and still one that would be shown.
+    const html = `<img src="cid:p7%40x.example"><p>${'filler '.repeat(700_000)}</p>`;
     const raw = text(
       `Content-Type: multipart/related; boundary="m"\n\n--m\nContent-Type: text/html\n\n${html}\n${parts}\n--m--\n`,
     );

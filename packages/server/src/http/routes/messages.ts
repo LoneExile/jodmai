@@ -1,4 +1,4 @@
-import type { MessageView } from '@jodmai/core/api';
+import { type MessageView, PICTURE_TYPES } from '@jodmai/core/api';
 import { type Context, Hono } from 'hono';
 import { sql } from 'kysely';
 import type { Deps } from '../../deps.ts';
@@ -9,7 +9,6 @@ import { isId } from '../params.ts';
 /** Nothing a message brings may run or be taken for a page of ours. */
 const DOWNLOAD_POLICY = "default-src 'none'; sandbox";
 /** Types a browser only ever draws; everything else is just bytes. */
-const PICTURE = /^image\/(png|jpeg|gif|webp|avif)$/;
 
 const encoded = (name: string) =>
   encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
@@ -75,13 +74,13 @@ export function messageRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
       pictures: number;
       bytes: number;
     }>`
-      select a.part_id, a.filename, m.blob, a.inline as picture,
+      select a.part_id, a.filename, m.blob, a.placed as picture,
           p.pictures, p.bytes
         from attachments a join messages m on m.id = a.message_id
         cross join lateral (
           select count(*)::int as pictures, coalesce(sum(size), 0)::float8 as bytes
             from attachments o
-            where o.message_id = a.message_id and o.inline
+            where o.message_id = a.message_id and o.placed
         ) p
         where a.id = ${id} and a.owner_id = ${c.get('user').id}
     `.execute(db);
@@ -95,7 +94,7 @@ export function messageRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
     const ascii = stored.filename.replace(/[^ -~]|["\\]/g, '_');
     return download(
       c,
-      PICTURE.test(part.contentType) ? part.contentType : 'application/octet-stream',
+      PICTURE_TYPES.test(part.contentType) ? part.contentType : 'application/octet-stream',
       `attachment; filename="${ascii}"; filename*=UTF-8''${encoded(stored.filename)}`,
       part.bytes,
     );

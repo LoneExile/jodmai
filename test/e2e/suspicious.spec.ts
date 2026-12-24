@@ -45,7 +45,8 @@ async function open(page: Page) {
         'Inbox/claim-text.eml': eml('Verify by text', `Verify your password at ${TARGET} now.`, {
           from,
         }),
-        'Inbox/stranger.eml': eml('Urgent', `<a href="${TARGET}">Pay the invoice</a>`, {
+        // Brought in from junk, where an import takes nothing on trust.
+        'Junk/stranger.eml': eml('Urgent', `<a href="${TARGET}">Pay the invoice</a>`, {
           type: 'text/html',
           from: 'Nok Example <nok@evil.example>',
         }),
@@ -128,7 +129,7 @@ test('a mail that becomes suspicious loses its links at once, though its body wa
   page,
 }) => {
   await open(page);
-  await page.goto('/inbox');
+  await page.goto('/junk');
   await read(page, 'Urgent');
   const link = page.locator('iframe').contentFrame().locator('a[href]');
   await expect(link).toHaveCount(1);
@@ -142,7 +143,8 @@ test('a mail that becomes suspicious loses its links at once, though its body wa
       }),
     }),
   );
-  await read(page, 'Verify by text');
+  await page.goto('/inbox');
+  await page.goto('/junk');
   await read(page, 'Urgent');
   await expect(page.getByRole('region', { name: 'Links switched off' })).toContainText(TARGET);
   await expect(link).toHaveCount(0);
@@ -183,4 +185,87 @@ test('a mail cannot draw outside its frame, nor hide where its links go', async 
     return [above?.tagName, beside?.tagName];
   });
   expect(covered).not.toContain('IFRAME');
+});
+
+/** Whether the end of an address is on screen, wherever it had to be cut. */
+const endShows = (element: Element) => {
+  const text = element.querySelector('bdi')?.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(text, text.length - 8);
+  range.setEnd(text, text.length);
+  const end = range.getBoundingClientRect();
+  const box = element.getBoundingClientRect();
+  return end.width > 0 && end.right <= box.right + 1 && end.left >= box.left - 1;
+};
+
+test('a name stands alone only for an address the owner knows', async ({ page }) => {
+  await open(page);
+  const elsewhere = 'noi.srisai.new.address@mailbox.somewhere-with-a-long-name.example';
+  jodmai(
+    'import',
+    mailbox({
+      'Sent/noi.eml': eml('Hi Noi', 'Hello.', {
+        from: 'Arin Example <me@example.org>',
+        to: 'Noi Srisai <noi@friends.example>',
+      }),
+      'Inbox/known.eml': eml('From Noi', 'Hi.', { from: 'Noi Srisai <noi@friends.example>' }),
+      'Inbox/newer.eml': eml('From a new one', 'Hi.', { from: `Noi Srisai <${elsewhere}>` }),
+      'Inbox/you.eml': eml('From you', 'Hi.', { from: 'You <you@stranger.example>' }),
+    }),
+  );
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/inbox');
+    const known = rows(page).filter({ hasText: 'From Noi' });
+    await expect(known).toContainText('Noi Srisai');
+    await expect(known).not.toContainText('noi@friends.example');
+
+    const newer = rows(page).filter({ hasText: 'From a new one' });
+    await expect(newer).toContainText('Not the address you know for Noi Srisai');
+    await expect(newer).toContainText(elsewhere);
+    const address = newer
+      .locator('span', { has: page.locator('bdi', { hasText: elsewhere }) })
+      .last();
+    expect(await address.evaluate(endShows)).toBe(true);
+
+    const you = rows(page).filter({ hasText: 'From you' });
+    await expect(you).toContainText('you@stranger.example');
+    await expect(you).not.toContainText(/\bYou\b/);
+
+    await read(page, 'From a new one');
+    const header = page.getByRole('main').locator('article header');
+    await expect(header).toContainText(elsewhere);
+    await expect(header).toContainText('Not the address you know for Noi Srisai');
+    await expect(page.getByRole('main').getByRole('note')).toHaveCount(0);
+  }
+});
+
+test('a file the body does not show is listed, and counted in its row', async ({ page }) => {
+  await open(page);
+  const pdf = Buffer.from('%PDF-1.4 form').toString('base64');
+  const body = [
+    '--x',
+    'Content-Type: text/html; charset=utf-8',
+    '',
+    '<p>The form.</p><object data="cid:form@x" type="application/pdf"></object>',
+    '--x',
+    'Content-Type: application/pdf',
+    'Content-Disposition: inline; filename="form.pdf"',
+    'Content-ID: <form@x>',
+    'Content-Transfer-Encoding: base64',
+    '',
+    pdf,
+    '--x--',
+  ].join('\r\n');
+  const message = eml('With a form', body).replace(
+    'Content-Type: text/plain; charset=utf-8',
+    'Content-Type: multipart/related; boundary=x',
+  );
+  jodmai('import', mailbox({ 'Inbox/form.eml': message }));
+  await page.goto('/inbox');
+  const row = rows(page).filter({ hasText: 'With a form' });
+  await expect(row.getByLabel('Files').locator('..')).toHaveText('1');
+  await read(page, 'With a form');
+  const files = page.getByRole('region', { name: 'Files' });
+  await expect(files.getByRole('link', { name: /form\.pdf/ })).toBeVisible();
 });

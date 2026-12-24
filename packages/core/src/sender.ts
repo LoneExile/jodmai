@@ -50,10 +50,70 @@ const USUAL_ENDINGS = new Set(
 /** The mailbox an address names. */
 const mailbox = (address: string) => untagged(addressKey(address));
 
+/** What a reader never sees: it tells no two names apart and hides no address. */
+const UNSEEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/gu;
+const DECORATION = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}]|\u20e3/gu;
+/** Accents on letters that carry them as ornament; in Thai the marks are part of the word. */
+const ACCENTS = /([\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{Mn}+/gu;
+/** Letters and digits that read as a Latin letter, by the letter they pass for. */
+const READS_AS: Record<string, string> = {
+  a: '\u0430\u03b1',
+  b: '\u0432\u044c\u03b2',
+  c: '\u0441\u03f2',
+  d: '\u0501',
+  e: '\u0435\u0454\u03b5',
+  h: '\u043d\u04bb\u0570',
+  j: '\u0458\u03f3',
+  k: '\u043a\u03ba',
+  l: 'i1\u0456\u0131\u03b9\u04cf',
+  m: '\u043c',
+  n: '\u0578',
+  o: '0\u043e\u03bf\u0585',
+  p: '\u0440\u03c1',
+  q: '\u051b',
+  s: '\u0455',
+  t: '\u0442\u03c4',
+  u: '\u03c5\u057d',
+  v: '\u03bd\u0475',
+  w: '\u051d',
+  x: '\u0445\u03c7',
+  y: '\u0443\u04af',
+};
+const LOOKS_LIKE = new Map(
+  Object.entries(READS_AS).flatMap(([letter, others]) =>
+    Array.from(others, (other) => [other, letter] as const),
+  ),
+);
+
+/**
+ * A name as it reads: in one case, without what is unseen or only ornament, look-alike
+ * letters as the letters they pass for. Given closed up, as written and with its words in
+ * order, so that a name turned round is still that name.
+ */
+export function nameKeys(name: string): string[] {
+  const words = Array.from(
+    name
+      .normalize('NFKD')
+      .replace(UNSEEN, '')
+      .replace(DECORATION, ' ')
+      .replace(ACCENTS, '$1')
+      .toUpperCase()
+      .toLowerCase()
+      .replace(ACCENTS, '$1'),
+    (letter) => LOOKS_LIKE.get(letter) ?? letter,
+  )
+    .join('')
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .filter(Boolean);
+  return words.length === 0 ? [] : [words.join(''), words.toSorted().join('')];
+}
+
+export const sameName = (a: string[], b: string[]) => a.some((key) => b.includes(key));
+
 function namesAnotherAddress(name: string, address: string): boolean {
   const own = mailbox(address);
   // A full-width @ reads as one, and so does an ideographic full stop.
-  const plain = name.normalize('NFKC').replaceAll('\u3002', '.');
+  const plain = name.normalize('NFKC').replace(UNSEEN, '').replaceAll('\u3002', '.');
   const apart = /\s@\s/.test(plain);
   return (
     plain

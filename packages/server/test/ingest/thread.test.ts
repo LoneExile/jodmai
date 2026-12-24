@@ -64,7 +64,8 @@ describe('who takes part', () => {
       mail('cy', 1, cy, [me], re('ann')),
       mail('mine', 2, me, [cy], { ...re('cy'), ...own }),
     ];
-    expect(await view(answered)).toEqual({ threads: ['ann cy mine'], new: [] });
+    // Ann is somebody the owner knows: a stranger whose mail a friend answers past her is new.
+    expect(await view(answered, [ann])).toEqual({ threads: ['ann cy mine'], new: [] });
   });
 
   it('does not call a mail new because its reply came first', async () => {
@@ -189,7 +190,8 @@ describe('a mail that arrives after its replies', () => {
       return mail(key, at, ann, [me], n ? re(`p${n - 1}`) : {});
     });
     expect((await threads(chain)).map((thread) => thread.split(' ').length)).toEqual([25]);
-  });
+    // Fifty placements one by one: close to the usual limit when the whole suite runs.
+  }, 30_000);
 
   it('survives mails that cite each other', async () => {
     const loop = [mail('a', 0, ann, [me], re('b')), mail('b', 1, bo, [me, ann], re('a'))];
@@ -278,6 +280,39 @@ describe('any order of indexing', () => {
       });
     });
   };
+
+  // Found by running the sets below by the thousand: two mails kept each other queued until the
+  // limit was spent, and `m8` was never looked at again.
+  it('follows a new mail up once, so that the mails after it are still reached', async () => {
+    const mails = [
+      mail('m2', 7, bo, [me, bo, cy, dee], { subject: 'Re: Trip' }),
+      mail('m8', 35, dee, [bo, cy], { cites: ['m11@id'] }),
+      mail('m0', 10, dee, [bo], { cites: ['shared@id'], subject: 'Re: Trip' }),
+      mail('m4', 26, cy, [me, dee], { cites: ['m1@id'], subject: '', failed: true }),
+      mail('m7', 39, bo, [ann], { cites: ['gone@id'], subject: '' }),
+      mail('m3', 9, ann, [], { subject: 'Re: Lunch' }),
+      mail('m10', 31, dee, [me], { cites: ['shared@id'] }),
+      mail('m6', 25, cy, [], { subject: 'Re: Lunch' }),
+      mail('m5', 0, bo, [cy], { cites: ['m4@id'], subject: '' }),
+      mail('m12', 30, me, [bo, cy], { cites: ['gone@id'], own: true }),
+      mail('m9', 11, dee, [ann, bo], { cites: ['m4@id'] }),
+      mail('m1', 20, cy, [cy], { cites: ['m11@id'] }),
+      mail('m11', 11, ann, [bo, cy], { cites: ['m4@id'] }),
+    ];
+    const inTime = mails.toSorted((a, b) => a.day - b.day || (a.key < b.key ? -1 : 1));
+    expect(await run(mails)).toEqual(await run(inTime));
+  });
+
+  // The owner's reply came before the stranger's mail that claims what his friend's mail cites.
+  it('finds what a reply without headers answers, though a later mail has since taken it in', async () => {
+    const question = mail('m1', 16, bo, [dee], { cites: ['shared@id'] });
+    const claim = { cites: ['gone@id'], id: 'shared@id' };
+    const answer = mail('m2', 25, me, [bo], { ...claim, subject: 'Re: Lunch', own: true });
+    const stranger = mail('m3', 28, dee, [bo], { ...claim, subject: 'Re: Trip' });
+    const result = await run([question, stranger, answer]);
+    expect(result.threads).toEqual(['m1 m2', 'm3']);
+    expect(await run([question, answer, stranger])).toEqual(result);
+  });
 
   it('gives the same conversations and marks', async () => {
     for (let round = 0; round < 60; round++) {

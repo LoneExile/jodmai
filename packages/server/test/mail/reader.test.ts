@@ -8,8 +8,10 @@ const corpus = (name: string) =>
   new Uint8Array(readFileSync(new URL(`../../../../test/corpus/${name}`, import.meta.url)));
 const text = (source: string) => new TextEncoder().encode(source);
 
-/** About a second of work and tens of megabytes of text. */
-const heavy = text(`Subject: big\r\n\r\n${'some words on a line\r\n'.repeat(1_000_000)}`);
+const big = (lines: number) =>
+  text(`Subject: big\r\n\r\n${'some words on a line\r\n'.repeat(lines)}`);
+/** Over half a second of work and tens of megabytes of text. */
+const heavy = big(1_000_000);
 
 let reader: MailReader | undefined;
 const open = (options?: Parameters<typeof createMailReader>[0]) => {
@@ -57,8 +59,9 @@ describe('reading mail in a thread of its own', () => {
   });
 
   it('gives up on a message at the deadline, and reads the next one', async () => {
-    const { parse } = open({ deadlineMs: 150 });
-    await expect(parse(heavy)).rejects.toThrow(MailTooComplex);
+    // Room for a new thread to start on a busy machine, and less than the work takes.
+    const { parse } = open({ deadlineMs: 700 });
+    await expect(parse(big(2_000_000))).rejects.toThrow(MailTooComplex);
     expect((await parse(corpus('plain.eml'))).subject).toBe('Lunch on Friday');
   });
 

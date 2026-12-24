@@ -8,15 +8,23 @@ import { htmlToText } from '@jodmai/core/html-text';
 import { splitMbox } from '@jodmai/core/mbox';
 import { parseMail, readParts } from '@jodmai/core/mime';
 import { splitText, visibleText } from '@jodmai/core/quote';
-import { hasFailed, impersonationSigns, isAuthentic, senderCategory } from '@jodmai/core/sender';
+import {
+  hasFailed,
+  impersonationSigns,
+  isAuthentic,
+  nameKeys,
+  senderCategory,
+} from '@jodmai/core/sender';
 import { normalizeSubject } from '@jodmai/core/subject';
-import { adopts, answeredAmong, membersOf, type ThreadMail } from '@jodmai/core/thread';
+import { adopts, answeredAmong, membersOf, newcomers, type ThreadMail } from '@jodmai/core/thread';
 import { describe, expect, it } from 'vitest';
 
 /** Characters and short sequences that steer parsers, alone and as openers without an end. */
 const FRAGMENTS = [
   ...[' ', '.', ',', ';', ':', '=', '<', '>', '"', "'", '\\', '(', ')', '[', ']', '@', '-', '_'],
   ...['*', '&', '#', '%', '/', '!', '|', '?', '\t', 'a', 'é', 'ก', '\u202e', '\u200b', '\0'],
+  // Marks without end on one letter, and what hides between letters.
+  ...['\u0301', '\u0e48', '\u034f', '🌸'],
   ...['. ', 'a ', 'a.', '--', '\r', '\n', '\r\n\r\n', '&#', '&amp', '=?', '?=', '=2E', 'x='],
   ...['=?utf-8?q?a?= ', '=?utf-8?b?', 'a@', '@ก.', 'xn--', '<a@b>', '<a@b> ', '; a=', ';name="'],
   ...['filename*0=', ';filename*0*=', ' (', '"\\', '<a>', '<i>a</i> ', '<1', '<!--', '<br>'],
@@ -132,6 +140,7 @@ const ENTRIES: Record<string, Entry> = {
     run: (html: string) => defuse(html),
   },
   addressKey: { build: (filler) => `a${filler}z`, run: (text: string) => addressKey(text) },
+  nameKeys: { build: (filler) => `a${filler}z`, run: (name: string) => nameKeys(name) },
   'addressKey of a domain': {
     build: (filler) => `a@${filler}z`,
     run: (text: string) => addressKey(text),
@@ -177,6 +186,21 @@ const ENTRIES: Record<string, Entry> = {
         key: String(i),
       })),
     run: (mails: ThreadMail[]) => membersOf(mails, mails[0] as ThreadMail),
+  },
+  // And every mail on a side of its own.
+  newcomers: {
+    build: (filler) =>
+      Array.from({ length: Math.ceil(filler.length / 16) }, (_, i) => ({
+        ...threadMail(`p${i}@x.example`, [`p${i + 1}@x.example`]),
+        key: String(i),
+      })),
+    run: (mails: ThreadMail[]) =>
+      newcomers(
+        mails,
+        mails[0] as ThreadMail,
+        mails.map((mail) => [mail]),
+        () => false,
+      ),
   },
   'answeredAmong and adopts': {
     build: (filler) => threadMail(`a${filler}z@b.example`, filler.split('')),

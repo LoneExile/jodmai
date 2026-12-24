@@ -131,7 +131,8 @@ export function answeredAmong<T extends ThreadMail>(
  * Whether a claimant received after `mail` may take it under itself: only one that `mail`
  * was written to, so that a stranger claiming a cited id gathers nothing, or one from the
  * sender of `mail` itself, who gathers only his own. Between two of the owner's own mails
- * there is nothing to prove.
+ * there is nothing to prove. The caller still has to ask what would come along with it, and
+ * whether the claimant is itself new where it hangs.
  */
 export function adopts(claimant: ThreadMail, mail: ThreadMail): boolean {
   return (
@@ -146,10 +147,17 @@ export function adopts(claimant: ThreadMail, mail: ThreadMail): boolean {
   );
 }
 
-/** Who takes part: the starter, whom the owner wrote to, and whom a member's mail addressed. */
-export function membersOf(mails: ThreadMail[], starter: ThreadMail): Set<string> {
+/**
+ * Who takes part: the starter, whom the owner wrote to, and whom a member's mail addressed.
+ * `first` stands in for the starter where he does not count (see `newcomers`).
+ */
+export function membersOf(
+  mails: ThreadMail[],
+  starter: ThreadMail,
+  first: (string | null)[] = [starter.from],
+): Set<string> {
   const sent = new Map<string, ThreadMail[]>();
-  const waiting = starter.from === null ? [] : [starter.from];
+  const waiting = first.filter((address) => address !== null);
   for (const mail of mails) {
     if (mail.own) for (const to of mail.recipients) waiting.push(to);
     if (mail.from === null) continue;
@@ -174,10 +182,63 @@ export const addsMembers = (mail: ThreadMail, members: Set<string>): boolean =>
   mail.recipients.some((to) => !members.has(to));
 
 /**
- * Whether a mail is shown as new in its conversation. The starter never is, nor is the
- * owner's own mail, nor a genuine one from an address of the owner's.
+ * The mails of a conversation that are shown as new in it: those of whoever takes no part.
+ * The starter takes part by starting, unless he is a stranger and somebody the owner knows
+ * is heard in what he started without a word of it being for him. Then only the word of the
+ * owner, or of somebody he knows who takes part, brings the starter in; of those he
+ * addressed himself, only the ones the owner knows stay.
  */
-export function isNewcomer(mail: ThreadMail, starter: ThreadMail, members: Set<string>): boolean {
-  if (mail.own || mail.key === starter.key) return false;
-  return mail.failed || !(mail.mine || (mail.from !== null && members.has(mail.from)));
+function outsiders<T extends ThreadMail>(
+  mails: T[],
+  starter: T,
+  knows: (address: string) => boolean,
+): T[] {
+  const byStarting = membersOf(mails, starter);
+  const from = starter.from;
+  const stranger = !starter.own && !starter.mine && from !== null && !knows(from);
+  const counts =
+    !stranger ||
+    !mails.some((m) => bringsIn(m) && m.from !== null && m.from !== from && knows(m.from)) ||
+    mails.some(
+      (m) =>
+        m.recipients.includes(from) &&
+        (m.own || (bringsIn(m) && m.from !== null && knows(m.from) && byStarting.has(m.from))),
+    );
+  const members = counts
+    ? byStarting
+    : membersOf(
+        mails,
+        starter,
+        [...byStarting].filter((address) => address !== from && knows(address)),
+      );
+  return mails.filter((mail) => {
+    if (mail.own || (counts && mail.key === starter.key)) return false;
+    return mail.failed || !(mail.mine || (mail.from !== null && members.has(mail.from)));
+  });
+}
+
+/**
+ * The keys of the mails shown as new. `sides` are the parts of the conversation that a mail
+ * received late has joined, each with the mail at its top first: who was new on either side
+ * stays new until the owner has written to him here.
+ */
+export function newcomers<T extends ThreadMail>(
+  mails: T[],
+  starter: T,
+  sides: T[][],
+  knows: (address: string) => boolean,
+): Set<string> {
+  const marked = new Set(outsiders(mails, starter, knows).map((mail) => mail.key));
+  if (sides.length < 2) return marked;
+  const written = new Set(mails.filter((mail) => mail.own).flatMap((mail) => mail.recipients));
+  const stays = new Set(
+    sides
+      .flatMap((side) => outsiders(side, side[0] as T, knows))
+      .flatMap((mail) => (mail.from !== null && !written.has(mail.from) ? [mail.from] : [])),
+  );
+  for (const mail of mails) {
+    const theirs = !mail.own && !mail.mine && mail.from !== null && stays.has(mail.from);
+    if (theirs) marked.add(mail.key);
+  }
+  return marked;
 }

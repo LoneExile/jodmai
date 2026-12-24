@@ -167,6 +167,7 @@ export async function prepare(
     content_type: cut(part.contentType, MAX_NAME),
     size: part.size,
     content_id: optional(part.contentId, MAX_ID),
+    placed: part.placed,
     inline: part.inline,
   }));
   return { message, participants: participants(mail), attachments };
