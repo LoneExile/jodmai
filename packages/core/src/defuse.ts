@@ -110,9 +110,11 @@ export function defuse(html: string): Defused {
       else node.attrs.push({ name: 'class', value: 'jm-off' });
     }
   }
-  for (const node of gone) {
-    const parent = 'parentNode' in node ? node.parentNode : null;
-    if (parent) parent.childNodes.splice(parent.childNodes.indexOf(node as never), 1);
+  // Each parent's list is made again once: taking nodes out one by one would search it each time.
+  const removed = new Set<Node>(gone);
+  const parents = new Set(gone.flatMap((node) => ('parentNode' in node ? [node.parentNode] : [])));
+  for (const parent of parents) {
+    if (parent) parent.childNodes = parent.childNodes.filter((child) => !removed.has(child));
   }
   return {
     html: serialize(document),

@@ -175,6 +175,13 @@ describe('headers', () => {
     expect(mail.references).toEqual(['loop-b@mail.example', 'loop-a@mail.example']);
   });
 
+  it('reads an id that is cited over and over once', async () => {
+    const mail = await parseMail(
+      text('References: <a@x.example> <b@x.example> <a@x.example> <a@x.example>\r\n\r\nbody'),
+    );
+    expect(mail.references).toEqual(['a@x.example', 'b@x.example']);
+  });
+
   it('takes the first Message-ID and accepts none', async () => {
     expect((await parse('duplicate-message-id.eml')).messageId).toBe('plain@mail.example');
     expect((await parse('missing-message-id.eml')).messageId).toBeNull();

@@ -192,7 +192,8 @@ function messageIds(value: string | undefined): string[] {
   if (!value) return [];
   let ids = [...value.matchAll(/<([^<>\s]+)>/g)].map((match) => match[1] as string);
   if (ids.length === 0 && /^[^<>\s]+$/.test(value.trim())) ids = [value.trim()];
-  ids = ids.map(visible).filter(Boolean);
+  // Each once: a header may repeat one a thousand times.
+  ids = [...new Set(ids.map(visible).filter(Boolean))];
   // The first id names the thread's root; the newest ones name what is answered.
   return ids.length > MAX_IDS ? [ids[0] as string, ...ids.slice(1 - MAX_IDS)] : ids;
 }

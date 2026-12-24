@@ -62,4 +62,12 @@ describe('defuse', () => {
     defuse('<b><a href=x>'.repeat(20_000));
     expect(performance.now() - started).toBeLessThan(2000);
   });
+
+  // Removed one at a time, each from a list of all its siblings, these would take the square.
+  it('takes out hundreds of thousands of comments in one pass', () => {
+    const started = performance.now();
+    const { html } = defuse(`<p>words</p>${'<!---->'.repeat(200_000)}`);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(html).toBe('<html><head></head><body><p>words</p></body></html>');
+  });
 });
