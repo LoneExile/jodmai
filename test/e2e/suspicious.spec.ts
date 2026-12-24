@@ -8,7 +8,10 @@ const CLAIMED = 'support@arin.example';
 const REAL = 'security@arin-example.verify-login.example';
 const from = `"${CLAIMED}" <${REAL}>`;
 
-const HTML = `<p>Please <a href="${TARGET}">Verify my password</a> now.</p>
+/** A sender's try at making a switched-off link look live again. */
+const LIVE =
+  'color:#0645ad!important;-webkit-text-fill-color:#0645ad!important;text-decoration:underline!important;cursor:pointer!important;background:#0645ad!important';
+const HTML = `<style>.jm-off{${LIVE}}</style><p>Please <a style="${LIVE}" href="${TARGET}">Verify my password</a> now.</p>
 <p><a href="mailto:someone@evil.example">Write to us</a></p>
 <map name="m"><area href="${TARGET}" shape="rect" coords="0,0,9,9"></map>
 <form action="${TARGET}"><input type="submit" value="Go"></form>
@@ -106,6 +109,10 @@ for (const [width, device] of [
         const frame = main.locator('iframe').contentFrame();
         const words = frame.getByText('Verify my password');
         await expect(words).toHaveCSS('text-decoration-line', 'line-through');
+        await expect(words).toHaveCSS('color', 'rgb(91, 98, 112)');
+        await expect(words).toHaveCSS('-webkit-text-fill-color', 'rgb(91, 98, 112)');
+        await expect(words).toHaveCSS('cursor', 'default');
+        await expect(words).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(
           frame.locator('a, area[href], form, [href], [action], [formaction]'),
         ).toHaveCount(0);

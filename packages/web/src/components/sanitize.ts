@@ -183,9 +183,10 @@ type Spent = {
 };
 
 /** Properties that paint, and the values with which they paint nothing of their own. */
-const PAINTS = /color|^background-image$|shadow$|^fill$|^stroke$/;
+const PAINTS =
+  /color|^background-image$|^border-image-source$|^mix-blend-mode$|shadow$|^fill$|^stroke$/;
 const UNPAINTED = new Set(
-  'initial inherit unset revert revert-layer currentcolor transparent none auto'.split(' '),
+  'initial inherit unset revert revert-layer currentcolor transparent none auto normal'.split(' '),
 );
 /** The same said in attributes. (A `background` picture is taken out altogether.) */
 const PAINTED = '[bgcolor], [color], body[text], body[link], body[vlink], body[alink]';
@@ -213,7 +214,10 @@ function quiet(style: CSSStyleDeclaration, spent: Spent): string {
       if (REMOTE_IN_CSS.test(value)) spent.blocked++;
       continue;
     }
-    if (PAINTS.test(property) && !UNPAINTED.has(value)) spent.coloured = true;
+    // `all` puts back the browser's own colours, black text among them.
+    if (property === 'all' || (PAINTS.test(property) && !UNPAINTED.has(value))) {
+      spent.coloured = true;
+    }
     const important = style.getPropertyPriority(property) ? ' !important' : '';
     kept.push(`${property}: ${value}${important};`);
   }
@@ -396,6 +400,8 @@ export function sanitizeMailHtml(
     FORBID_ATTR: DROPPED_ATTRIBUTES,
     ALLOW_DATA_ATTR: false,
   }) as HTMLElement;
+  // What is switched off is styled by the app alone, so that it cannot be made to look live.
+  for (const off of root.querySelectorAll('.jm-off, .jm-off *')) off.removeAttribute('style');
   const { sheet, blocked, tooCostly, coloured: styled } = styles(root);
   if (tooCostly) return { html: '', tooCostly, blockedRemote: 0, coloured: true, elsewhere: [] };
   const coloured = styled || root.querySelector(PAINTED) !== null;

@@ -22,6 +22,11 @@ const COLOURED: Record<string, string> = {
   'colour of a font.': '<p><font color="red">red words</font> and others</p>',
   'colour as a gradient.':
     '<div style="background-image:linear-gradient(#fff,#eee)"><p>words</p></div>',
+  // These two put back black words, or paint a box, without naming any colour.
+  'colour put back by all.': '<div style="all:initial">words</div>',
+  'colour as a border picture.':
+    '<p style="border-style:solid;border-image:linear-gradient(#eceef3,#eceef3) fill 1">words</p>',
+  'colour by blending.': '<p style="mix-blend-mode:multiply">words</p>',
   // Its own dark rules would put light words on the app's white.
   'colour with dark rules.':
     '<style>p{color:#222}@media (prefers-color-scheme: dark){p{color:#fff}}</style><p>words</p>',

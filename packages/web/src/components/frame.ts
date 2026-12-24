@@ -20,16 +20,21 @@ const policy = (origin: string) =>
     "base-uri 'none'",
   ].join('; ');
 
-// The mail's own styles come after these and win, but for what is switched off.
+// The mail's own styles come after these and win, but for what is in the layer.
 const BASE = `
   html, body { margin: 0; padding: 0; height: auto !important; background: #fff; color: #14171f; }
   body { font: 15px/26px "IBM Plex Sans Thai Looped", "Anuphan", system-ui, sans-serif; }
   img { max-width: 100%; height: auto; }
   a { color: #2347b8; }
-  .jm-off, .jm-off * { color: #5b6270 !important; text-decoration: line-through !important;
-    cursor: default !important; }
   /* In a layer, so that none of the mail's own \`!important\` rules wins. */
   @layer jm {
+    /* What is switched off looks it. */
+    .jm-off, .jm-off * { color: #5b6270 !important;
+      -webkit-text-fill-color: currentcolor !important; -webkit-text-stroke: 0 !important;
+      text-decoration: line-through !important; text-shadow: none !important;
+      background: none !important; mix-blend-mode: normal !important;
+      cursor: default !important; }
+    .jm-off img { filter: grayscale(1) !important; opacity: 0.5 !important; }
     wbr { display: inline !important; }
     /* A layout wider than the screen lets go of its widths (\`jm-fit\`), and if that is not
        enough, of what keeps its lines whole (\`jm-wrap\`). */
@@ -57,7 +62,9 @@ const THEMED = `
     :root { color-scheme: dark; }
     html, body { background: #1d2027; color: #eceef3; }
     a { color: #93aeff; }
-    .jm-off, .jm-off * { color: #a8afbd !important; }
+    @layer jm {
+      .jm-off, .jm-off * { color: #a8afbd !important; }
+    }
   }
 `;
 
