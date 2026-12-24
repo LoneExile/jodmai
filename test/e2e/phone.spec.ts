@@ -56,13 +56,19 @@ const faults = ([name, smallest]: readonly [string, number]) => {
         found.push(`${where} <${element.localName}> is too low for its words`);
       }
     }
-    // Words past the edge are cut off where nothing scrolls to them.
+    // Words past the edge are cut off where nothing scrolls to them. Word by word: a space
+    // at the end of a line hangs past it unseen, by as much as the machine's font is wide.
     const walker = page.createTreeWalker(page.body, NodeFilter.SHOW_TEXT);
     const range = page.createRange();
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (!node.textContent?.trim()) continue;
-      range.selectNodeContents(node);
-      const over = Math.round(range.getBoundingClientRect().right - root.clientWidth);
+      const over = Math.max(
+        0,
+        ...Array.from(node.textContent?.matchAll(/\S+/g) ?? [], (word) => {
+          range.setStart(node, word.index);
+          range.setEnd(node, word.index + word[0].length);
+          return Math.round(range.getBoundingClientRect().right - root.clientWidth);
+        }),
+      );
       if (over > 1) {
         found.push(`${where} words reach ${over}px past the edge`);
         break;
