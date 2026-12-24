@@ -28,6 +28,12 @@ describe('isAuthentic and hasFailed', () => {
     expect(hasFailed(verdicts(), from)).toBe(false);
   });
 
+  it('does not count a domain that only ends alike', () => {
+    const passed = verdicts({ spf: 'pass', spfDomain: 'badlunch.example' });
+    expect(isAuthentic(passed, 'ann@lunch.example')).toBe(false);
+    expect(hasFailed(passed, 'ann@lunch.example')).toBe(false);
+  });
+
   it.each([
     ['DMARC passed', { dmarc: 'pass' }, true, false],
     [
@@ -50,7 +56,6 @@ describe('isAuthentic and hasFailed', () => {
       false,
     ],
     ['a parent of the From domain', { dkim: 'pass', dkimDomains: ['com'] }, false, false],
-    ['a domain that only ends alike', { spf: 'pass', spfDomain: 'badexample.com' }, false, false],
     [
       'DMARC failed despite a signature',
       { dmarc: 'fail', dkim: 'pass', dkimDomains: ['example.com'] },
