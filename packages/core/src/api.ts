@@ -4,6 +4,31 @@ import type { Verdict } from './types.ts';
 /** Pictures a reader sees in place; anything else is a file whatever refers to it. */
 export const PICTURE_TYPES = /^image\/(png|jpeg|gif|webp|avif)$/;
 
+/**
+ * Which part an `<img src="cid:…">` shows: one for each reference, chosen the same way where
+ * files are counted and where the page shows the picture.
+ */
+export function pictureLookup<T extends { contentId: string | null; contentType: string }>(
+  parts: readonly T[],
+): (source: string) => T | undefined {
+  const byId = new Map<string, T>();
+  for (const part of parts) {
+    const { contentId: id, contentType: type } = part;
+    if (id !== null && PICTURE_TYPES.test(type) && !byId.has(id)) byId.set(id, part);
+  }
+  return (source) => {
+    const written = /^\s*cid:/i.test(source) ? source.trim().slice(4) : '';
+    const found = byId.get(written);
+    if (found || !written.includes('%')) return found;
+    try {
+      return byId.get(decodeURIComponent(written));
+    } catch {
+      // Not percent encoding after all: the reference stays as written.
+      return undefined;
+    }
+  };
+}
+
 export const FOLDERS = ['inbox', 'starred', 'sent', 'archive', 'updates', 'junk', 'trash'] as const;
 export type Folder = (typeof FOLDERS)[number];
 
@@ -79,7 +104,8 @@ export type Attachment = {
   contentType: string;
   size: number;
   contentId: string | null;
-  inline: boolean;
+  /** The body shows it as a picture: listed apart, and not counted in a list row. */
+  inBody: boolean;
 };
 
 export type MessageView = Omit<Summary, 'attachments'> & {

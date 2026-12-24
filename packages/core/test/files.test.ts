@@ -1,8 +1,9 @@
 /**
- * Nothing a mail carries is nowhere: every part is read in the body or listed as a file.
- * A file leaves the list only when it is a picture the body shows.
+ * Every part a mail carries is listed as a file. Those its body shows as pictures are listed
+ * apart: each is still there to take, and no guess at what can be seen takes one away.
  */
-import { PICTURE_TYPES } from '@jodmai/core/api';
+import { readdirSync, readFileSync } from 'node:fs';
+import { PICTURE_TYPES, pictureLookup } from '@jodmai/core/api';
 import { parseMail, readParts } from '@jodmai/core/mime';
 import { describe, expect, it } from 'vitest';
 
@@ -53,12 +54,12 @@ const file = (
 const text = (words: string) => leaf('text/plain; charset=utf-8', words);
 const html = (body: string) => leaf('text/html; charset=utf-8', body);
 
-/** The names in the file list, and those of the pictures left to the body. */
+/** The names listed as files, and those listed apart as pictures of the body. */
 async function lists(root: Part) {
   const { parts } = await parseMail(mail(root));
   return {
-    files: parts.filter((p) => !p.inline).map((p) => p.filename),
-    body: parts.filter((p) => p.inline).map((p) => p.filename),
+    files: parts.filter((p) => !p.placed).map((p) => p.filename),
+    body: parts.filter((p) => p.placed).map((p) => p.filename),
   };
 }
 
@@ -180,24 +181,39 @@ describe('the files of mail as programs write it', () => {
   });
 
   it.each([
-    ['not to be shown', 'style="display:none"'],
-    ['inside something not to be shown', 'x'],
-    ['of no size', 'width="0" height="0"'],
-    ['of one dot', 'width="1" height="1"'],
-    ['see-through', 'style="opacity: 0"'],
-    ['pushed off the page', 'style="position:absolute;left:-9999px"'],
-    ['spelled with escapes', 'style="displ\\61y:none"'],
-  ])('lists a picture that is %s', async (_how, attributes) => {
-    const image =
-      attributes === 'x'
-        ? '<div hidden><img src="cid:p@x"></div>'
-        : `<img src="cid:p@x" ${attributes}>`;
+    ['declared as an attachment', 'attachment', ''],
+    ['that a style hides', 'inline', ' style="display:none"'],
+    ['of one dot', 'inline', ' width="1" height="1"'],
+  ])('lists apart, and never drops, a picture the body refers to %s', async (_how, how, more) => {
     const root = multi(
       'related',
-      html(`<p>words</p>${image}`),
-      file('image/png', 'p', { name: 'p.png', cid: 'p@x', disposition: 'inline' }),
+      html(`<p>words</p><div hidden><img src="cid:p@x"${more}></div>`),
+      file('image/png', 'p', { name: 'p.png', cid: 'p@x', disposition: how }),
     );
-    expect((await lists(root)).files).toEqual(['p.png']);
+    expect(await lists(root)).toEqual({ files: [], body: ['p.png'] });
+  });
+
+  it('lists both of two parts under one Content-ID, the one the body shows apart', async () => {
+    const twin = (name: string) =>
+      file('image/png', name, { name: `${name}.png`, cid: 'p@x', disposition: 'inline' });
+    const root = multi('related', html('<img src="cid:p@x">'), twin('first'), twin('second'));
+    expect(await lists(root)).toEqual({ files: ['second.png'], body: ['first.png'] });
+  });
+
+  it('finds a picture named with escapes, as the page does', async () => {
+    const root = multi(
+      'related',
+      html('<img src="cid:a%24b%40x">'),
+      file('image/png', 'p', { name: 'p.png', cid: 'a$b@x', disposition: 'inline' }),
+    );
+    expect((await lists(root)).body).toEqual(['p.png']);
+    const { parts } = await parseMail(mail(root));
+    for (const written of ['cid:a%24b%40x', ' CID:a$b@x ']) {
+      expect(pictureLookup(parts)(written)?.filename, written).toBe('p.png');
+    }
+    for (const other of ['a$b@x', 'cid:%', 'cid:', 'https://x.example/a$b@x']) {
+      expect(pictureLookup(parts)(other), other).toBeUndefined();
+    }
   });
 
   it('lists the pictures of a body too large to be shown at all', async () => {
@@ -209,9 +225,8 @@ describe('the files of mail as programs write it', () => {
     expect((await lists(root)).files).toEqual(['p.png']);
   });
 
-  it('lists a picture that a style sheet may hide, or that the cleaner takes out', async () => {
+  it('lists among the files a picture whose reference the cleaner takes out', async () => {
     for (const body of [
-      '<style>img { display: none }</style><img src="cid:p@x">',
       '<audio><img src="cid:p@x"></audio>',
       '<p>words</p><noscript><img src="cid:p@x"></noscript>',
       '<template><img src="cid:p@x"></template>',
@@ -291,7 +306,7 @@ describe('any tree of parts', () => {
     return { root: made(0), marks };
   }
 
-  it('has every leaf in the body or the file list, and only shown pictures off the list', async () => {
+  it('has every leaf in the body or the list, and apart only one picture a reference', async () => {
     for (let round = 0; round < 600; round++) {
       const seed = state;
       const { root, marks } = tree();
@@ -304,11 +319,50 @@ describe('any tree of parts', () => {
         const found = body.includes(words) || held.some((content) => content.includes(words));
         expect(found, `seed ${seed}: ${words} in ${new TextDecoder().decode(raw)}`).toBe(true);
       }
-      for (const part of parsed.parts.filter((p) => p.inline)) {
+      const apart = parsed.parts.filter((p) => p.placed);
+      for (const part of apart) {
         expect(part.contentType, `seed ${seed}`).toMatch(PICTURE_TYPES);
-        expect(parsed.html, `seed ${seed}`).toContain(`<img src="cid:${part.contentId}">`);
+        expect(parsed.html, `seed ${seed}`).toContain(`<img src="cid:${part.contentId}"`);
       }
+      expect(new Set(apart.map((p) => p.contentId)).size, `seed ${seed}`).toBe(apart.length);
       expect(bytes.size, `seed ${seed}`).toBe(parsed.parts.length);
     }
   }, 60_000);
+});
+
+/** The leaf parts of a message that are not its own words, counted from the bytes alone. */
+function leaves(raw: string): number {
+  const at = raw.search(/\r?\n\r?\n/);
+  const head = (at < 0 ? raw : raw.slice(0, at)).replace(/\r?\n[ \t]+/g, ' ');
+  const value = (name: string) => new RegExp(`^${name}:[ \t]*(.*)$`, 'im').exec(head)?.[1] ?? '';
+  const type = value('Content-Type').trim();
+  const boundary = /^multipart\//i.test(type) && /boundary="?([^";\r]+)/i.exec(type)?.[1];
+  if (!boundary) {
+    const said = `${type};${value('Content-Disposition')}`;
+    const words = /^(text\/(plain|html))?[ \t]*;/i.test(said) && !/attachment|name\*?=/i.test(said);
+    return words ? 0 : 1;
+  }
+  const parts: string[][] = [];
+  let open: string[] | undefined;
+  for (const line of raw.slice(at).split('\n')) {
+    const mark = line.trimEnd();
+    if (mark === `--${boundary}`) {
+      open = [];
+      parts.push(open);
+    } else if (mark === `--${boundary}--`) open = undefined;
+    else open?.push(line);
+  }
+  return parts.reduce((sum, part) => sum + leaves(part.join('\n')), 0);
+}
+
+describe('every mail of the corpus', () => {
+  const corpus = new URL('../../../test/corpus/', import.meta.url);
+  it.each(readdirSync(corpus).filter((name) => name.endsWith('.eml')))(
+    'lists as many files as %s has parts that are not its words',
+    async (name) => {
+      const raw = readFileSync(new URL(name, corpus));
+      const { parts } = await parseMail(new Uint8Array(raw));
+      expect(parts.length).toBe(leaves(raw.toString('latin1')));
+    },
+  );
 });

@@ -17,10 +17,8 @@ export type AttachmentPart = {
   contentType: string;
   size: number;
   contentId: string | null;
-  /** A picture that an `<img>` of the message's HTML shows. */
+  /** The picture an `<img>` of the message's HTML shows: listed apart from the other files. */
   placed: boolean;
-  /** Such a picture that nothing is seen to hide: it is in the body, not among the files. */
-  inline: boolean;
   /** Hash of the decoded bytes, for telling copies of a message apart. */
   sha256: string;
 };

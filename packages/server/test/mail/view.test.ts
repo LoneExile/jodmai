@@ -171,6 +171,48 @@ describe('a sender’s name is his own claim', () => {
     expect(message.from).toEqual({ name: null, address: message.from.address });
   });
 
+  it('lets a stranger or a friend wear the owner’s first name', async () => {
+    const id = await arrive(
+      eml({ From: 'Arin <arin@elsewhere.example>', Subject: 'first name' }),
+      'none',
+    );
+    const message = await shown(id, 'first name');
+    expect(message.from).toEqual({ name: 'Arin', address: 'arin@elsewhere.example' });
+    expect(message.marks.suspicious).toBe(false);
+  });
+
+  it('does not reserve a first name that is all the owner gave', async () => {
+    await server.db.updateTable('users').set({ name: 'Nok' }).execute();
+    try {
+      const id = await arrive(eml({ From: 'Nok <nok@elsewhere.example>', Subject: 'nok' }), 'none');
+      const message = await shown(id, 'nok');
+      expect(message.from).toEqual({ name: 'Nok', address: 'nok@elsewhere.example' });
+      expect(message.marks.suspicious).toBe(false);
+    } finally {
+      await server.db.updateTable('users').set({ name: 'Arin Example' }).execute();
+    }
+  });
+
+  it.each([
+    ['from a list, the check passed', true, 'pass', 'Bob via Team', false],
+    ['without a List-Id', false, 'pass', null, true],
+    ['from a list, the check failed', true, 'fail', null, true],
+  ] as const)('reads an address in a name %s', async (subject, listId, auth, name, trick) => {
+    const id = await arrive(
+      eml({
+        From: `"'bob@example.net' via Team" <team@lists.example>`,
+        Subject: subject,
+        ...(listId && { 'List-Id': 'Team <team.lists.example>' }),
+        ...(auth === 'pass' && passed('lists.example')),
+      }),
+      auth,
+    );
+    const message = await shown(id, subject);
+    expect(message.marks.suspicious).toBe(trick);
+    expect(message.from.name).toBe(name);
+    expect(message.from).not.toHaveProperty('known');
+  });
+
   it('keeps direction and control characters off the screen', async () => {
     const id = await stranger('\u202eegrahC \u200fknaB\u2066\u061c\u0007', 'bidi');
     const { from } = await view(id);
@@ -360,25 +402,36 @@ describe('how much at once', () => {
     // As a webmail attaches photographs: each with an id that nothing in the mail refers to.
     const photos = await view(await arrive(pictures(3, 8 * 1024 * 1024, 0, 'attachment')));
     expect(photos.picturesTooLarge).toBe(false);
-    expect(photos.attachments.map((a) => a.inline)).toEqual([false, false, false]);
+    expect(photos.attachments.map((a) => a.inBody)).toEqual([false, false, false]);
     const one = await browser.request(`/api/attachments/${photos.attachments[2]?.id}`);
     expect(one.status).toBe(200);
     expect((await one.arrayBuffer()).byteLength).toBe(8 * 1024 * 1024);
   });
 
-  it('counts in the row exactly the files the page lists', async () => {
+  it('lists every picture, and counts in the row those the body does not show', async () => {
     const hidden = pictures(2, 10).replace('<img src="cid:p1">', '<img src="cid:p1" hidden>');
-    for (const [subject, mail, files] of [
-      ['pictures 3', pictures(3, 10), 0],
-      ['pictures 2', hidden, 1],
-      // Over the limit none is shown, so every one is a file.
-      ['pictures 102', pictures(102, 10), 102],
+    // Long, and a name that shows another address: its links are taken out, its pictures not.
+    const trick = pictures(2, 10)
+      .replace('Sam <sam@somewhere.example>', '"help@bank.example" <sam@somewhere.example>')
+      .replace('<p>Look', `<p>${'words '.repeat(100_000)}`)
+      .replace('pictures 2', 'pictures, long');
+    for (const [subject, mail, all, others] of [
+      ['pictures 3', pictures(3, 10), 3, 0],
+      ['pictures 2', hidden, 2, 0],
+      ['pictures 4', pictures(4, 10, 1), 4, 3],
+      ['pictures, long', trick, 2, 0],
+      // Over the limit none is shown, so none is apart.
+      ['pictures 102', pictures(102, 10), 102, 102],
     ] as const) {
       const message = await view(await arrive(mail));
+      expect(message.attachments, subject).toHaveLength(all);
       // The page's own reckoning.
       const shown = message.html !== null && !message.tooComplex && !message.picturesTooLarge;
-      expect(message.attachments.filter((a) => !(a.inline && shown))).toHaveLength(files);
-      expect((await listed(subject)).attachments, subject).toBe(files);
+      expect(
+        message.attachments.filter((a) => !(a.inBody && shown)),
+        subject,
+      ).toHaveLength(others);
+      expect((await listed(subject)).attachments, subject).toBe(others);
     }
   });
 
@@ -405,4 +458,104 @@ describe('how much at once', () => {
       );
     }
   });
+});
+
+describe('ordinary names', () => {
+  const words = (all: string) => all.split(' ');
+  const NAMES = [
+    ...words(
+      'สมชาย สมหญิง อนุชา ปิยะ กิตติ วิชัย ณัฐพล ธนพร ศิริพร จันทร์เพ็ญ พรทิพย์ อรุณี ชัยวัฒน์ สุรเชษฐ์ วราภรณ์ มานพ บุญมี ประเสริฐ รัตนา กมลชนก',
+    ).flatMap((first) => [`${first} ใจดี`, `${first} ทองดี`]),
+    ...words(
+      'น้อย น่อย นก หนึ่ง ต้อม ต้น แป้ง แป๋ง ฝน ฟ้า มด หมู เล็ก ใหญ่ โอ๋ โอ เอ อี๊ด จอย แจ๋ ปู ปู่ กบ ไก่ ก้อย ก้อง บี บอล เบียร์ ไหม',
+    ),
+    ...words(
+      'Ian Lan Iain Lain Ann Anne Anna Al Ali Ila Lila Lily Lil Bill Bil Will Wil Tom Torn Tim Mat Matt Rob Bob Bo Jo Joe Eli Elle Ole',
+    ),
+    ...words('Olivia Noah Emma Liam Ava Mason Mia Lucas').flatMap((first) =>
+      words('Walker Young King Wright Scott').map((last) => `${first} ${last}`),
+    ),
+    'John Smith',
+    'Jane Doe',
+    'Mary Jones',
+    'Mark Lee',
+    'Ben Hill',
+    'Sam Reed',
+    'Kim Park',
+    'Lee Chen',
+    'Max Weber',
+    'Olu Adebayo',
+    'Yuki Tanaka',
+    'Haru Sato',
+    'Ren Ito',
+    'Aoi Mori',
+    'Sora Abe',
+    '田中太郎',
+    '佐藤花子',
+    '鈴木一郎',
+    '高橋美咲',
+    '伊藤健',
+    '王伟',
+    '李娜',
+    '张敏',
+    '刘洋',
+    '陈静',
+    '杨帆',
+    '黄磊',
+    '赵丽',
+    '周杰',
+    '吴刚',
+    '김민준',
+    '이서연',
+    '박지훈',
+    '최수아',
+    '정도윤',
+    'Nguyen Van An',
+    'Tran Thi Bich',
+    'Le Hoang',
+    'Pham Minh Duc',
+    'Vo Mai',
+    'محمد علي',
+    'فاطمة حسن',
+    'أحمد سعيد',
+    'Иван Петров',
+    'Мария Смирнова',
+    'Γιώργος',
+    'Ελένη',
+    'Priya Sharma',
+    'Arjun Patel',
+    'Ravi Kumar',
+    'André Müller',
+    'José García',
+    'François Dubois',
+    'Zoë Brown',
+    'Søren Holm',
+    'Łukasz Nowak',
+    'Chiara Rossi',
+    'Pedro Silva',
+    'Ingrid Larsson',
+    'Aoife Murphy',
+  ];
+
+  it('raise no alarm, against one another or the owner', async () => {
+    expect(NAMES.length).toBeGreaterThanOrEqual(200);
+    // Every other one is somebody the owner writes to.
+    for (const [i, name] of NAMES.entries()) {
+      if (i % 2 === 0) await sent(`${written(name)} <known${i}@people.example>`);
+    }
+    const alarmed: string[] = [];
+    for (const [i, name] of NAMES.entries()) {
+      if (i % 2 === 0) continue;
+      const id = await arrive(
+        eml({
+          From: `${written(name)} <new${i}@people.example>`,
+          Subject: `ordinary ${i}`,
+          ...passed('people.example'),
+        }),
+      );
+      const { from, marks } = await view(id);
+      if (from.name !== name || from.notTheirs || marks.suspicious) alarmed.push(name);
+    }
+    expect(alarmed).toEqual([]);
+  }, 120_000);
 });

@@ -23,23 +23,18 @@ function download(c: Context, type: string, disposition: string, bytes: Uint8Arr
 
 const missing = (c: Context) => c.json({ error: 'not found' }, 404);
 
-/** Longer than this, a mail that may be a trick is shown as its words alone. */
-const MOST_DEFUSED = 500_000;
-
 export function messageRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
   const routes = new Hono<Env>();
 
   /** The HTML with its links taken out; none of it when that cannot be done. */
   async function defused(html: string): Promise<Pick<MessageView, 'html' | 'linksOff'>> {
-    if (html.length <= MOST_DEFUSED) {
-      try {
-        const { html: without, links, more } = await reader.defuse(html);
-        return { html: without, linksOff: { links, more } };
-      } catch (error) {
-        log.error(`a message could not be made safe to show: ${(error as Error).name}`);
-      }
+    try {
+      const { html: without, links, more } = await reader.defuse(html);
+      return { html: without, linksOff: { links, more } };
+    } catch (error) {
+      log.error(`a message could not be made safe to show: ${(error as Error).name}`);
+      return { html: null, linksOff: null };
     }
-    return { html: null, linksOff: null };
   }
 
   const found = (c: Context<Env>) => {

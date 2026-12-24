@@ -240,21 +240,33 @@ test('a name stands alone only for an address the owner knows', async ({ page })
   }
 });
 
-test('a file the body does not show is listed, and counted in its row', async ({ page }) => {
+test('every file is listed, the pictures of the body folded away and not counted', async ({
+  page,
+}) => {
   await open(page);
   const pdf = Buffer.from('%PDF-1.4 form').toString('base64');
+  const png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const part = (type: string, name: string, id: string, bytes: string) => [
+    '--x',
+    `Content-Type: ${type}`,
+    `Content-Disposition: inline; filename="${name}"`,
+    `Content-ID: <${id}>`,
+    'Content-Transfer-Encoding: base64',
+    '',
+    bytes,
+  ];
   const body = [
     '--x',
     'Content-Type: text/html; charset=utf-8',
     '',
-    '<p>The form.</p><object data="cid:form@x" type="application/pdf"></object>',
-    '--x',
-    'Content-Type: application/pdf',
-    'Content-Disposition: inline; filename="form.pdf"',
-    'Content-ID: <form@x>',
-    'Content-Transfer-Encoding: base64',
-    '',
-    pdf,
+    '<p>The form.</p><object data="cid:form@x" type="application/pdf"></object>' +
+      '<img src="cid:cat%40x" alt="cat"><img src="cid:dog@x" hidden>',
+    ...part('application/pdf', 'form.pdf', 'form@x', pdf),
+    ...part('image/png', 'cat.png', 'cat@x', png),
+    ...part('image/png', 'dog.png', 'dog@x', png),
+    // A second part under the cat's id: the body shows one, so the other stands with the files.
+    ...part('image/png', 'twin.png', 'cat@x', png),
     '--x--',
   ].join('\r\n');
   const message = eml('With a form', body).replace(
@@ -264,8 +276,18 @@ test('a file the body does not show is listed, and counted in its row', async ({
   jodmai('import', mailbox({ 'Inbox/form.eml': message }));
   await page.goto('/inbox');
   const row = rows(page).filter({ hasText: 'With a form' });
-  await expect(row.getByLabel('Files').locator('..')).toHaveText('1');
+  await expect(row.getByLabel('Files').locator('..')).toHaveText('2');
   await read(page, 'With a form');
+  // The name with its escape finds the picture on the page as it did on the server.
+  await expect(
+    page.locator('iframe').contentFrame().getByRole('img', { name: 'cat' }),
+  ).toHaveJSProperty('naturalWidth', 1);
   const files = page.getByRole('region', { name: 'Files' });
+  await expect(files).toContainText('2 files');
   await expect(files.getByRole('link', { name: /form\.pdf/ })).toBeVisible();
+  await expect(files.getByRole('link', { name: /twin\.png/ })).toBeVisible();
+  await expect(files.getByRole('link', { name: /cat\.png/ })).toBeHidden();
+  await files.getByText('2 pictures shown in the mail').click();
+  await expect(files.getByRole('link', { name: /cat\.png/ })).toBeVisible();
+  await expect(files.getByRole('link', { name: /dog\.png/ })).toBeVisible();
 });

@@ -118,7 +118,7 @@ describe('bodies', () => {
     expect(mail.text).toContain('Hello');
   });
 
-  it('marks an image the HTML refers to as inline, and hashes every part', async () => {
+  it('marks the picture the HTML shows, and hashes every part', async () => {
     const mail = await parseMail(
       text(
         [
@@ -145,7 +145,7 @@ describe('bodies', () => {
         ].join('\n'),
       ),
     );
-    expect(mail.parts.map((p) => [p.partId, p.contentId, p.inline, p.contentType])).toEqual([
+    expect(mail.parts.map((p) => [p.partId, p.contentId, p.placed, p.contentType])).toEqual([
       ['1', 'logo@mail.example', true, 'image/png'],
       ['2', 'unused@mail.example', false, 'image/png'],
     ]);
@@ -518,7 +518,7 @@ describe('what the review found', () => {
     const started = performance.now();
     const mail = await parseMail(raw);
     expect(performance.now() - started).toBeLessThan(2000);
-    expect(mail.parts.filter((p) => p.inline).map((p) => p.contentId)).toEqual(['p7@x.example']);
+    expect(mail.parts.filter((p) => p.placed).map((p) => p.contentId)).toEqual(['p7@x.example']);
   });
 
   it.each(['<b>', '<ul><li>', '<table><tr><td>', '<ol type="i" start="10000"><li>x</li></ol>'])(

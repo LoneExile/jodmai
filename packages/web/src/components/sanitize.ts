@@ -166,13 +166,13 @@ function styles(root: Element): number {
 }
 
 /** Only pictures the message carries are shown; returns how many elsewhere were not. */
-function pictures(root: Element, cidUrl: (cid: string) => string | null): number {
+function pictures(root: Element, cidUrl: (source: string) => string | null): number {
   let blocked = 0;
   for (const picture of root.querySelectorAll('img, image')) {
     const source = picture.getAttribute('src');
     if (source === null) continue;
     if (/^\s*cid:/i.test(source)) {
-      const url = cidUrl(source.trim().slice(4));
+      const url = cidUrl(source);
       if (url) picture.setAttribute('src', url);
       else picture.removeAttribute('src');
     } else if (!PICTURE_DATA.test(source)) {
@@ -185,7 +185,7 @@ function pictures(root: Element, cidUrl: (cid: string) => string | null): number
 
 export function sanitizeMailHtml(
   html: string,
-  { cidUrl }: { cidUrl: (cid: string) => string | null },
+  { cidUrl }: { cidUrl: (source: string) => string | null },
 ): Cleaned {
   // The browser's own parser reads it, so what is cleaned is what would have been shown.
   const root = DOMPurify.sanitize(html, {

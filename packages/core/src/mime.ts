@@ -6,11 +6,11 @@ import PostalMime, {
   decodeWords,
   type Email,
 } from 'postal-mime';
-import { PICTURE_TYPES } from './api.ts';
+import { pictureLookup } from './api.ts';
 import { authVerdicts } from './auth-results.ts';
 import { mergeEncodedWords } from './encoded-words.ts';
 import { htmlToText } from './html-text.ts';
-import { picturesIn } from './pictures.ts';
+import { pictureSources } from './pictures.ts';
 import type { Addr, AttachmentPart, ParsedMail } from './types.ts';
 
 export class UnreadableMail extends Error {
@@ -259,21 +259,18 @@ async function part(
   attachment: Attachment,
   index: number,
   node: Node | undefined,
-  pictures: ReturnType<typeof picturesIn>,
 ): Promise<AttachmentPart> {
   // The default `attachmentEncoding` hands out bytes, never a string.
   const bytes = new Uint8Array(attachment.content as ArrayBuffer);
   const contentId = visible(attachment.contentId ?? '').replace(/^<|>$/g, '') || null;
   const type = contentType(attachment);
-  const picture = contentId !== null && PICTURE_TYPES.test(type);
   return {
     partId: String(index + 1),
     filename: fileName(attachment, node),
     contentType: type,
     size: bytes.byteLength,
     contentId,
-    placed: picture && pictures.placed.has(contentId),
-    inline: picture && pictures.visible.has(contentId),
+    placed: false,
     sha256: await sha256(bytes),
   };
 }
@@ -323,7 +320,12 @@ async function parse(raw: Uint8Array, trusted: string | undefined): Promise<Pars
   const subject = merged !== undefined && merged !== used ? decodeWords(merged) : email.subject;
 
   const listId = header('list-id');
-  const pictures = picturesIn(html);
+  const parts = await Promise.all(email.attachments.map((a, i) => part(a, i, nodeOf(a.content))));
+  const shown = pictureLookup(parts);
+  for (const source of pictureSources(html)) {
+    const found = shown(source);
+    if (found) found.placed = true;
+  }
   return {
     messageId: messageIds(header('message-id'))[0] ?? null,
     inReplyTo: messageIds(header('in-reply-to')),
@@ -341,9 +343,7 @@ async function parse(raw: Uint8Array, trusted: string | undefined): Promise<Pars
         .slice(0, 100) || null,
     text: body(text).slice(0, MAX_TEXT).toWellFormed(),
     html,
-    parts: await Promise.all(
-      email.attachments.map((a, i) => part(a, i, nodeOf(a.content), pictures)),
-    ),
+    parts,
     listId: listId ? visible(/<([^<>]*)>/.exec(listId)?.[1] ?? listId) || null : null,
     listPost: visible(header('list-post') ?? '') || null,
     listUnsubscribe: header('list-unsubscribe') !== undefined,

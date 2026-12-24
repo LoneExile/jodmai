@@ -8,7 +8,7 @@ import type {
   Summary,
   ThreadView,
 } from '@jodmai/core/api';
-import { hasFailed, impersonationSigns, nameKeys, sameName } from '@jodmai/core/sender';
+import { hasFailed, impersonationSigns, listName, nameKeys, sameName } from '@jodmai/core/sender';
 import type { Verdict } from '@jodmai/core/types';
 import { type RawBuilder, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
@@ -69,6 +69,7 @@ type Row = {
   mine: boolean;
   verified: boolean;
   newcomer: boolean;
+  list_id: string | null;
   derived: Derived;
   subject: string;
   preview: string;
@@ -87,19 +88,19 @@ type Row = {
 };
 
 /**
- * Of the files of message `m`, those listed as files: all but the pictures its body shows,
- * and those too when the body is not shown or has too many to show them. The page reckons
- * the same, so the row's number is the number of files listed.
+ * How many files the row of message `m` tells of: every part but the pictures its body shows,
+ * which the open message lists apart. When the body is not shown, or has too many pictures to
+ * show them, none is apart. The page groups by the same rule.
  */
 const FILES = sql`(select count(*)::int from attachments a where a.message_id = m.id
-  and not (a.inline and m.has_html and m.derived = 'done' and not m.too_complex
+  and not (a.placed and m.has_html and m.derived = 'done' and not m.too_complex
     and not m.unreadable and (
       select count(*) <= ${sql.lit(MOST_PICTURES)}
           and coalesce(sum(p.size), 0) <= ${sql.lit(MOST_PICTURE_BYTES)}
         from attachments p where p.message_id = a.message_id and p.placed)))`;
 
 const columns = sql`m.id, m.thread_id, m.from_addr, m.from_name, m.from_key, m.mine,
-  m.verified, m.newcomer, m.derived, m.subject, m.preview, m.received_at, m.seen, m.starred,
+  m.verified, m.newcomer, m.list_id, m.derived, m.subject, m.preview, m.received_at, m.seen, m.starred,
   m.imported, m.spf, m.dkim, m.dmarc, m.spf_domain, m.dkim_domains,
   ${FILES} as attachments`;
 
@@ -142,7 +143,9 @@ async function acquaintances(db: Db, ownerId: string) {
       person.addresses.add(row.address_key);
     }
   }
-  const his = [...RESERVED, ...nameKeys(owner?.name ?? '')];
+  // His full name: a first name alone is many people's.
+  const full = owner?.name.trim() ?? '';
+  const his = [...RESERVED, ...(/\s/.test(full) ? nameKeys(full) : [])];
   return {
     /** The address is one of the owner's. */
     mine: await ownerAddresses(db, ownerId),
@@ -179,7 +182,10 @@ function addressee(person: Person, owner: Acquaintances): Person {
 function judge(row: Row, owner: Acquaintances): { from: Person; marks: Marks } {
   const you = row.mine && row.verified;
   const address = row.from_addr;
-  const name = row.from_name;
+  // A list's rewrite, believed only with its List-Id and a passed check.
+  const listed =
+    row.verified && row.list_id !== null && row.from_name ? listName(row.from_name) : null;
+  const name = listed ?? row.from_name;
   const key = row.from_key ?? '';
   const signs =
     you || !address ? [] : impersonationSigns({ from: { address, ...(name && { name }) } });
@@ -222,7 +228,12 @@ function judge(row: Row, owner: Acquaintances): { from: Person; marks: Marks } {
           ...(imitation && name && { claimed: name }),
           ...(!imitation && posesAs !== null && { notTheirs: posesAs }),
         }
-      : { name, address, ...(row.verified && owner.knows(key) && { known: true as const }) };
+      : {
+          name,
+          address,
+          // Beside a list's rewrite its address always stands.
+          ...(row.verified && !listed && owner.knows(key) && { known: true as const }),
+        };
   return {
     from,
     marks: {
@@ -459,7 +470,7 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
   const of = await recipients(db, ownerId, [id], LISTED_ALONE, owner);
   const attachments = await db
     .selectFrom('attachments')
-    .select(['id', 'filename', 'content_type', 'size', 'content_id', 'inline', 'placed'])
+    .select(['id', 'filename', 'content_type', 'size', 'content_id', 'placed'])
     .where('owner_id', '=', ownerId)
     .where('message_id', '=', id)
     .orderBy(sql`string_to_array(part_id, '.')::int[]`)
@@ -485,7 +496,7 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
       contentType: a.content_type,
       size: a.size,
       contentId: a.content_id,
-      inline: a.inline,
+      inBody: a.placed,
     })),
     picturesTooLarge: tooManyPictures(pictures.length, sum(pictures)),
     auth: { spf: row.spf, dkim: row.dkim, dmarc: row.dmarc, verified: row.verified },

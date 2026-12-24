@@ -255,7 +255,6 @@ describe('reading', () => {
         size: 1,
         content_id: null,
         placed: false,
-        inline: false,
       })
       .returning('id')
       .executeTakeFirstOrThrow();

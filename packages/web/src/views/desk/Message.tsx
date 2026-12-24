@@ -1,4 +1,4 @@
-import { type Attachment, type MessageView, PICTURE_TYPES, type Summary } from '@jodmai/core/api';
+import { type Attachment, type MessageView, pictureLookup, type Summary } from '@jodmai/core/api';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileText, ImageIcon, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -94,14 +94,10 @@ function Elsewhere({ links }: { links: Cleaned['elsewhere'] }) {
 function HtmlBody({ message, html }: { message: MessageView; html: string }) {
   const { attachments, picturesTooLarge } = message;
   const cleaned = useMemo(() => {
-    const shown = picturesTooLarge
-      ? []
-      : attachments.filter((a) => PICTURE_TYPES.test(a.contentType));
-    const parts = new Map(shown.map((a) => [a.contentId, a.id]));
+    const shown = pictureLookup(picturesTooLarge ? [] : attachments);
     return sanitizeMailHtml(html, {
-      cidUrl: (cid) => {
-        // As written, or percent encoded as some programs write it.
-        const id = parts.get(cid) ?? parts.get(cid.replace(/%40/gi, '@'));
+      cidUrl: (source) => {
+        const id = shown(source)?.id;
         return id ? `/api/attachments/${id}` : null;
       },
     });
@@ -153,39 +149,60 @@ function LinksOff({ linksOff }: { linksOff: MessageView['linksOff'] }) {
   );
 }
 
-/** Every file of the message but the pictures seen in its body: the same the row counts. */
+function FileCards({ files }: { files: Attachment[] }) {
+  return (
+    <ul className="grid grid-cols-2 gap-2 lg:grid-cols-3">
+      {files.map((file) => {
+        const Icon = file.contentType.startsWith('image/') ? ImageIcon : FileText;
+        return (
+          <li key={file.id} className="min-w-0">
+            <a
+              href={`/api/attachments/${file.id}`}
+              download={file.filename}
+              className="flex items-center gap-3 rounded-md border border-line p-3 hover:bg-bg-hover"
+            >
+              <Icon className="size-5 shrink-0 text-accent" aria-hidden="true" />
+              <span className="min-w-0">
+                <span className="block truncate text-small font-semibold">{file.filename}</span>
+                <span className="block text-caption text-text-muted">{fileSize(file.size)}</span>
+              </span>
+            </a>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/**
+ * Every file of the message. The pictures the body shows are folded away at the end; the rest
+ * are what a list row counts.
+ */
 function Files({ message }: { message: MessageView }) {
   const bodyShown = message.html !== null && !message.tooComplex && !message.marks.attention;
-  const files: Attachment[] = message.attachments.filter(
-    (a) => !(a.inline && bodyShown && !message.picturesTooLarge),
-  );
-  if (files.length === 0) return null;
+  const apart = (a: Attachment) => a.inBody && bodyShown && !message.picturesTooLarge;
+  const files = message.attachments.filter((a) => !apart(a));
+  const pictures = message.attachments.filter(apart);
+  if (message.attachments.length === 0) return null;
   const total = files.reduce((sum, file) => sum + file.size, 0);
   return (
     <section aria-label="Files" className="mt-4">
-      <p className="mb-2 text-small text-text-muted">
-        {files.length === 1 ? '1 file' : `${files.length} files`}, {fileSize(total)}
-      </p>
-      <ul className="grid grid-cols-2 gap-2 lg:grid-cols-3">
-        {files.map((file) => {
-          const Icon = file.contentType.startsWith('image/') ? ImageIcon : FileText;
-          return (
-            <li key={file.id} className="min-w-0">
-              <a
-                href={`/api/attachments/${file.id}`}
-                download={file.filename}
-                className="flex items-center gap-3 rounded-md border border-line p-3 hover:bg-bg-hover"
-              >
-                <Icon className="size-5 shrink-0 text-accent" aria-hidden="true" />
-                <span className="min-w-0">
-                  <span className="block truncate text-small font-semibold">{file.filename}</span>
-                  <span className="block text-caption text-text-muted">{fileSize(file.size)}</span>
-                </span>
-              </a>
-            </li>
-          );
-        })}
-      </ul>
+      {files.length > 0 && (
+        <>
+          <p className="mb-2 text-small text-text-muted">
+            {files.length === 1 ? '1 file' : `${files.length} files`}, {fileSize(total)}
+          </p>
+          <FileCards files={files} />
+        </>
+      )}
+      {pictures.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer py-1 text-small text-text-muted pointer-coarse:py-3">
+            {pictures.length === 1 ? '1 picture' : `${pictures.length} pictures`} shown in the mail
+          </summary>
+          <FileCards files={pictures} />
+        </details>
+      )}
     </section>
   );
 }

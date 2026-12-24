@@ -4,6 +4,7 @@ import {
   hasFailed,
   impersonationSigns,
   isAuthentic,
+  listName,
   nameKeys,
   sameName,
   senderCategory,
@@ -225,7 +226,10 @@ describe('names that read the same', () => {
     ['with Cyrillic letters inside', 'Peter Poe', 'Реtеr Рое'],
     ['with a Greek omicron', 'Bob', 'B\u03bfb'],
     ['with a full width letter', 'Ann Smith', '\uff21nn Smith'],
-    ['with a capital I for an l', 'Alice', 'AIice'],
+    ['in small capitals', 'Ann Smith', 'ᴀɴɴ sᴍɪᴛʜ'],
+    ['with a Latin alpha', 'Ann Smith', 'ɑnn Smith'],
+    ['with Cherokee letters', 'Ann Smith', 'Ꭺnn Ꮪmith'],
+    ['with a Cyrillic i', 'Ian', 'Іan'],
     ['without its accents', 'André Müller', 'Andre Muller'],
     ['with accents put on', 'Andre', 'Ándrè'],
     ['Thai, spaced apart', 'สมชาย ใจดี', 'สมชาย  ใจดี'],
@@ -240,11 +244,35 @@ describe('names that read the same', () => {
   it.each([
     ['another person', 'Ann Smith', 'Ann Smythe'],
     ['a first name alone', 'Ann Smith', 'Ann'],
+    // Plain letters and digits are what they are in a name: these pairs count in addresses.
+    ['one letter apart', 'Ian', 'Lan'],
+    ['a capital I where an l would be', 'Alice', 'AIice'],
+    ['a digit for a letter', 'Bob', 'B0b'],
+    ['a one for an l', 'Alice', 'A1ice'],
     ['Thai with another tone mark', 'น้อย', 'น่อย'],
     ['Thai with another vowel', 'ดี', 'ดู'],
     ['nothing but an emoji', '🌸', '🌻'],
   ])('tells apart %s', (_what, known, written) => {
     expect(same(known, written)).toBe(false);
+  });
+});
+
+describe('listName', () => {
+  it.each([
+    ["'bob@example.net' via Team", 'Bob via Team'],
+    ['bob@example.net via Team', 'Bob via Team'],
+    ['"mali.s@example.net" via ทีมงาน', 'Mali.s via ทีมงาน'],
+  ])('reads %j as a list wrote it', (written, shown) => {
+    expect(listName(written)).toBe(shown);
+  });
+
+  it.each([
+    "'Ann Smith' via Team",
+    'support@bank.example',
+    "'bob@example.net' via help@bank.example",
+    "Bank 'bob@example.net' via Team",
+  ])('leaves %j as it is', (written) => {
+    expect(listName(written)).toBeNull();
   });
 });
 

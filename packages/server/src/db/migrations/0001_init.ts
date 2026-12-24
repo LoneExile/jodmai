@@ -309,8 +309,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       content_type text not null,
       size bigint not null,
       content_id text,
-      placed boolean not null,
-      inline boolean not null
+      placed boolean not null
     );
     create index attachments_message on attachments (message_id);
 

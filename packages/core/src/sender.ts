@@ -65,10 +65,11 @@ const READS_AS: Record<string, string> = {
   h: '\u043d\u04bb\u0570',
   j: '\u0458\u03f3',
   k: '\u043a\u03ba',
-  l: 'i1\u0456\u0131\u03b9\u04cf',
+  i: '\u0456\u0131\u03b9',
+  l: '\u04cf',
   m: '\u043c',
   n: '\u0578',
-  o: '0\u043e\u03bf\u0585',
+  o: '\u043e\u03bf\u0585',
   p: '\u0440\u03c1',
   q: '\u051b',
   s: '\u0455',
@@ -79,9 +80,38 @@ const READS_AS: Record<string, string> = {
   x: '\u0445\u03c7',
   y: '\u0443\u04af',
 };
+/** Small capitals and Cherokee letters drawn like Latin ones, by the letter they pass for. */
+const DRAWN_AS: Record<string, string> = {
+  a: '\u1d00\u0251\u13aa',
+  b: '\u0299\u13f4',
+  c: '\u1d04\u13df',
+  d: '\u1d05\u13a0',
+  e: '\u1d07\u13ac',
+  f: '\ua730',
+  g: '\u0262\u0261\u13c0',
+  h: '\u029c\u13bb',
+  i: '\u026a',
+  j: '\u1d0a\u13ab',
+  k: '\u1d0b\u13e6',
+  l: '\u029f\u13de',
+  m: '\u1d0d\u13b7',
+  n: '\u0274',
+  o: '\u1d0f',
+  p: '\u1d18\u13e2',
+  r: '\u0280\u13a1',
+  s: '\ua731\u13da',
+  t: '\u1d1b\u13a2',
+  u: '\u1d1c',
+  v: '\u1d20\u13d9',
+  w: '\u1d21\u13b3',
+  y: '\u028f\u13bd',
+  z: '\u1d22\u13c3',
+};
+/** A letter as `nameKeys` meets it, after the case has been folded. */
+const folded = (letters: string) => Array.from(letters, (one) => one.toUpperCase().toLowerCase());
 const LOOKS_LIKE = new Map(
-  Object.entries(READS_AS).flatMap(([letter, others]) =>
-    Array.from(others, (other) => [other, letter] as const),
+  [...Object.entries(READS_AS), ...Object.entries(DRAWN_AS)].flatMap(([letter, others]) =>
+    folded(others).map((other) => [other, letter] as const),
   ),
 );
 
@@ -162,6 +192,16 @@ function looksAlike(address: string): boolean {
       (latinEnding && PASSES_FOR_LATIN.test(label) && CONFUSABLE.test(label)) ||
       (!WRITES_THEM.has(ending) && IMITATION.test(label)),
   );
+}
+
+/** A list that rewrites its From may put the sender's own address into the name. */
+const VIA_LIST = /^['"]?([^\s'"<>()@,;:]+)@[^\s'"<>()@,;:]+['"]?\s+via\s+([^@]+)$/i;
+
+/** `'bob@x' via Team` as "Bob via Team"; null when the name is not of that shape. */
+export function listName(name: string): string | null {
+  const [, local, list] = VIA_LIST.exec(name.trim()) ?? [];
+  if (!local || !list) return null;
+  return `${local.charAt(0).toUpperCase()}${local.slice(1)} via ${list.trim()}`;
 }
 
 export function impersonationSigns(mail: Pick<ParsedMail, 'from'>): ImpersonationSign[] {

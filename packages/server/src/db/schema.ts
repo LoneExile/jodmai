@@ -195,7 +195,6 @@ export interface DB {
     size: number;
     content_id: string | null;
     placed: boolean;
-    inline: boolean;
   };
   changes: {
     seq: Generated<number>;
