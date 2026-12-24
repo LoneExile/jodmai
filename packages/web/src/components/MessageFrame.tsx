@@ -15,7 +15,16 @@ const SMALLEST = 0.4;
 /** How long after it is painted a mail that has not taken the tab down is taken to be well. */
 const SETTLED_MS = 500;
 
-export function MessageFrame({ html, onShown }: { html: string; onShown: () => void }) {
+export function MessageFrame({
+  html,
+  themed,
+  onShown,
+}: {
+  html: string;
+  /** Follows a dark scheme; otherwise it is shown on white as sent. */
+  themed: boolean;
+  onShown: () => void;
+}) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [loaded, setLoaded] = useState(0);
 
@@ -96,13 +105,15 @@ export function MessageFrame({ html, onShown }: { html: string; onShown: () => v
   }, [loaded, onShown]);
 
   return (
-    <div className="overflow-hidden rounded-md border border-line-strong bg-[#fff] p-3">
+    <div
+      className={`overflow-hidden rounded-md border border-line-strong p-3 ${themed ? 'bg-bg-raised' : 'bg-[#fff]'}`}
+    >
       <iframe
         ref={frame}
         title="Message"
         sandbox={SANDBOX}
         referrerPolicy="no-referrer"
-        srcDoc={frameDocument(html, window.location.origin)}
+        srcDoc={frameDocument(html, window.location.origin, themed)}
         onLoad={() => setLoaded((count) => count + 1)}
         className="block w-full border-0"
       />

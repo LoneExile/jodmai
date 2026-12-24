@@ -121,6 +121,8 @@ export type Cleaned = {
   html: string;
   tooCostly: boolean;
   blockedRemote: number;
+  /** The mail sets a colour of its own, so all of it is shown as sent, on white. */
+  coloured: boolean;
   /** Links whose words name another host than they go to; the app says so itself. */
   elsewhere: { shown: string; real: string }[];
 };
@@ -171,7 +173,22 @@ function links(root: Element): Cleaned['elsewhere'] {
 }
 
 /** What a mail's styles ask of the browser, added up as they are cleaned. */
-type Spent = { selectors: number; reading: number; blocked: number; keepsSpace: boolean };
+type Spent = {
+  selectors: number;
+  reading: number;
+  blocked: number;
+  keepsSpace: boolean;
+  /** Some declaration paints something: text, a background, a line or a shadow. */
+  coloured: boolean;
+};
+
+/** Properties that paint, and the values with which they paint nothing of their own. */
+const PAINTS = /color|^background-image$|shadow$|^fill$|^stroke$/;
+const UNPAINTED = new Set(
+  'initial inherit unset revert revert-layer currentcolor transparent none auto'.split(' '),
+);
+/** The same said in attributes. (A `background` picture is taken out altogether.) */
+const PAINTED = '[bgcolor], [color], body[text], body[link], body[vlink], body[alink]';
 
 /**
  * The declarations of a style that fetch nothing. They are read from the browser's own
@@ -185,6 +202,8 @@ function quiet(style: CSSStyleDeclaration, spent: Spent): string {
     if (property.startsWith('--') || !value) continue;
     // Generated text is repeated on every element a rule reaches.
     if (property === 'content' || value.length > MOST_VALUE || SLOW.has(property)) continue;
+    // The app says which scheme a mail is read in, not the mail.
+    if (property === 'color-scheme') continue;
     if (property === 'display' && value.includes('ruby')) continue;
     if (property.startsWith('white-space')) {
       if (value.includes('break-spaces')) continue;
@@ -194,11 +213,21 @@ function quiet(style: CSSStyleDeclaration, spent: Spent): string {
       if (REMOTE_IN_CSS.test(value)) spent.blocked++;
       continue;
     }
+    if (PAINTS.test(property) && !UNPAINTED.has(value)) spent.coloured = true;
     const important = style.getPropertyPriority(property) ? ' !important' : '';
     kept.push(`${property}: ${value}${important};`);
   }
   return kept.join(' ');
 }
+
+/**
+ * A media query as a light screen answers it. A mail's own dark rules on the app's white
+ * would change half its colours; without them it is shown whole, as sent to a light screen.
+ */
+const asLight = (media: string) =>
+  media.replace(/\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi, (_, scheme: string) =>
+    scheme.toLowerCase() === 'dark' ? '(max-width: 0px)' : '(min-width: 0px)',
+  );
 
 /** A style sheet's rules again, without @import, @font-face and whatever else is not one of these. */
 function rules(list: CSSRuleList, spent: Spent): string {
@@ -213,7 +242,7 @@ function rules(list: CSSRuleList, spent: Spent): string {
       return `${selector} { ${quiet(rule.style, spent)} ${nested} }`;
     }
     if (rule instanceof CSSMediaRule) {
-      return `@media ${rule.media.mediaText} { ${rules(rule.cssRules, spent)} }`;
+      return `@media ${asLight(rule.media.mediaText)} { ${rules(rule.cssRules, spent)} }`;
     }
     if (rule instanceof CSSSupportsRule && !FETCHES.test(rule.conditionText)) {
       return `@supports ${rule.conditionText} { ${rules(rule.cssRules, spent)} }`;
@@ -239,11 +268,22 @@ function weight(root: Element): number {
  * Cleans the styles and gathers every sheet into one: a browser takes many small ones far
  * longer than their sum. Says when showing them would cost too much.
  */
-function styles(root: Element): { sheet: string; blocked: number; tooCostly: boolean } {
+function styles(root: Element): {
+  sheet: string;
+  blocked: number;
+  tooCostly: boolean;
+  coloured: boolean;
+} {
   const elements = [...root.querySelectorAll('style')];
   const length = elements.reduce((sum, element) => sum + (element.textContent?.length ?? 0), 0);
-  if (length > MOST_CSS) return { sheet: '', blocked: 0, tooCostly: true };
-  const spent: Spent = { selectors: 0, reading: 0, blocked: 0, keepsSpace: false };
+  if (length > MOST_CSS) return { sheet: '', blocked: 0, tooCostly: true, coloured: false };
+  const spent: Spent = {
+    selectors: 0,
+    reading: 0,
+    blocked: 0,
+    keepsSpace: false,
+    coloured: false,
+  };
   const sheets = elements.map((element) => {
     const written = element.textContent ?? '';
     const type = element.getAttribute('type');
@@ -257,7 +297,7 @@ function styles(root: Element): { sheet: string; blocked: number; tooCostly: boo
     const kept = rules(sheet.cssRules, spent);
     if (!media) return kept;
     // As the browser reads it, so the attribute cannot write rules of its own.
-    return `@media ${new CSSStyleSheet({ media }).media.mediaText} { ${kept} }`;
+    return `@media ${asLight(new CSSStyleSheet({ media }).media.mediaText)} { ${kept} }`;
   });
   for (const element of root.querySelectorAll<HTMLElement>('[style]')) {
     element.setAttribute('style', quiet(element.style, spent));
@@ -272,6 +312,7 @@ function styles(root: Element): { sheet: string; blocked: number; tooCostly: boo
     sheet: sheets.join('\n').replaceAll('<', '\\3c '),
     blocked: spent.blocked,
     tooCostly,
+    coloured: spent.coloured,
   };
 }
 
@@ -355,8 +396,9 @@ export function sanitizeMailHtml(
     FORBID_ATTR: DROPPED_ATTRIBUTES,
     ALLOW_DATA_ATTR: false,
   }) as HTMLElement;
-  const { sheet, blocked, tooCostly } = styles(root);
-  if (tooCostly) return { html: '', tooCostly, blockedRemote: 0, elsewhere: [] };
+  const { sheet, blocked, tooCostly, coloured: styled } = styles(root);
+  if (tooCostly) return { html: '', tooCostly, blockedRemote: 0, coloured: true, elsewhere: [] };
+  const coloured = styled || root.querySelector(PAINTED) !== null;
   const other = links(root);
   const blockedRemote = pictures(root, cidUrl) + blocked;
   const body = root.querySelector('body');
@@ -364,5 +406,11 @@ export function sanitizeMailHtml(
   // table squeeze a column until its words come apart.
   const wrap = body && breakRuns(body) ? 'body { overflow-wrap: break-word; }\n' : '';
   const head = `<style>${wrap}${sheet}</style>`;
-  return { html: `${head}${body?.outerHTML ?? ''}`, tooCostly, blockedRemote, elsewhere: other };
+  return {
+    html: `${head}${body?.outerHTML ?? ''}`,
+    tooCostly,
+    blockedRemote,
+    coloured,
+    elsewhere: other,
+  };
 }

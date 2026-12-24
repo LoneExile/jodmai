@@ -168,8 +168,18 @@ function HtmlBody({
   onShown: () => void;
 }) {
   const { picturesTooLarge } = message;
+  const [light, setLight] = useState(false);
   return (
     <>
+      {!cleaned.coloured && (
+        <button
+          type="button"
+          onClick={() => setLight(!light)}
+          className="only-dark mb-2 text-small font-semibold text-accent hover:underline"
+        >
+          {light ? 'Dark background' : 'Light background'}
+        </button>
+      )}
       {cleaned.blockedRemote > 0 && (
         <p className="mb-2 text-small text-text-muted">
           Pictures from elsewhere are not shown, so that the sender cannot see you reading.
@@ -188,7 +198,7 @@ function HtmlBody({
         </p>
       )}
       <Elsewhere links={cleaned.elsewhere} />
-      <MessageFrame html={cleaned.html} onShown={onShown} />
+      <MessageFrame html={cleaned.html} themed={!cleaned.coloured && !light} onShown={onShown} />
     </>
   );
 }

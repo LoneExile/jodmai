@@ -47,9 +47,27 @@ const BASE = `
   }
 `;
 
-export const frameDocument = (html: string, origin: string) => `<!doctype html><html><head>
+/**
+ * For a mail with no colour of its own, in a dark scheme: the app's text and link colours on
+ * its raised surface, so that the mail is still a sheet of its own. A mail that sets any
+ * colour is never given this, since half-changed colours make words unreadable.
+ */
+const THEMED = `
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; }
+    html, body { background: #1d2027; color: #eceef3; }
+    a { color: #93aeff; }
+    .jm-off, .jm-off * { color: #a8afbd !important; }
+  }
+`;
+
+export const frameDocument = (
+  html: string,
+  origin: string,
+  themed: boolean,
+) => `<!doctype html><html><head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${policy(origin)}">
 <meta name="referrer" content="no-referrer">
 <base target="_blank">
-<style>${anuphan400}${anuphan600}${looped}${BASE}</style></head>${html}</html>`;
+<style>${anuphan400}${anuphan600}${looped}${BASE}${themed ? THEMED : ''}</style></head>${html}</html>`;

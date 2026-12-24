@@ -38,6 +38,25 @@
   color-scheme: dark;
 }
 
+/* What only a dark screen offers. */
+.only-dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .only-dark {
+    display: block;
+  }
+}
+
+:root[data-theme="light"] .only-dark {
+  display: none;
+}
+
+:root[data-theme="dark"] .only-dark {
+  display: block;
+}
+
 @theme inline {
   --color-*: initial;
   --color-bg: var(--bg);

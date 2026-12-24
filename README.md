@@ -99,6 +99,9 @@ keeps its words but its links are switched off and listed, so you can see where 
 A mail that would hold up the page, being very long or very elaborately built, is shown as its text,
 and styles that would do the same are ignored.
 
+On a dark screen a mail that sets no colour of its own is dark too, with a button to read it on
+white. One that sets any colour is shown on white, as sent.
+
 ## Known limits
 
 - It reads mail only: no receiving and no sending yet. One account.
