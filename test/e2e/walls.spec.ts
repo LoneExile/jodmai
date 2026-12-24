@@ -56,6 +56,11 @@ const VECTORS: Record<string, string> = {
   'css-env-set': '<p style="background-image: env(no, image\\2d set(&quot;U&quot; 1x))">x</p>',
   'css-env-inline': '<p style="height: 9px; background: e\\6ev(no, u\\72l(U))">x</p>',
   'css-attr': '<p data-u="U" style="background-image: im\\61ge-set(attr(data-u) 1x)">x</p>',
+  'css-border-image': '<div style="border: 5px solid; border-image: url(U) 1">x</div>',
+  'css-webkit-set':
+    '<style>.m { background: -webkit-image-set(url(U) 1x) }</style><p class="m">x</p>',
+  'body-background': '<body background="U">x</body>',
+  'math-image': '<math><mtext><img src="U"></mtext></math>',
 };
 const NAMES = Object.keys(VECTORS);
 const written = (name: string) => VECTORS[name]?.replaceAll('U', at(name)) ?? '';
