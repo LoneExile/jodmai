@@ -3,6 +3,7 @@
  * by an earlier version, or in need of attention.
  */
 import { setTimeout as sleep } from 'node:timers/promises';
+import { sql } from 'kysely';
 import { fault, rebuild } from './derived.ts';
 import { type IndexDeps, indexDelivery } from './index-message.ts';
 import { INDEX_VERSION } from './prepare.ts';
@@ -57,7 +58,8 @@ export async function runIndexer(
       .where('state', '=', 'pending')
       .orderBy('received_at')
       .limit(BATCH);
-    if (skip.length > 0) query = query.where('id', 'not in', skip);
+    // One parameter however many rest: a list of them would outgrow what a query may take.
+    if (skip.length > 0) query = query.where(sql<boolean>`not (id = any(${skip}::uuid[]))`);
     for (const { id } of await query.execute()) await take(index, id);
   }
 
@@ -69,7 +71,7 @@ export async function runIndexer(
       .where('derived', '=', 'waiting')
       .orderBy('received_at')
       .limit(BATCH);
-    if (skip.length > 0) query = query.where('id', 'not in', skip);
+    if (skip.length > 0) query = query.where(sql<boolean>`not (id = any(${skip}::uuid[]))`);
     for (const { id } of await query.execute()) await take(build, id);
   }
 
