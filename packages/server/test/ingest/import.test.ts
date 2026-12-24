@@ -11,6 +11,7 @@ import { createDb } from '../../src/db/client.ts';
 import { migrate } from '../../src/db/migrate.ts';
 import { createApp } from '../../src/http/app.ts';
 import { acceptImport, acceptInbound } from '../../src/ingest/accept.ts';
+import { openImport } from '../../src/ingest/imports.ts';
 import { type IndexDeps, indexDelivery } from '../../src/ingest/index-message.ts';
 import { runIndexer } from '../../src/ingest/runner.ts';
 import { addAddress } from '../../src/mail/addresses.ts';
@@ -230,8 +231,9 @@ describe('an import only adds', () => {
         { folder: 'Inbox', fromSent: false },
         new Date(),
       );
-      expect(accepted.duplicate).toBe(false);
-      expect(await indexDelivery(deps, accepted.deliveryId)).toMatchObject({ created: true });
+      // What another account holds is no copy: each gets the message.
+      expect(accepted.isNew).toBe(true);
+      expect((await indexDelivery(deps, accepted.deliveryId)).messageId).not.toBeNull();
     }
   });
 });
@@ -463,5 +465,28 @@ describe('a brief fault', () => {
     await running;
     expect(reads).toBeGreaterThanOrEqual(3);
     expect(await waiting()).toBe(0);
+  });
+
+  it('keeps a mail read, with every folder, when its first try failed', async () => {
+    const raw = new TextEncoder().encode(eml('two folders').replace(/\n/g, '\r\n'));
+    const run = await openImport(deps.db, owner, 'identity');
+    const found = (folder: string) =>
+      acceptImport(deps, owner, raw, { folder, fromSent: false, importId: run.id }, new Date());
+    const inbox = await found('Inbox');
+    const work = await found('Work');
+    const blobs = deps.blobs;
+    deps.blobs = {
+      ...blobs,
+      get: async () => {
+        throw new Error('503');
+      },
+    };
+    expect((await indexDelivery(deps, inbox.deliveryId)).attention).toBe(true);
+    deps.blobs = blobs;
+    await indexDelivery(deps, inbox.deliveryId);
+    await indexDelivery(deps, work.deliveryId);
+    expect((await listed()).map((m) => [m.subject, m.seen, m.labels])).toEqual([
+      ['two folders', true, ['inbox', 'Work']],
+    ]);
   });
 });

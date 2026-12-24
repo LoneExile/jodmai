@@ -237,16 +237,27 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       -- Null for mail that arrived; for imported mail, the folder it was found in.
       folder text,
       from_sent boolean not null default false,
+      -- Where it came from: null when it was received.
       import_id uuid references imports on delete set null,
-      -- Of the delivery that made the message: how the import left it, so that a resumed
+      -- Which message this is a copy of, and whether this delivery was the first of them.
+      mail_key text not null,
+      claims boolean not null,
+      -- What the message is to be like: read or not, and the label it gets.
+      seen boolean not null,
+      label_system text check (label_system in ('inbox', 'junk', 'trash')),
+      label_name text,
+      -- Of the delivery that claims the message: how its import left it, so that a resumed
       -- import can tell whether the owner has touched it since.
       left_as text,
+      failing_since timestamptz,
       -- 'attention': the message is listed, but something went wrong taking it in.
       state text not null default 'pending' check (state in ('pending', 'indexed', 'attention')),
       error text,
       message_ref uuid references messages on delete set null
     );
     create unique index deliveries_source on deliveries (owner_id, source_key);
+    -- One delivery alone claims each message.
+    create unique index deliveries_claim on deliveries (owner_id, mail_key) where claims;
     create index deliveries_pending on deliveries (received_at) where state = 'pending';
     create index deliveries_attention on deliveries (received_at) where state = 'attention';
     create index deliveries_message on deliveries (message_ref);

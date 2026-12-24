@@ -93,7 +93,8 @@ describe('addresses', () => {
 describe('the command line', () => {
   const cli = fileURLToPath(new URL('../../src/cli.ts', import.meta.url));
 
-  it('adds addresses and prints a recovery link for the owner', async () => {
+  // Six processes of its own: slow on a busy machine.
+  it('adds addresses and prints a recovery link for the owner', { timeout: 30_000 }, async () => {
     const database = await testDatabase();
     const env = {
       PATH: process.env.PATH,

@@ -14,7 +14,7 @@ import type { Log } from '../log.ts';
 import type { MailReader } from '../mail/reader.ts';
 import { INDEX_VERSION, prepare } from './prepare.ts';
 import { ensurePeople, labelId } from './records.ts';
-import { type Folder, folderLabel } from './sources.ts';
+import type { Folder } from './sources.ts';
 import { newThread, placeMail } from './thread.ts';
 
 export type IndexDeps = {
@@ -124,6 +124,8 @@ async function addLabel(trx: Db, ownerId: string, messageId: string, label: Fold
 }
 
 const INBOX: Folder = { system: 'inbox' };
+const isAway = (label: Folder) =>
+  'system' in label && (label.system === 'junk' || label.system === 'trash');
 
 /** All of a message that the owner can change: where it is, what it carries, how marked. */
 async function markOf(trx: Db, messageId: string): Promise<string> {
@@ -143,35 +145,33 @@ const leaveAs = async (trx: Db, deliveryId: string, messageId: string) =>
     .where('id', '=', deliveryId)
     .execute();
 
-/**
- * The delivery by which the unfinished import now running made this message, if nobody has
- * changed the message since.
- */
-async function madeByThisImport(
-  trx: Db,
-  delivery: Delivery,
-  messageId: string,
-): Promise<string | undefined> {
-  if (delivery.import_id === null) return undefined;
-  const made = await trx
-    .selectFrom('deliveries as d')
-    .innerJoin('imports as i', 'i.id', 'd.import_id')
-    .select(['d.id', 'd.left_as'])
-    .where('d.message_ref', '=', messageId)
-    .where('d.import_id', '=', delivery.import_id)
-    .where('d.left_as', 'is not', null)
-    .where('i.finished_at', 'is', null)
+/** The label this delivery's message is to carry. */
+function intended({ label_system, label_name }: Delivery): Folder | null {
+  if (label_system) return { system: label_system };
+  return label_name === null ? null : { name: label_name };
+}
+
+/** Read from the delivery alone, so that it does not matter who indexes it, or when. */
+const arrivalOf = (delivery: Delivery, unreadable: boolean) => ({
+  key: delivery.mail_key,
+  blob: delivery.blob,
+  receivedAt: delivery.received_at,
+  auth: { spf: delivery.spf, dkim: delivery.dkim, dmarc: delivery.dmarc },
+  imported: delivery.folder !== null,
+  fromSent: delivery.from_sent,
+  junk: delivery.label_system === 'junk',
+  unreadable,
+});
+
+/** The delivery that was first with a message: it says whose the message is. */
+const claimOf = (trx: Db, delivery: Delivery) =>
+  trx
+    .selectFrom('deliveries')
+    .selectAll()
+    .where('owner_id', '=', delivery.owner_id)
+    .where('mail_key', '=', delivery.mail_key)
+    .where('claims', '=', true)
     .executeTakeFirst();
-  return made && made.left_as === (await markOf(trx, messageId)) ? made.id : undefined;
-}
-
-function isJunk(folder: string | null): boolean {
-  const label = folder === null ? null : folderLabel(folder);
-  return label !== null && 'system' in label && label.system === 'junk';
-}
-
-const isAway = (label: Folder) =>
-  'system' in label && (label.system === 'junk' || label.system === 'trash');
 
 /** A message already here that this delivery is a copy of. */
 async function copyOf(trx: Db, ownerId: string, message: Prepared['message']) {
@@ -192,6 +192,24 @@ async function copyOf(trx: Db, ownerId: string, message: Prepared['message']) {
     .executeTakeFirst();
 }
 
+/**
+ * An import only ever adds. To a message the same, unfinished import made, and the owner
+ * has left as it was, it may add what it still owes; anything else stays as it is.
+ *
+ * @returns the delivery that claims the message, if this one may add to it
+ */
+async function owing(trx: Db, delivery: Delivery, messageId: string): Promise<string | undefined> {
+  const claim = await claimOf(trx, delivery);
+  if (!claim || claim.import_id !== delivery.import_id || claim.left_as === null) return undefined;
+  const open = await trx
+    .selectFrom('imports')
+    .select('id')
+    .where('id', '=', delivery.import_id as string)
+    .where('finished_at', 'is', null)
+    .executeTakeFirst();
+  return open && claim.left_as === (await markOf(trx, messageId)) ? claim.id : undefined;
+}
+
 async function attach(
   trx: Db,
   ownerId: string,
@@ -200,16 +218,12 @@ async function attach(
   existing: { id: string; direction: 'in' | 'out'; imported: boolean },
   mine: (address: string) => boolean,
 ): Promise<void> {
-  // An import only ever adds. To a message the same, unfinished import made, and the owner
-  // has left alone, it may add what it still owes; anything else stays as it is.
-  let maker: string | undefined;
-  if (delivery.folder !== null) {
-    maker = await madeByThisImport(trx, delivery, existing.id);
-    if (!maker) return;
-  }
+  let claim: string | undefined;
   let changed = false;
   if (delivery.folder !== null) {
-    const label = folderLabel(delivery.folder);
+    claim = await owing(trx, delivery, existing.id);
+    if (!claim) return;
+    const label = intended(delivery);
     // An old copy in Bin or Spam says nothing about a message kept elsewhere.
     if (label && !isAway(label)) changed = await addLabel(trx, ownerId, existing.id, label);
     // Found in a Sent folder: now known to be the owner's own.
@@ -234,7 +248,7 @@ async function attach(
   }
   if (!changed) return;
   await change(trx, ownerId, existing.id);
-  if (maker) await leaveAs(trx, maker, existing.id);
+  if (claim) await leaveAs(trx, claim, existing.id);
 }
 
 const others = (
@@ -271,8 +285,7 @@ async function insert(
       id,
       owner_id: ownerId,
       thread_id: thread,
-      // Imported history has been read elsewhere.
-      seen: message.imported,
+      seen: delivery.seen,
       created_seq: seq,
     })
     .execute();
@@ -288,38 +301,64 @@ async function insert(
       .values(attachments.map((a) => ({ ...a, message_id: id, owner_id: ownerId })))
       .execute();
   }
-  const label = delivery.folder === null ? INBOX : folderLabel(delivery.folder);
+  const label = intended(delivery);
   if (label) await addLabel(trx, ownerId, id, label);
   await placeMail(trx, ownerId, id);
   if (delivery.import_id) await leaveAs(trx, delivery.id, id);
   return id;
 }
 
+/**
+ * Does what one delivery intends: makes its message, or adds to the one that is there.
+ * The first delivery of a message says what it is made like, whichever is indexed first.
+ */
 async function store(
   trx: Db,
   delivery: Delivery,
   mail: ParsedMail,
-  unreadable: boolean,
-): Promise<{ messageId: string; created: boolean }> {
+  reason: string | null,
+): Promise<{ messageId: string | null; created: boolean }> {
   const ownerId = delivery.owner_id;
   if (delivery.envelope_to) await noteDeliveredTo(trx, ownerId, delivery.envelope_to);
   const mine = await ownerAddresses(trx, ownerId);
-  const arrival = {
-    blob: delivery.blob,
-    receivedAt: delivery.received_at,
-    auth: { spf: delivery.spf, dkim: delivery.dkim, dmarc: delivery.dmarc },
-    imported: delivery.folder !== null,
-    fromSent: delivery.from_sent,
-    junk: isJunk(delivery.folder),
-    unreadable,
-  };
-  const prepared = await prepare(mail, arrival, mine);
+  const prepared = await prepare(mail, arrivalOf(delivery, reason !== null), mine);
   const existing = await copyOf(trx, ownerId, prepared.message);
-  if (!existing) {
-    return { messageId: await insert(trx, ownerId, delivery, prepared, mine), created: true };
+  if (existing) {
+    await attach(trx, ownerId, delivery, prepared, existing, mine);
+    return { messageId: existing.id, created: false };
   }
-  await attach(trx, ownerId, delivery, prepared, existing, mine);
-  return { messageId: existing.id, created: false };
+  const claim = delivery.claims ? delivery : await claimOf(trx, delivery);
+  if (claim && claim.id !== delivery.id) {
+    // Not applied yet: it goes first, and this one is then added to what it made.
+    if (claim.state !== 'indexed') {
+      await apply(trx, claim, mail, reason);
+      return { ...(await store(trx, delivery, mail, reason)), created: true };
+    }
+    // Its message was made and is gone: the owner removed it, and a copy from an import
+    // does not bring it back. Mail that arrives is never dropped.
+    if (delivery.folder !== null) return { messageId: null, created: false };
+  }
+  return { messageId: await insert(trx, ownerId, delivery, prepared, mine), created: true };
+}
+
+/**
+ * Applies a delivery that the caller holds, and marks it applied, or in need of attention
+ * when its words could not be read.
+ */
+async function apply(trx: Db, delivery: Delivery, mail: ParsedMail, reason: string | null) {
+  const before = delivery.state === 'attention' ? await withdraw(trx, delivery) : undefined;
+  const made = await store(trx, delivery, mail, reason);
+  // What the owner did to the stand-in goes on to the message, not to another's copy.
+  if (before && made.created) {
+    const { seen, starred } = before;
+    await trx
+      .updateTable('messages')
+      .set({ seen, starred })
+      .where('id', '=', made.messageId)
+      .execute();
+  }
+  await setState(trx, delivery.id, reason, made.messageId);
+  return made.messageId;
 }
 
 export type Indexed = {
@@ -328,16 +367,13 @@ export type Indexed = {
   attention: boolean;
   /** Its words could not be read. */
   unreadable: boolean;
-  /** A message the mailbox did not have before. */
-  created: boolean;
 };
 
-/** Nothing to do: it is indexed, or gone. */
+/** Nothing to do: it is applied, or gone. */
 const done = (messageId: string | null): Indexed => ({
   messageId,
   attention: false,
   unreadable: false,
-  created: false,
 });
 
 /** The delivery, held together with all of its owner's mail: one message at a time. */
@@ -433,6 +469,7 @@ async function standIn(trx: Db, delivery: Delivery, mail: ParsedMail | null): Pr
       verified: false,
       unreadable: true,
       attention: true,
+      seen: delivery.seen,
       index_version: INDEX_VERSION,
       created_seq: seq,
     })
@@ -441,13 +478,14 @@ async function standIn(trx: Db, delivery: Delivery, mail: ParsedMail | null): Pr
   return id;
 }
 
-const setState = (trx: Db, deliveryId: string, reason: string | null, messageId: string) =>
+const setState = (trx: Db, deliveryId: string, reason: string | null, messageId: string | null) =>
   trx
     .updateTable('deliveries')
     .set({
       state: reason === null ? 'indexed' : 'attention',
       error: reason,
       message_ref: messageId,
+      failing_since: reason === null ? null : sql`coalesce(failing_since, now())`,
     })
     .where('id', '=', deliveryId)
     .execute();
@@ -463,10 +501,9 @@ async function setAside(
     db.transaction().execute(async (trx) => {
       const delivery = await held(trx, deliveryId);
       if (!delivery || delivery.state === 'indexed') return done(delivery?.message_ref ?? null);
-      const created = delivery.message_ref === null;
       const messageId = delivery.message_ref ?? (await standIn(trx, delivery, headers));
       await setState(trx, deliveryId, reason, messageId);
-      return { messageId, attention: true, unreadable: false, created };
+      return { messageId, attention: true, unreadable: false };
     });
   if (!mail) return list(null);
   // Should what the headers say be what cannot be stored, it is listed without them.
@@ -490,31 +527,18 @@ export async function indexDelivery(deps: IndexDeps, deliveryId: string): Promis
     const { mail, reason } = await read(deps, await deps.blobs.get(delivery.blob));
     headers = mail;
     const unreadable = reason !== null;
-    const attention = (messageId: string, created: boolean): Indexed => ({
+    const applied = (messageId: string | null): Indexed => ({
       messageId,
       attention: unreadable,
       unreadable,
-      created,
     });
 
     return await deps.db.transaction().execute(async (trx) => {
       const current = await held(trx, deliveryId);
       if (!current || current.state === 'indexed') return done(current?.message_ref ?? null);
       // Still not readable: what is listed stays, rather than being made anew each try.
-      if (unreadable && current.message_ref) return attention(current.message_ref, false);
-      const before = current.state === 'attention' ? await withdraw(trx, current) : undefined;
-      const { messageId, created } = await store(trx, current, mail, unreadable);
-      // What the owner did to the stand-in goes on to the message, not to another's copy.
-      if (before && created) {
-        const { seen, starred } = before;
-        await trx
-          .updateTable('messages')
-          .set({ seen, starred })
-          .where('id', '=', messageId)
-          .execute();
-      }
-      await setState(trx, deliveryId, reason, messageId);
-      return attention(messageId, created);
+      if (unreadable && current.message_ref) return applied(current.message_ref);
+      return applied(await apply(trx, current, mail, reason));
     });
   } catch (error) {
     deps.log.error(`indexing delivery ${deliveryId} failed: ${fault(error)}`);

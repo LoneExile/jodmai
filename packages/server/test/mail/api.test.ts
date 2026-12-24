@@ -258,16 +258,23 @@ describe('reading', () => {
       .returning('id')
       .executeTakeFirstOrThrow();
     expect(await subjects('inbox')).not.toContain('Theirs');
-    for (const path of [
+    const byId = [
       `/api/messages/${theirs}`,
       `/api/messages/${theirs}/raw`,
       `/api/threads/${thread_id}`,
       `/api/attachments/${attachment}`,
+    ];
+    for (const path of [
+      ...byId,
       '/api/messages/nonsense',
       '/api/threads/00000000-0000-4000-8000-000000000000',
     ]) {
       expect((await browser.request(path)).status, path).toBe(404);
     }
-    expect((await server.browser().request('/api/threads?folder=inbox')).status).toBe(401);
+    // Without a session nothing of the mail answers at all.
+    const stranger = server.browser();
+    for (const path of [...byId, '/api/threads', '/api/folders', '/api/settings']) {
+      expect((await stranger.request(path)).status, path).toBe(401);
+    }
   });
 });

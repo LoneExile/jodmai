@@ -25,6 +25,8 @@ export type Arrival = {
   /** Found in a junk folder of an import: not trusted for having been kept. */
   junk?: boolean;
   unreadable: boolean;
+  /** Which message it is a copy of, where that was settled when it was taken in. */
+  key?: string;
 };
 
 const MAX_ID = 998;
@@ -103,7 +105,8 @@ export async function prepare(
     // The owner sent it: a From line alone does not say so.
     direction: arrival.fromSent && from && mine(from.address) ? ('out' as const) : ('in' as const),
     // Copies of one message share this; what cannot be read is told apart by its bytes.
-    fingerprint: arrival.unreadable ? `raw:${arrival.blob}` : await fingerprint(mail),
+    fingerprint:
+      arrival.key ?? (arrival.unreadable ? `raw:${arrival.blob}` : await fingerprint(mail)),
     wire_id: null,
     message_id: mail.messageId ? idKey(mail.messageId) : null,
     in_reply_to: mail.inReplyTo.map(idKey),

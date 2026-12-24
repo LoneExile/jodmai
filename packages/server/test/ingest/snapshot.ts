@@ -30,7 +30,7 @@ export async function snapshot({ db, blobs }: IndexDeps & { blobs: BlobStore }) 
   }>`
     select m.thread_id, m.blob, m.subject, m.direction, m.seen, m.starred, m.attention,
         m.body_text, m.newcomer, m.received_at,
-        (select string_agg(coalesce(l.system, l.name), ',' order by 1)
+        (select string_agg(coalesce(l.system, l.name), ',' order by coalesce(l.system, l.name))
           from message_labels ml join labels l on l.id = ml.label_id
           where ml.message_id = m.id) as labels,
         (select string_agg(p.role || ':' || p.address, ',' order by p.role, p.position)

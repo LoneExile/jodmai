@@ -144,7 +144,13 @@ export interface DB {
     folder: Generated<string | null>;
     from_sent: Generated<boolean>;
     import_id: Generated<string | null>;
+    mail_key: string;
+    claims: boolean;
+    seen: boolean;
+    label_system: SystemLabel | null;
+    label_name: string | null;
     left_as: Generated<string | null>;
+    failing_since: Generated<Date | null>;
     state: Generated<'pending' | 'indexed' | 'attention'>;
     error: string | null;
     message_ref: string | null;

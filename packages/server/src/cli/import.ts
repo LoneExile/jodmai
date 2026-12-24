@@ -95,7 +95,7 @@ export async function importMail(
         return;
       }
     }
-    const { deliveryId } = await persist(() =>
+    const { deliveryId, isNew } = await persist(() =>
       acceptImport(
         deps,
         ownerId,
@@ -107,7 +107,7 @@ export async function importMail(
     const result = await persist(() => indexDelivery(deps, deliveryId));
     if (result.unreadable) count.unreadable++;
     else if (result.attention) count.attention++;
-    else if (result.created) count.stored++;
+    else if (isNew) count.stored++;
     else count.already++;
   }
 

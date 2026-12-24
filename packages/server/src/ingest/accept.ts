@@ -1,57 +1,86 @@
-/** Takes a message in: its bytes are stored first, then the row that says they are here. */
+/**
+ * Takes a message in. Its bytes are stored first; then, in one transaction, the row that
+ * says they are here, where they came from and what is to become of them. Whoever indexes
+ * the row later does exactly that.
+ */
+import { fingerprint } from '@jodmai/core/fingerprint';
 import type { Inbound } from '@jodmai/providers/types';
 import type { Insertable } from 'kysely';
 import { type BlobStore, hashOf } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
 import type { DB } from '../db/schema.ts';
+import type { MailReader } from '../mail/reader.ts';
+import { folderLabel } from './sources.ts';
 
-export type AcceptDeps = { db: Db; blobs: BlobStore };
-export type Accepted = { deliveryId: string; duplicate: boolean };
+export type AcceptDeps = { db: Db; blobs: BlobStore; reader: MailReader };
+export type Accepted = {
+  deliveryId: string;
+  /** The first of its owner's deliveries of this message: it is not already there. */
+  isNew: boolean;
+};
 
-type NewDelivery = Omit<Insertable<DB['deliveries']>, 'blob'>;
+type NewDelivery = Omit<Insertable<DB['deliveries']>, 'blob' | 'mail_key' | 'claims'>;
+
+/** Which message the bytes are a copy of: what they say, or themselves if that is unclear. */
+async function mailKey(reader: MailReader, raw: Uint8Array, sha256: string): Promise<string> {
+  try {
+    return await fingerprint(await reader.parse(raw));
+  } catch {
+    return `raw:${sha256}`;
+  }
+}
 
 async function accept(
-  { db, blobs }: AcceptDeps,
+  { db, blobs, reader }: AcceptDeps,
   delivery: NewDelivery,
   read: () => Promise<Uint8Array>,
 ): Promise<Accepted> {
-  const find = () =>
-    db
+  const find = (from: Db) =>
+    from
       .selectFrom('deliveries')
       .select(['id', 'blob'])
       // What another account holds is no copy of this.
       .where('owner_id', '=', delivery.owner_id)
       .where('source_key', '=', delivery.source_key)
       .executeTakeFirst();
-  const known = await find();
+  const known = await find(db);
   if (known) {
     // The files may be older than the database, after a restore.
     if (!(await blobs.has(known.blob))) await blobs.put(await read());
-    return { deliveryId: known.id, duplicate: true };
+    return { deliveryId: known.id, isNew: false };
   }
-  const { sha256, size } = await blobs.put(await read());
-  const inserted = await db.transaction().execute(async (trx) => {
+  const raw = await read();
+  // The bytes first: a row always has them.
+  const { sha256, size } = await blobs.put(raw);
+  const key = await mailKey(reader, raw, sha256);
+
+  return db.transaction().execute(async (trx) => {
     await trx
       .insertInto('blobs')
       .values({ sha256, size, unused_since: null })
       .onConflict((conflict) => conflict.column('sha256').doUpdateSet({ unused_since: null }))
       .execute();
-    return trx
-      .insertInto('deliveries')
-      .values({ ...delivery, blob: sha256 })
-      .onConflict((conflict) => conflict.columns(['owner_id', 'source_key']).doNothing())
-      .returning('id')
-      .executeTakeFirst();
+    const insert = (claims: boolean) =>
+      trx
+        .insertInto('deliveries')
+        .values({ ...delivery, blob: sha256, mail_key: key, claims })
+        .onConflict((conflict) => conflict.doNothing())
+        .returning('id')
+        .executeTakeFirst();
+    // The insert itself says whether the message is new: one delivery alone can claim it.
+    const first = await insert(true);
+    if (first) return { deliveryId: first.id, isNew: true };
+    const copy = await insert(false);
+    if (copy) return { deliveryId: copy.id, isNew: false };
+    // The same bytes were offered twice at once, and the other offer was quicker.
+    const other = (await find(trx)) as { id: string };
+    return { deliveryId: other.id, isNew: false };
   });
-  if (inserted) return { deliveryId: inserted.id, duplicate: false };
-  // The same message was offered twice at once, and the other offer was quicker.
-  const other = (await find()) as { id: string };
-  return { deliveryId: other.id, duplicate: true };
 }
 
 const stored = (value: string) => value.replaceAll('\0', '');
 
-/** For mail that arrived. The caller acknowledges it only after this returns. */
+/** For mail that arrived: unread, in the inbox. Acknowledged only after this returns. */
 export function acceptInbound(deps: AcceptDeps, ownerId: string, m: Inbound): Promise<Accepted> {
   const delivery = {
     owner_id: ownerId,
@@ -63,11 +92,17 @@ export function acceptInbound(deps: AcceptDeps, ownerId: string, m: Inbound): Pr
     dkim: m.auth?.dkim ?? 'unknown',
     dmarc: m.auth?.dmarc ?? 'unknown',
     spam: m.spam ?? null,
+    seen: false,
+    label_system: 'inbox' as const,
+    label_name: null,
   };
   return accept(deps, delivery, () => m.raw());
 }
 
-/** For imported mail: one delivery for each folder a message is found in. */
+/**
+ * For imported mail, one delivery for each folder a message is found in: read, under the
+ * folder's label.
+ */
 export function acceptImport(
   deps: AcceptDeps,
   ownerId: string,
@@ -75,6 +110,7 @@ export function acceptImport(
   source: { folder: string; fromSent: boolean; importId?: string },
   at: Date,
 ): Promise<Accepted> {
+  const label = folderLabel(source.folder);
   const delivery = {
     owner_id: ownerId,
     source_key: `import:${hashOf(raw)}:${source.folder}`,
@@ -88,6 +124,10 @@ export function acceptImport(
     folder: source.folder,
     from_sent: source.fromSent,
     import_id: source.importId ?? null,
+    // Imported history has been read elsewhere.
+    seen: true,
+    label_system: label && 'system' in label ? label.system : null,
+    label_name: label && 'name' in label ? label.name : null,
   };
   return accept(deps, delivery, async () => raw);
 }

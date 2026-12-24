@@ -3,10 +3,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fault, type IndexDeps, indexDelivery } from './index-message.ts';
 
 const BATCH = 50;
+const DAY = 86_400_000;
 /** The pauses before what failed is tried again, growing to the last. */
 const PAUSES = [1000, 4000, 16_000, 64_000, 256_000, 1_024_000, 3_600_000];
 
-/** Runs until the signal; the message in hand is finished first. */
+/**
+ * Runs until the signal; the message in hand is finished first. What keeps failing is tried
+ * ever less often, at last hourly, and daily once it has failed for a day. Nothing is given
+ * up, and a start, so also an update, tries all of it at once.
+ */
 export async function runIndexer(
   deps: IndexDeps,
   signal: AbortSignal,
@@ -14,18 +19,19 @@ export async function runIndexer(
 ): Promise<void> {
   /** What failed or needs attention: how often it was tried, and when it may be again. */
   const retries = new Map<string, { tries: number; at: number }>();
-  const later = (id: string) => {
+  const later = (id: string, failingSince?: Date | null) => {
     const tries = retries.get(id)?.tries ?? 0;
-    const pause = pauses[Math.min(tries, pauses.length - 1)] as number;
+    const old = failingSince && Date.now() - failingSince.getTime() >= DAY;
+    const pause = old ? DAY : (pauses[Math.min(tries, pauses.length - 1)] as number);
     retries.set(id, { tries: tries + 1, at: Date.now() + pause });
   };
-  async function take(id: string): Promise<void> {
+  async function take(id: string, failingSince?: Date | null): Promise<void> {
     try {
-      if ((await indexDelivery(deps, id)).attention) later(id);
+      if ((await indexDelivery(deps, id)).attention) later(id, failingSince);
       else retries.delete(id);
     } catch (error) {
       deps.log.error(`indexing delivery ${id} failed: ${fault(error)}`);
-      later(id);
+      later(id, failingSince);
     }
   }
 
@@ -50,7 +56,7 @@ export async function runIndexer(
       if (done === 0) {
         const attention = await deps.db
           .selectFrom('deliveries')
-          .select('id')
+          .select(['id', 'failing_since'])
           .where('state', '=', 'attention')
           .orderBy('received_at')
           .execute();
@@ -62,7 +68,7 @@ export async function runIndexer(
         starting = false;
         const due = attention.find(({ id }) => (retries.get(id)?.at ?? 0) <= Date.now());
         if (due) {
-          await take(due.id);
+          await take(due.id, due.failing_since);
           done++;
         }
       }

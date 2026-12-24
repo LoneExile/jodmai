@@ -456,4 +456,57 @@ describe('runIndexer', () => {
     const states = await deps.db.selectFrom('deliveries').select('state').execute();
     expect(states.map((s) => s.state).sort()).toEqual(['attention', 'indexed']);
   });
+
+  it('tries what keeps failing daily once it has for a day, and again at every start', async () => {
+    const old = await offer(from('ann@example.com', 'Old'));
+    const fresh = await offer(from('bo@example.com', 'Fresh'));
+    const blobOf = async (id: string) =>
+      (
+        await deps.db
+          .selectFrom('deliveries')
+          .select('blob')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).blob;
+    const reads = new Map<string, number>();
+    const away = {
+      ...deps,
+      blobs: {
+        ...deps.blobs,
+        get: async (sha256: string): Promise<Uint8Array> => {
+          reads.set(sha256, (reads.get(sha256) ?? 0) + 1);
+          throw new Error('away');
+        },
+      },
+    };
+    const [oldBlob, freshBlob] = [await blobOf(old), await blobOf(fresh)];
+    // The fresh one is the clock: retried again and again while the old one rests.
+    const runUntilFreshWasRead = async (times: number) => {
+      reads.clear();
+      const stop = new AbortController();
+      const running = runIndexer(away, stop.signal, { idleMs: 5, pauses: [5] });
+      await expect.poll(() => reads.get(freshBlob) ?? 0).toBeGreaterThanOrEqual(times);
+      stop.abort();
+      await running;
+    };
+    // Both failing for less than a day: both again and again.
+    await runUntilFreshWasRead(4);
+    expect(reads.get(oldBlob)).toBeGreaterThan(2);
+
+    await deps.db
+      .updateTable('deliveries')
+      .set({ failing_since: new Date(Date.now() - 2 * 86_400_000) })
+      .where('id', '=', old)
+      .execute();
+    for (let start = 0; start < 2; start++) {
+      await runUntilFreshWasRead(4);
+      expect(reads.get(oldBlob)).toBe(1);
+    }
+    // Still listed, and still waiting for its turn.
+    expect(await messages()).toHaveLength(2);
+    expect(await deps.db.selectFrom('deliveries').select('state').execute()).toEqual([
+      { state: 'attention' },
+      { state: 'attention' },
+    ]);
+  });
 });

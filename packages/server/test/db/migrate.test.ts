@@ -103,6 +103,9 @@ describe('the schema', () => {
     spf: 'unknown' as const,
     dkim: 'unknown' as const,
     dmarc: 'unknown' as const,
+    mail_key: source_key,
+    claims: true,
+    seen: false,
   });
 
   const message = (fingerprint: string) => ({
@@ -131,6 +134,15 @@ describe('the schema', () => {
     await db.insertInto('deliveries').values(delivery('inbound/1')).execute();
     await expect(
       db.insertInto('deliveries').values(delivery('inbound/1')).execute(),
+    ).rejects.toThrow(/unique/);
+  });
+
+  it('lets one delivery alone claim a message', async () => {
+    const copy = (key: string, claims: boolean) => ({ ...delivery(key), mail_key: 'm', claims });
+    await db.insertInto('deliveries').values(copy('claim/1', true)).execute();
+    await db.insertInto('deliveries').values(copy('claim/2', false)).execute();
+    await expect(
+      db.insertInto('deliveries').values(copy('claim/3', true)).execute(),
     ).rejects.toThrow(/unique/);
   });
 
