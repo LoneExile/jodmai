@@ -31,6 +31,16 @@ test('claims a new server with a passkey, signs out and back in', async ({ page 
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   expect((await page.request.get('/api/me')).status()).toBe(401);
 
+  // The notices of what is shipped are one click away, without signing in.
+  await expect(page.getByRole('link', { name: 'Licences' })).toHaveAttribute(
+    'href',
+    '/third-party.txt',
+  );
+  const notices = await (await page.request.get('/third-party.txt')).text();
+  expect(notices).toContain('Copyright 2026 LoneExile');
+  expect(notices).toContain('SIL OPEN FONT LICENSE');
+  expect(notices).toMatch(/dompurify \S+ \(/);
+
   await page.getByRole('button', { name: 'Use a passkey' }).click();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
 

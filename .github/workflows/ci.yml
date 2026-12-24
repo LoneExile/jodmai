@@ -72,6 +72,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec biome ci
       - run: pnpm exec tsc -b --noEmit . packages/web
+      - run: node scripts/licences.mjs check
 
   test:
     runs-on: ubuntu-24.04

@@ -14,6 +14,7 @@ import { type Me, signOut, signOutOtherDevices } from '../../api/auth.ts';
 import { explain } from '../../api/errors.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
+import { Licences } from '../../components/Licences.tsx';
 
 export const NAMES: Record<Folder, string> = {
   inbox: 'Inbox',
@@ -101,6 +102,7 @@ export function Account({ me }: { me: Me }) {
         </p>
       )}
       {others.isError && <Alert>{explain(others.error)}</Alert>}
+      <Licences className="px-3" />
     </div>
   );
 }

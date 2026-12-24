@@ -4,6 +4,7 @@ import { signInWithPasskey } from '../api/auth.ts';
 import { explain } from '../api/errors.ts';
 import { Alert } from '../components/Alert.tsx';
 import { Button } from '../components/Button.tsx';
+import { Licences } from '../components/Licences.tsx';
 import { Wordmark } from '../components/Logo.tsx';
 
 export function SignIn() {
@@ -31,6 +32,7 @@ export function SignIn() {
           <Alert>{explain(signIn.error)}</Alert>
         </div>
       )}
+      <Licences />
     </main>
   );
 }

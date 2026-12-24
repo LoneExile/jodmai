@@ -8,12 +8,19 @@ COPY packages/server/package.json packages/server/
 COPY packages/web/package.json packages/web/
 COPY packages/worker/package.json packages/worker/
 RUN pnpm install --frozen-lockfile --ignore-scripts
-COPY tsconfig.base.json ./
+COPY tsconfig.base.json LICENSE NOTICE ./
+COPY scripts/licences.mjs scripts/
 COPY packages packages
 RUN pnpm build
 
 FROM node:26.15.1-alpine
+LABEL org.opencontainers.image.title="Jodmai" \
+  org.opencontainers.image.licenses="Apache-2.0" \
+  org.opencontainers.image.authors="LoneExile" \
+  org.opencontainers.image.source="https://github.com/LoneExile/jodmai"
 WORKDIR /app
+# The notices of what the bundles carry are at web/third-party.txt.
+COPY LICENSE NOTICE ./
 # The bundles carry their dependencies: no node_modules in the image.
 COPY --from=build /app/dist dist
 COPY --from=build /app/packages/web/dist web

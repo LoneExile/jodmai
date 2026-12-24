@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
+  "author": "LoneExile",
   "type": "module",
   "exports": {
     "./*": "./src/*.ts"

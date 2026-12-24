@@ -46,6 +46,9 @@ const FILES = new Set([
   'scripts/public-rules.test.mjs',
   'scripts/private-strings.mjs',
   'scripts/allowed-hosts.txt',
+  'NOTICE',
+  'scripts/licences.mjs',
+  'scripts/licences.test.mjs',
 ]);
 
 const ICON = /^packages\/web\/public\/icons\/[^/]+\.(png|svg|ico|webp)$/;
