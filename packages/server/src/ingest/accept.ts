@@ -4,6 +4,7 @@
  * the row later does exactly that.
  */
 import { fingerprint } from '@jodmai/core/fingerprint';
+import { MailTooComplex, UnreadableMail } from '@jodmai/core/mime';
 import type { Inbound } from '@jodmai/providers/types';
 import type { Insertable } from 'kysely';
 import { type BlobStore, hashOf } from '../blobs/index.ts';
@@ -21,13 +22,21 @@ export type Accepted = {
 
 type NewDelivery = Omit<Insertable<DB['deliveries']>, 'blob' | 'mail_key' | 'claims'>;
 
+/** Readings of a mail before its bytes themselves stand for it. */
+const READINGS = 3;
+
 /** Which message the bytes are a copy of: what they say, or themselves if that is unclear. */
 async function mailKey(reader: MailReader, raw: Uint8Array, sha256: string): Promise<string> {
-  try {
-    return await fingerprint(await reader.parse(raw));
-  } catch {
-    return `raw:${sha256}`;
+  for (let reading = 0; reading < READINGS; reading++) {
+    try {
+      return await fingerprint(await reader.parse(raw));
+    } catch (error) {
+      // The mail itself cannot be read. Anything else, a deadline too, may pass: copies of
+      // a message must find each other, so it is read again.
+      if (error instanceof UnreadableMail && !(error instanceof MailTooComplex)) break;
+    }
   }
+  return `raw:${sha256}`;
 }
 
 async function accept(

@@ -1,11 +1,21 @@
-/** Indexes whatever has been taken in and is not yet shown, oldest first. */
+/**
+ * Indexes what has been taken in, oldest first, and makes anew what is not done: derived
+ * by an earlier version, or in need of attention.
+ */
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fault, type IndexDeps, indexDelivery } from './index-message.ts';
+import { fault, rebuild } from './derived.ts';
+import { type IndexDeps, indexDelivery } from './index-message.ts';
+import { INDEX_VERSION } from './prepare.ts';
 
 const BATCH = 50;
 const DAY = 86_400_000;
 /** The pauses before what failed is tried again, growing to the last. */
 const PAUSES = [1000, 4000, 16_000, 64_000, 256_000, 1_024_000, 3_600_000];
+
+/** One try at something; returns whether it is still not done. */
+type Work = (deps: IndexDeps, id: string) => Promise<boolean>;
+const index: Work = async (deps, id) => (await indexDelivery(deps, id)).attention;
+const build: Work = async (deps, id) => (await rebuild(deps, id)) === 'attention';
 
 /**
  * Runs until the signal; the message in hand is finished first. What keeps failing is tried
@@ -25,52 +35,90 @@ export async function runIndexer(
     const pause = old ? DAY : (pauses[Math.min(tries, pauses.length - 1)] as number);
     retries.set(id, { tries: tries + 1, at: Date.now() + pause });
   };
-  async function take(id: string, failingSince?: Date | null): Promise<void> {
+  let done = 0;
+  async function take(work: Work, id: string, failingSince?: Date | null): Promise<void> {
+    if (signal.aborted) return;
+    done++;
     try {
-      if ((await indexDelivery(deps, id)).attention) later(id, failingSince);
+      if (await work(deps, id)) later(id, failingSince);
       else retries.delete(id);
     } catch (error) {
-      deps.log.error(`indexing delivery ${id} failed: ${fault(error)}`);
+      deps.log.error(`indexing ${id} failed: ${fault(error)}`);
       later(id, failingSince);
     }
   }
+  const resting = () => [...retries].filter(([, retry]) => retry.at > Date.now()).map(([id]) => id);
 
+  async function pending(): Promise<void> {
+    const skip = resting();
+    let query = deps.db
+      .selectFrom('deliveries')
+      .select('id')
+      .where('state', '=', 'pending')
+      .orderBy('received_at')
+      .limit(BATCH);
+    if (skip.length > 0) query = query.where('id', 'not in', skip);
+    for (const { id } of await query.execute()) await take(index, id);
+  }
+
+  async function waiting(): Promise<void> {
+    const skip = resting();
+    let query = deps.db
+      .selectFrom('messages')
+      .select('id')
+      .where('derived', '=', 'waiting')
+      .orderBy('received_at')
+      .limit(BATCH);
+    if (skip.length > 0) query = query.where('id', 'not in', skip);
+    for (const { id } of await query.execute()) await take(build, id);
+  }
+
+  /** One of what needs attention, whose pause is over: the one that has been due longest. */
+  async function attention(starting: boolean): Promise<void> {
+    const failed = [
+      ...(await deps.db
+        .selectFrom('deliveries')
+        .select(['id', 'failing_since', 'received_at'])
+        .where('state', '=', 'attention')
+        .execute()
+        .then((rows) => rows.map((row) => ({ ...row, work: index })))),
+      ...(await deps.db
+        .selectFrom('messages')
+        .select(['id', 'failing_since', 'received_at'])
+        .where('derived', '=', 'attention')
+        .execute()
+        .then((rows) => rows.map((row) => ({ ...row, work: build })))),
+    ].sort((a, b) => a.received_at.getTime() - b.received_at.getTime());
+    // What waits at the start is tried at once: an update may have put it right.
+    const first = starting ? 0 : Date.now() + (pauses[0] as number);
+    for (const { id } of failed) if (!retries.has(id)) retries.set(id, { tries: 0, at: first });
+    const dueAt = (id: string) => retries.get(id)?.at ?? 0;
+    const [due] = failed
+      .filter(({ id }) => dueAt(id) <= Date.now())
+      .sort((a, b) => dueAt(a.id) - dueAt(b.id));
+    if (due) await take(due.work, due.id, due.failing_since);
+  }
+
+  let upgraded = false;
   let starting = true;
   while (!signal.aborted) {
-    let done = 0;
+    done = 0;
     try {
-      const resting = [...retries].filter(([, retry]) => retry.at > Date.now()).map(([id]) => id);
-      let pending = deps.db
-        .selectFrom('deliveries')
-        .select('id')
-        .where('state', '=', 'pending')
-        .orderBy('received_at')
-        .limit(BATCH);
-      if (resting.length > 0) pending = pending.where('id', 'not in', resting);
-      for (const { id } of await pending.execute()) {
-        if (signal.aborted) break;
-        await take(id);
-        done++;
-      }
-      // New mail first; then one of those that need attention, if its pause is over.
-      if (done === 0) {
-        const attention = await deps.db
-          .selectFrom('deliveries')
-          .select(['id', 'failing_since'])
-          .where('state', '=', 'attention')
-          .orderBy('received_at')
+      if (!upgraded) {
+        await deps.db
+          .updateTable('messages')
+          .set({ derived: 'waiting' })
+          .where('derived', '=', 'done')
+          .where('index_version', '<', INDEX_VERSION)
           .execute();
-        // What waits at the start is tried at once: an update may have put it right.
-        const first = starting ? 0 : Date.now() + (pauses[0] as number);
-        for (const { id } of attention) {
-          if (!retries.has(id)) retries.set(id, { tries: 0, at: first });
-        }
+        upgraded = true;
+      }
+      // New mail first, then what waits to be made anew, then one of what failed.
+      await pending();
+      if (done === 0) await waiting();
+      if (done === 0) {
+        await attention(starting);
         starting = false;
-        const due = attention.find(({ id }) => (retries.get(id)?.at ?? 0) <= Date.now());
-        if (due) {
-          await take(due.id, due.failing_since);
-          done++;
-        }
       }
     } catch (error) {
       deps.log.error(`the indexer could not look for mail: ${fault(error)}`);

@@ -103,7 +103,7 @@ function counts(): Record<string, number[]> {
 const listed = async () => {
   const rows = await deps.db
     .selectFrom('messages')
-    .select(['id', 'subject', 'seen', 'starred', 'attention', 'direction'])
+    .select(['id', 'subject', 'seen', 'starred', 'derived', 'direction'])
     .orderBy('subject')
     .orderBy('id')
     .execute();
@@ -311,27 +311,40 @@ describe('an import that was interrupted', () => {
     expect((await state()).received).toEqual(expect.arrayContaining(first));
   });
 
-  it('leaves alone what the owner has changed in between, and only that', async () => {
+  it('gives a marked message what it still owes, and leaves the marks', async () => {
     await filed();
     // Sent, then Inbox: all three are there, none has all its labels yet.
     await abortedAt(4);
-    const news = await deps.db
-      .selectFrom('messages')
-      .select('id')
-      .where('subject', '=', 'news')
-      .executeTakeFirstOrThrow();
     await deps.db
       .updateTable('messages')
-      .set({ starred: true })
-      .where('id', '=', news.id)
+      .set({ starred: true, seen: false })
+      .where('subject', '=', 'news')
       .execute();
     await run();
-    expect((await listed()).map((m) => [m.subject, m.labels])).toEqual([
-      ['news', ['inbox']],
-      ['Re: trip', ['inbox', 'Work']],
-      ['trip', ['inbox', 'Trips']],
-      ['undated', ['Trips']],
+    expect((await listed()).map((m) => [m.subject, m.seen, m.starred, m.labels])).toEqual([
+      ['news', false, true, ['inbox', 'Work']],
+      ['Re: trip', true, false, ['inbox', 'Work']],
+      ['trip', true, false, ['inbox', 'Trips']],
+      ['undated', true, false, ['Trips']],
     ]);
+  });
+
+  it('does not bring back to the inbox what the owner has moved', async () => {
+    await filed();
+    // Only the sent copy of the first mail is in.
+    await abortedAt(1);
+    const { id } = await deps.db.selectFrom('messages').select('id').executeTakeFirstOrThrow();
+    const bin = await deps.db
+      .insertInto('labels')
+      .values({ owner_id: owner, name: 'trash', color: null, system: 'trash' })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await deps.db
+      .insertInto('message_labels')
+      .values({ message_id: id, label_id: bin.id, owner_id: owner })
+      .execute();
+    await run();
+    expect((await listed()).find((m) => m.subject === 'trip')?.labels).toEqual(['trash', 'Trips']);
   });
 
   it('changes nothing once it has finished, however often it is run', async () => {
@@ -459,8 +472,8 @@ describe('a brief fault', () => {
     const stop = new AbortController();
     const running = runIndexer(deps, stop.signal, { idleMs: 10, pauses: [20, 40] });
     await expect
-      .poll(async () => (await listed()).map((m) => [m.subject, m.attention]))
-      .toEqual([['healthy', false]]);
+      .poll(async () => (await listed()).map((m) => [m.subject, m.derived]))
+      .toEqual([['healthy', 'done']]);
     stop.abort();
     await running;
     expect(reads).toBeGreaterThanOrEqual(3);

@@ -73,6 +73,7 @@ export async function threadStore(owner: string) {
           dkim: 'unknown',
           dmarc: 'unknown',
           verified: !mail.failed,
+          derived: 'done',
           index_version: 1,
           created_seq: 1,
         })

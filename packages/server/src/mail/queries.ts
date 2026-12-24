@@ -12,7 +12,7 @@ import { impersonationSigns } from '@jodmai/core/sender';
 import type { Verdict } from '@jodmai/core/types';
 import { type RawBuilder, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
-import type { ParticipantRole } from '../db/schema.ts';
+import type { Derived, ParticipantRole } from '../db/schema.ts';
 
 /** An id no row has, for a label the owner does not have yet. */
 const NONE = '00000000-0000-0000-0000-000000000000';
@@ -59,7 +59,7 @@ type Row = {
   mine: boolean;
   verified: boolean;
   newcomer: boolean;
-  attention: boolean;
+  derived: Derived;
   subject: string;
   preview: string;
   received_at: Date;
@@ -71,7 +71,7 @@ type Row = {
 };
 
 const columns = sql`m.id, m.thread_id, m.from_addr, m.from_name, m.from_key, m.mine,
-  m.verified, m.newcomer, m.attention, m.subject, m.preview, m.received_at, m.seen, m.starred,
+  m.verified, m.newcomer, m.derived, m.subject, m.preview, m.received_at, m.seen, m.starred,
   (select count(*)::int from attachments a where a.message_id = m.id and not a.inline)
     as attachments`;
 
@@ -89,7 +89,7 @@ function marks(row: Row): Marks {
     suspicious: signs.includes('name_address_mismatch') || (unusualAddress && !row.verified),
     unusualAddress,
     newInThread: row.newcomer,
-    attention: row.attention,
+    attention: row.derived === 'attention',
   };
 }
 

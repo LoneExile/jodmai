@@ -147,7 +147,7 @@ function Body({ message }: { message: MessageView }) {
       <p className="rounded-md bg-bg-subtle p-4">
         {message.tooComplex
           ? 'This message is too complex to show.'
-          : 'This message could not be taken in completely. It will be tried again after an update.'}{' '}
+          : 'This message could not be taken in completely. It will be tried again.'}{' '}
         <a href={raw} download className="font-semibold text-accent underline">
           Download the original
         </a>

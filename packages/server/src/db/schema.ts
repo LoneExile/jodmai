@@ -9,6 +9,8 @@ export type Role = 'owner' | 'member';
 export type AddressKind = 'primary' | 'alias' | 'external';
 export type SystemLabel = 'inbox' | 'junk' | 'trash';
 export type ParticipantRole = 'from' | 'to' | 'cc' | 'bcc' | 'reply-to';
+/** How far what is derived from a message's raw mail has come. */
+export type Derived = 'done' | 'waiting' | 'attention';
 
 export interface DB {
   users: { id: Generated<string>; name: string; role: Role; created_at: Created };
@@ -116,7 +118,9 @@ export interface DB {
     newcomer: Generated<boolean>;
     automated: Generated<boolean>;
     unreadable: Generated<boolean>;
-    attention: Generated<boolean>;
+    derived: Derived;
+    derived_error: Generated<string | null>;
+    failing_since: Generated<Date | null>;
     open: Generated<boolean>;
     topic: string;
     index_version: number;

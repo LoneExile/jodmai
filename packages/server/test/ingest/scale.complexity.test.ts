@@ -88,7 +88,7 @@ async function fill(url: string): Promise<void> {
   const columns = sql.raw(`(id, owner_id, thread_id, parent_id, blob, direction, fingerprint,
     message_id, in_reply_to, refs, from_addr, from_key, subject, topic, received_at, body_text,
     preview, has_html, has_layout, list_unsubscribe, spf, dkim, dmarc, verified, open,
-    index_version, created_seq)`);
+    derived, index_version, created_seq)`);
   const rest = sql.raw(`'', '', false, false, false, 'unknown', 'unknown', 'unknown', true`);
   await sql`
     insert into messages ${columns}
@@ -99,7 +99,7 @@ async function fill(url: string): Promise<void> {
         case when i % 4 > 0 then array['m' || (i - 1) || '@x'] else '{}' end,
         'p' || (i % 2000) || '@x.example', 'p' || (i % 2000) || '@x.example',
         'Re: topic ' || ((i / 4) % 5000), 'topic ' || ((i / 4) % 5000),
-        timestamptz '2025-01-01' + i * interval '15 seconds', ${rest}, i % 2000 < 100, 1, i
+        timestamptz '2025-01-01' + i * interval '15 seconds', ${rest}, i % 2000 < 100, 'done', 1, i
       from generate_series(0, ${sql.lit(MAILS - 1)}) i
   `.execute(db);
   for (const [name, id, cites] of [
@@ -116,7 +116,7 @@ async function fill(url: string): Promise<void> {
       select md5(${sql.lit(`${name}-`)} || i)::uuid, ${owner}, md5(${sql.lit(name)} || i)::uuid,
           null, 'seed', 'in', ${sql.lit(name)} || i, ${sql.raw(id)}, ${sql.raw(cites)},
           ${sql.raw(cites)}, 'x@evil.test', 'x@evil.test', 'spam', 'spam',
-          timestamptz '2025-02-01' + i * interval '1 second', ${rest}, false, 1, i
+          timestamptz '2025-02-01' + i * interval '1 second', ${rest}, false, 'done', 1, i
         from generate_series(1, 5000) i
     `.execute(db);
   }

@@ -5,10 +5,12 @@ import { addressAdd } from './cli/address.ts';
 import { importUntilInterrupted } from './cli/import.ts';
 import { passkeyList, passkeyRemove } from './cli/passkey.ts';
 import { recover } from './cli/recover.ts';
+import { reindexMail } from './cli/reindex.ts';
 import { sessionsEnd } from './cli/sessions.ts';
 import { type Config, ConfigError, loadConfig } from './config.ts';
 import { createDb, type Db } from './db/client.ts';
 import { migrate } from './db/migrate.ts';
+import type { IndexDeps } from './ingest/index-message.ts';
 import { consoleLog as log } from './log.ts';
 import { createMailReader } from './mail/reader.ts';
 
@@ -19,26 +21,32 @@ const USAGE = `usage:
   jodmai passkey remove <id>                forget a passkey and end what it signed in
   jodmai address add <address> [--external] add one of your addresses
   jodmai import <path> [--label <name>] [--sent]
-                                            take in .eml and mbox files`;
+                                            take in .eml and mbox files
+  jodmai reindex [<message id>]             make anew what is read out of the stored mail`;
 
 type Command = {
-  /** How many arguments follow the command's words. */
+  /** How many arguments follow the command's words; the last may be left out if optional. */
   args: number;
+  optional?: boolean;
   run(db: Db, ownerId: string, config: Config, argument: string, flags: Flags): Promise<number>;
 };
 
 type Flags = { external: boolean; sent: boolean; label?: string | undefined };
 
-async function runImport(db: Db, ownerId: string, config: Config, path: string, flags: Flags) {
+/** Runs what needs the stored mail read. */
+async function reading(db: Db, config: Config, work: (deps: IndexDeps) => Promise<number>) {
   const reader = createMailReader();
   try {
-    const deps = { db, blobs: openBlobStore(config.storage), reader, log };
-    const { label, sent } = flags;
-    return await importUntilInterrupted(deps, ownerId, path, { sent, ...(label && { label }) });
+    return await work({ db, blobs: openBlobStore(config.storage), reader, log });
   } finally {
     await reader.close();
   }
 }
+
+const runImport: Command['run'] = (db, ownerId, config, path, { label, sent }) =>
+  reading(db, config, (deps) =>
+    importUntilInterrupted(deps, ownerId, path, { sent, ...(label && { label }) }),
+  );
 
 const COMMANDS = new Map<string, Command>([
   ['recover', { args: 0, run: (db, owner, config) => recover(db, config, owner, log) }],
@@ -53,6 +61,15 @@ const COMMANDS = new Map<string, Command>([
     },
   ],
   ['import', { args: 1, run: runImport }],
+  [
+    'reindex',
+    {
+      args: 1,
+      optional: true,
+      run: (db, owner, config, id) =>
+        reading(db, config, (deps) => reindexMail(deps, owner, id || null)),
+    },
+  ],
 ]);
 
 async function run(): Promise<number> {
@@ -72,7 +89,8 @@ async function run(): Promise<number> {
   const words = COMMANDS.has(positionals[0] ?? '') ? 1 : 2;
   const command = COMMANDS.get(positionals.slice(0, words).join(' '));
   const args = positionals.slice(words);
-  if (!command || args.length !== command.args) {
+  const fewest = command ? command.args - (command.optional ? 1 : 0) : 0;
+  if (!command || args.length < fewest || args.length > command.args) {
     log.error(USAGE);
     return 2;
   }

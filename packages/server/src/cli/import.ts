@@ -6,8 +6,9 @@
 import { basename, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { acceptImport } from '../ingest/accept.ts';
+import { fault, ownerAddresses } from '../ingest/derived.ts';
 import { finishImport, identityOf, openImport } from '../ingest/imports.ts';
-import { fault, type IndexDeps, indexDelivery, ownerAddresses } from '../ingest/index-message.ts';
+import { type IndexDeps, indexDelivery } from '../ingest/index-message.ts';
 import { type Found, listMail, type MailSource, readMail } from '../ingest/sources.ts';
 
 export type ImportOptions = {

@@ -126,6 +126,7 @@ describe('the schema', () => {
     dmarc: 'unknown' as const,
     verified: false,
     topic: '',
+    derived: 'done' as const,
     index_version: 1,
     created_seq: 1,
   });

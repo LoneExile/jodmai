@@ -169,18 +169,22 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       newcomer boolean not null default false,
       -- A list, bulk or automatic mail: nobody typed it to the owner.
       automated boolean not null default false,
-      -- The bytes could not be read: listed, and there to download.
+      -- Its words could not be read: it shows what its headers say, and is there to download.
       unreadable boolean not null default false,
-      -- Something went wrong taking it in; it is tried again after an update.
-      attention boolean not null default false,
       -- Its thread may be joined by a reply without headers: no stranger started it.
       open boolean not null default false,
       -- The subject without reply and forward marks.
       topic text not null,
+      -- How far what is derived from the raw mail has come, and the version of the code
+      -- that made it (0: never read whole). Anything but 'done' is tried again.
+      derived text not null check (derived in ('done', 'waiting', 'attention')),
+      derived_error text,
+      failing_since timestamptz,
       index_version integer not null,
       created_seq bigint not null,
       unique (owner_id, fingerprint)
     );
+    create index messages_unbuilt on messages (received_at) where derived <> 'done';
     create index messages_arrival on messages (owner_id, received_at desc, id);
     create index messages_thread on messages (thread_id, received_at);
     create index messages_wire_id on messages (owner_id, wire_id, received_at);
@@ -246,11 +250,11 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       seen boolean not null,
       label_system text check (label_system in ('inbox', 'junk', 'trash')),
       label_name text,
-      -- Of the delivery that claims the message: how its import left it, so that a resumed
-      -- import can tell whether the owner has touched it since.
+      -- Of the delivery that claims the message: where it was last put (its system labels),
+      -- so that a resumed import can tell whether the owner has moved it since.
       left_as text,
       failing_since timestamptz,
-      -- 'attention': the message is listed, but something went wrong taking it in.
+      -- 'indexed': what it intends is done to its message. 'attention': doing it failed.
       state text not null default 'pending' check (state in ('pending', 'indexed', 'attention')),
       error text,
       message_ref uuid references messages on delete set null
@@ -261,6 +265,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     create index deliveries_pending on deliveries (received_at) where state = 'pending';
     create index deliveries_attention on deliveries (received_at) where state = 'attention';
     create index deliveries_message on deliveries (message_ref);
+    create index deliveries_copies on deliveries (owner_id, mail_key);
 
     create table message_participants (
       message_id uuid not null references messages on delete cascade,

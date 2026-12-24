@@ -3,6 +3,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
+import { sql } from 'kysely';
 import serverPackage from '../../package.json' with { type: 'json' };
 import { isClaimed } from '../auth/setup.ts';
 import type { Deps } from '../deps.ts';
@@ -75,13 +76,18 @@ export function createApp(deps: Deps): Hono<Env> {
 
   app.get('/healthz', async (c) => {
     try {
-      // Deliveries taken in that are not yet fully in the mailbox.
-      const { waiting } = await deps.db
-        .selectFrom('deliveries')
-        .select((eb) => eb.fn.countAll<number>().as('waiting'))
-        .where((eb) => eb.or([eb('state', '=', 'pending'), eb('state', '=', 'attention')]))
-        .executeTakeFirstOrThrow();
-      return c.json({ ok: true, version: serverPackage.version, waiting });
+      // Mail taken in that is not yet fully in the mailbox: not listed, or not done.
+      const { rows } = await sql<{ waiting: number }>`
+        select (select count(*) from deliveries where state <> 'indexed')
+             + (select count(*) from messages m where m.derived <> 'done' and not exists (
+                  select 1 from deliveries d where d.message_ref = m.id and d.state <> 'indexed'))
+             as waiting
+      `.execute(deps.db);
+      return c.json({
+        ok: true,
+        version: serverPackage.version,
+        waiting: Number(rows[0]?.waiting),
+      });
     } catch {
       return c.json({ ok: false, version: serverPackage.version }, 503);
     }

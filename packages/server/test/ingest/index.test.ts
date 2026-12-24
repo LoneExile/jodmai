@@ -165,11 +165,11 @@ describe('indexDelivery', () => {
     const raw = deeplyNested(200);
     await arrive(new TextDecoder().decode(raw));
     const [message] = await messages();
-    expect(message).toMatchObject({ unreadable: true, attention: true, body_text: '' });
+    expect(message).toMatchObject({ unreadable: true, derived: 'attention', body_text: '' });
+    expect(message?.derived_error).toBeTruthy();
     expect(await deps.blobs.get(message?.blob ?? '')).toHaveLength(raw.length);
     const delivery = await deps.db.selectFrom('deliveries').selectAll().executeTakeFirstOrThrow();
-    expect(delivery).toMatchObject({ state: 'attention', message_ref: message?.id });
-    expect(delivery.error).toBeTruthy();
+    expect(delivery).toMatchObject({ state: 'indexed', message_ref: message?.id });
   });
 
   it('counts a message as received when it arrived, whatever its date says', async () => {
@@ -297,7 +297,7 @@ describe('a delivery something goes wrong with', () => {
       .selectFrom('messages')
       .innerJoin('message_labels', 'message_labels.message_id', 'messages.id')
       .innerJoin('labels', 'labels.id', 'label_id')
-      .select(['messages.id', 'blob', 'attention', 'subject', 'body_text'])
+      .select(['messages.id', 'blob', 'derived', 'subject', 'body_text'])
       .where('messages.id', '=', delivery.message_ref)
       .where('labels.system', '=', 'inbox')
       .executeTakeFirstOrThrow();
@@ -314,10 +314,10 @@ describe('a delivery something goes wrong with', () => {
       const result = await indexDelivery({ ...deps, db: failing.db }, id);
       if (!failing.fired()) break;
       faults++;
-      expect(result.attention, `query ${n}`).toBe(true);
       const { delivery, message } = await listed(id);
-      expect(delivery.state, `query ${n}`).toBe('attention');
-      expect(message.attention).toBe(true);
+      // Either applying failed, or it was done and only the look back at it failed.
+      expect(delivery.state === 'attention', `query ${n}`).toBe(result.attention);
+      expect(message.derived, `query ${n}`).toBe(result.attention ? 'attention' : 'done');
       await deps.db
         .updateTable('messages')
         .set({ seen: true })
@@ -328,7 +328,7 @@ describe('a delivery something goes wrong with', () => {
         attention: false,
       });
       const after = await listed(id);
-      expect(after.message).toMatchObject({ attention: false, body_text: 'Yes.' });
+      expect(after.message).toMatchObject({ derived: 'done', body_text: 'Yes.' });
       const stored = await deps.db
         .selectFrom('messages')
         .selectAll()
@@ -370,7 +370,7 @@ describe('a delivery something goes wrong with', () => {
     const id = await offer(from('ann@example.com'));
     const changed = change();
     const result = await indexDelivery({ ...deps, ...changed }, id);
-    expect(result.attention).toBe(true);
+    expect(result.attention || result.unreadable).toBe(true);
     if (changed.blobs) {
       const delivery = await deps.db
         .selectFrom('deliveries')
@@ -403,7 +403,7 @@ describe('ids and folders', () => {
     await arrive(from('bo@example.com', 'Re: Lunch', { 'In-Reply-To': long, References: long }));
     const [first, second] = await messages();
     expect(first?.message_id).toMatch(/^sha256:[0-9a-f]{64}$/);
-    expect(second).toMatchObject({ thread_id: first?.thread_id, attention: false });
+    expect(second).toMatchObject({ thread_id: first?.thread_id, derived: 'done' });
   });
 
   it('does not trust mail for having been imported from a junk folder', async () => {
@@ -493,14 +493,13 @@ describe('runIndexer', () => {
     await runUntilFreshWasRead(4);
     expect(reads.get(oldBlob)).toBeGreaterThan(2);
 
-    await deps.db
-      .updateTable('deliveries')
-      .set({ failing_since: new Date(Date.now() - 2 * 86_400_000) })
-      .where('id', '=', old)
-      .execute();
+    const longAgo = { failing_since: new Date(Date.now() - 2 * 86_400_000) };
+    await deps.db.updateTable('deliveries').set(longAgo).where('id', '=', old).execute();
+    await deps.db.updateTable('messages').set(longAgo).where('blob', '=', oldBlob).execute();
     for (let start = 0; start < 2; start++) {
       await runUntilFreshWasRead(4);
-      expect(reads.get(oldBlob)).toBe(1);
+      // Once for the delivery and once for its message.
+      expect(reads.get(oldBlob)).toBe(2);
     }
     // Still listed, and still waiting for its turn.
     expect(await messages()).toHaveLength(2);

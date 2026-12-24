@@ -102,8 +102,12 @@ export async function prepare(
 
   const message = {
     blob: arrival.blob,
-    // The owner sent it: a From line alone does not say so.
-    direction: arrival.fromSent && from && mine(from.address) ? ('out' as const) : ('in' as const),
+    // The owner sent it: a From line alone does not say so. Found among sent mail with no
+    // words to be read, it is taken for his.
+    direction:
+      arrival.fromSent && (from ? mine(from.address) : arrival.unreadable)
+        ? ('out' as const)
+        : ('in' as const),
     // Copies of one message share this; what cannot be read is told apart by its bytes.
     fingerprint:
       arrival.key ?? (arrival.unreadable ? `raw:${arrival.blob}` : await fingerprint(mail)),
@@ -143,8 +147,8 @@ export async function prepare(
     imported: arrival.imported,
     automated: isAutomated(mail),
     unreadable: arrival.unreadable,
-    attention: arrival.unreadable,
-    index_version: INDEX_VERSION,
+    derived: arrival.unreadable ? ('attention' as const) : ('done' as const),
+    index_version: arrival.unreadable ? 0 : INDEX_VERSION,
   };
   const attachments = mail.parts.map((part) => ({
     part_id: part.partId,
