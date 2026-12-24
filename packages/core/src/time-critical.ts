@@ -17,10 +17,11 @@ const CODE_WORD =
 
 /**
  * 4 to 8 digits, 6 to 8 letters and digits, or two groups of 2 to 4 digits with one space or
- * hyphen between: no part of a longer number, date, time or sum.
+ * hyphen between, one of them 3 digits or more and not a span of years: no part of a longer
+ * number, date, time or sum.
  */
 const TOKEN =
-  /(?<![a-z0-9]|\d[.,:/-]|[฿$€£]\s?)(?:(?<!\d[ \u00a0\u202f])\d{2,4}[ \u00a0\u202f-]\d{2,4}(?![ \u00a0\u202f]\d)|\d{4,8}|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{6,8})(?![a-z0-9]|[.,:/-]\d|\s?(?:บาท|thb|usd|eur|baht))/giu;
+  /(?<![a-z0-9]|\d[.,:/-]|[฿$€£]\s?)(?:(?<!\d[ \u00a0\u202f])(?!(?:19|20)\d\d[ \u00a0\u202f-](?:19|20)\d\d(?!\d))(?=\d{3}|\d\d[ \u00a0\u202f-]\d{3})\d{2,4}[ \u00a0\u202f-]\d{2,4}(?![ \u00a0\u202f]\d)|\d{4,8}|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{6,8})(?![a-z0-9]|[.,:/-]\d|\s?(?:บาท|thb|usd|eur|baht))/giu;
 
 /** A subject that says outright a code is inside: it counts even beside an unsubscribe header. */
 const SAYS_CODE = /\b(?:verification|sign[- ]?in|security) code\b|\botp\b|รหัสยืนยัน/iu;

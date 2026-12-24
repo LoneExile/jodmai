@@ -66,6 +66,9 @@ describe('a code that cannot wait', () => {
     expect(findCodes('Code', 'Your code is 123 456.')).toEqual(['123 456']);
     expect(findCodes('Code', 'รหัส 4829-13')).toEqual(['4829-13']);
     expect(findCodes('Code', 'code 2026-12-24')).toEqual([]);
+    // Years, hours and dates beside a code are none, and do not hide it.
+    expect(findCodes('Code', 'Your code is 4829. (c) 2010-2026')).toEqual(['4829']);
+    expect(findCodes('Code', 'Code desk open 09-18, closed 24 12')).toEqual([]);
   });
 
   it('is found however long the mail is, and only next to a word for it', () => {
