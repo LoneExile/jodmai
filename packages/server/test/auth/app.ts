@@ -1,11 +1,17 @@
 /** An application on a fresh database, and a client that behaves like its web page. */
 import { randomBytes } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Hono } from 'hono';
+import { fsBlobStore } from '../../src/blobs/fs.ts';
 import { type Config, loadConfig } from '../../src/config.ts';
 import { createDb, type Db } from '../../src/db/client.ts';
 import { migrate } from '../../src/db/migrate.ts';
 import { createApp } from '../../src/http/app.ts';
 import type { Env } from '../../src/http/env.ts';
+import type { IndexDeps } from '../../src/ingest/index-message.ts';
+import { createMailReader } from '../../src/mail/reader.ts';
 import { testDatabase } from '../database.ts';
 import { type Authenticator, authenticator } from './authenticator.ts';
 
@@ -24,6 +30,8 @@ export type Browser = {
 export type Harness = {
   app: Hono<Env>;
   db: Db;
+  /** What the indexer of this server works with. */
+  deps: IndexDeps;
   clock: { now: Date };
   config: Config;
   logged: string[];
@@ -47,16 +55,18 @@ export async function harness(env: Record<string, string> = {}): Promise<Harness
     DATABASE_URL: database.url,
     ...env,
   });
-  const app = createApp({
+  const directory = await mkdtemp(join(tmpdir(), 'app-'));
+  const deps = {
     db,
-    config,
-    setupCode: CODE,
-    clock: () => clock.now,
+    blobs: fsBlobStore(directory),
+    reader: createMailReader(),
     log: {
-      info: (message) => void logged.push(message),
-      error: (message) => void logged.push(message),
+      info: (message: string) => void logged.push(message),
+      error: (message: string) => void logged.push(message),
     },
-  });
+    trustedAuthServId: 'mx.example',
+  };
+  const app = createApp({ ...deps, config, setupCode: CODE, clock: () => clock.now });
 
   /** A browser: keeps the session cookie and sends the page's origin. */
   function browser(headers: Record<string, string> = {}, peer?: string): Browser {
@@ -111,6 +121,8 @@ export async function harness(env: Record<string, string> = {}): Promise<Harness
   return {
     app,
     db,
+    /** What the indexer of this server works with. */
+    deps,
     clock,
     config,
     logged,
@@ -118,8 +130,10 @@ export async function harness(env: Record<string, string> = {}): Promise<Harness
     async close() {
       if (closed) return;
       closed = true;
+      await deps.reader.close();
       await db.destroy();
       await database.drop();
+      await rm(directory, { recursive: true, force: true });
     },
   };
 }

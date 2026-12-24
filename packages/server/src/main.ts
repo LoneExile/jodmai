@@ -22,16 +22,14 @@ try {
         : `first run: open ${config.appUrl.origin} and enter this setup code: ${setupCode}`,
     );
   }
-  const app = createApp({ db, config, setupCode, clock: () => new Date(), log });
+  const blobs = openBlobStore(config.storage);
+  const reader = createMailReader();
+  const app = createApp({ db, config, setupCode, clock: () => new Date(), log, blobs, reader });
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, ({ port }) =>
     log.info(`listening on ${config.host}:${port}`),
   );
-  const reader = createMailReader();
   const stop = new AbortController();
-  const indexer = runIndexer(
-    { db, blobs: openBlobStore(config.storage), reader, log },
-    stop.signal,
-  );
+  const indexer = runIndexer({ db, blobs, reader, log }, stop.signal);
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, () => {
       stop.abort();

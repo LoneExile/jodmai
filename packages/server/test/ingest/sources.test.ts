@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { folderLabel, mailUnder } from '../../src/ingest/sources.ts';
 
@@ -22,16 +22,59 @@ const put = async (path: string, content: string) => {
   await writeFile(join(root, path), content);
 };
 const found = async (path: string, options: { label?: string; sent?: boolean } = {}) => {
-  const skipped: string[] = [];
+  const problems: string[] = [];
   const mail: string[] = [];
-  for await (const source of mailUnder(join(root, path), options, (file) => skipped.push(file))) {
-    const subject = /Subject: (\S+)/.exec(new TextDecoder().decode(source.raw))?.[1];
-    mail.push(`${source.folder}|${source.sent ? 'sent' : 'received'}|${subject}`);
+  for await (const item of mailUnder(join(root, path), options)) {
+    if (item.kind === 'problem') problems.push(`${basename(item.file)}: ${item.reason}`);
+    if (item.kind !== 'mail') continue;
+    const subject = /Subject: (\S+)/.exec(new TextDecoder().decode(item.raw))?.[1];
+    mail.push(`${item.folder}|${item.sent ? 'sent' : 'received'}|${subject}`);
   }
-  return { mail, skipped: skipped.length };
+  return { mail, problems };
 };
 
 describe('mailUnder', () => {
+  it('reads sent folders first and Bin and Spam last', async () => {
+    await put('Bin/a.eml', eml('bin'));
+    await put('Inbox/a.eml', eml('inbox'));
+    await put('Junk.mbox', mbox('junk'));
+    await put('Sent/a.eml', eml('sent'));
+    expect((await found('.')).mail.map((m) => m.split('|')[2])).toEqual([
+      'sent',
+      'inbox',
+      'bin',
+      'junk',
+    ]);
+  });
+
+  it('names every file no mail comes from', async () => {
+    await put('takeout.zip', `PK\x03\x04${'x'.repeat(100)}`);
+    await put('empty.eml', '');
+    await put('empty.mbox', '');
+    await put('photo.eml', '\x89PNG\r\n');
+    expect(await found('.')).toEqual({
+      mail: [],
+      problems: [
+        'empty.mbox: no mail found in it',
+        'takeout.zip: no mail found in it',
+        'empty.eml: no mail found in it',
+        'photo.eml: no mail found in it',
+      ],
+    });
+    expect((await found('takeout.zip')).problems).toEqual(['takeout.zip: no mail found in it']);
+    expect((await found('nowhere')).problems).toEqual([expect.stringContaining('ENOENT')]);
+  });
+
+  it('takes an mbox or a mail however it begins', async () => {
+    await put('Inbox.mbox', `\ufeff\r\n${mbox('one', 'two')}`);
+    await put('Inbox/a.eml', `From a@example.com Tue Dec  1 09:00:00 2026\n${eml('three')}`);
+    expect((await found('.')).mail).toEqual([
+      'Inbox|received|one',
+      'Inbox|received|two',
+      'Inbox|received|three',
+    ]);
+  });
+
   it('reads folders of files and mbox files, naming each folder', async () => {
     await put('Inbox', mbox('one', 'two'));
     await put('Inbox.sbd/Work.mbox', mbox('three'));
@@ -42,13 +85,13 @@ describe('mailUnder', () => {
     await symlink(root, join(root, 'loop'));
     expect(await found('.')).toEqual({
       mail: [
+        'Sent Items|sent|four',
         'Album/Trips|received|five',
         'Inbox|received|one',
         'Inbox|received|two',
         'Inbox/Work|received|three',
-        'Sent Items|sent|four',
       ],
-      skipped: 2,
+      problems: ['Inbox.msf: no mail found in it', 'loop: not a file; links are not followed'],
     });
   });
 
@@ -65,11 +108,23 @@ describe('mailUnder', () => {
 describe('when an imported mail was received', () => {
   const times = async (path: string) => {
     const found: Date[] = [];
-    for await (const source of mailUnder(join(root, path), {}, () => {})) {
-      found.push(source.receivedAt);
+    for await (const item of mailUnder(join(root, path), {})) {
+      if (item.kind === 'mail') found.push(item.receivedAt);
     }
     return found;
   };
+
+  it('is never a time before 1970 or past tomorrow, whatever a header says', async () => {
+    const said = ['-100000-01-01T00:00:00Z', 'Mon, 1 Jan 1900 00:00:00 +0000', '+275760-09-13'];
+    for (const [i, time] of said.entries()) {
+      await put(`c/${i}.eml`, `Received: by a.example;${time}\nSubject: s\n\nx\n`);
+    }
+    const started = Date.now();
+    for (const time of await times('c')) {
+      expect(time.getTime()).toBeGreaterThanOrEqual(started);
+      expect(time.getTime()).toBeLessThan(started + 60_000);
+    }
+  });
 
   it('is what the top Received header says, else the mbox line, and never the Date', async () => {
     await put(
@@ -103,7 +158,7 @@ describe('when an imported mail was received', () => {
     const [one, two, three] = (await times('b')).map((time) => time.getTime());
     expect(two).toBeGreaterThan(one as number);
     expect(one).toBeGreaterThanOrEqual(started);
-    expect(three).toBeLessThanOrEqual(Date.now());
+    expect(three).toBeLessThan(started + 60_000);
   });
 });
 

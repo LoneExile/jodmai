@@ -1,11 +1,25 @@
-/** The mail under a path: `.eml` files and mbox files, folder by folder. */
+/**
+ * The mail under a path: `.eml` files and mbox files. Sent folders come first, so that the
+ * owner's own mail is known to be his; Bin and Spam last, so that a copy elsewhere wins.
+ */
 import { createReadStream } from 'node:fs';
 import { lstat, open, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { splitMbox } from '@jodmai/core/mbox';
 import type { SystemLabel } from '../db/schema.ts';
 
-export type MailSource = { raw: Uint8Array; folder: string; sent: boolean; receivedAt: Date };
+export type MailSource = {
+  raw: Uint8Array;
+  folder: string;
+  sent: boolean;
+  receivedAt: Date;
+};
+export type Found =
+  | ({ kind: 'mail'; file: string } & MailSource)
+  /** A place in an mbox where another message may start inside the one before. */
+  | { kind: 'doubt'; file: string; message: number; line: number }
+  /** A file no mail was taken from, or not all of it. */
+  | { kind: 'problem'; file: string; reason: string };
 export type Folder = { system: SystemLabel } | { name: string };
 
 const MAX_FOLDER = 200;
@@ -42,96 +56,183 @@ const folderOf = (names: string[]) =>
 
 /** As much of a message as its top `Received` header is looked for in. */
 const HEADERS = 64 * 1024;
+/** As much of a file as says whether it is an mbox. */
+const OPENING = 4096;
+const DAY = 86_400_000;
+const HEADER = /^[!-9;-~]{1,100}:/;
 
 /**
  * When whoever held the mail before received it: its top `Received` header, else the date
- * of its mbox line. A `Date` header is the sender's to write and is not asked.
+ * of its mbox line. A `Date` header is the sender's to write and is not asked. NaN when
+ * neither says a time a mail can have been received at.
  */
-function receivedTime(raw: Uint8Array, mboxLine: string): number {
+function receivedTime(raw: Uint8Array, mboxLine: string, now: number): number {
   const head = new TextDecoder('latin1').decode(raw.subarray(0, HEADERS)).split(/\r?\n/);
   const end = head.indexOf('');
   const lines = end < 0 ? head : head.slice(0, end);
   const first = lines.findIndex((line) => /^received:/i.test(line));
+  const possible = (time: number) => (time >= 0 && time <= now + DAY ? Math.min(time, now) : NaN);
   if (first >= 0) {
     let header = lines[first] as string;
     for (let i = first + 1; /^[ \t]/.test(lines[i] ?? ''); i++) header += lines[i];
-    const time = Date.parse(header.slice(header.lastIndexOf(';') + 1));
+    const time = possible(Date.parse(header.slice(header.lastIndexOf(';') + 1)));
     if (!Number.isNaN(time)) return time;
   }
   // `From sender Tue Dec  1 09:00:00 2026`: what follows the sender.
-  return Date.parse(mboxLine.slice(mboxLine.indexOf(' ', 'From '.length) + 1));
+  return possible(Date.parse(mboxLine.slice(mboxLine.indexOf(' ', 'From '.length) + 1)));
 }
 
-async function isMbox(file: string): Promise<boolean> {
+/** Where a file's text begins: after a byte order mark and blank lines. */
+function opening(bytes: Uint8Array): number {
+  let at = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  while (bytes[at] === 10 || bytes[at] === 13) at++;
+  return at;
+}
+
+const lineFrom = (bytes: Uint8Array, at: number) => {
+  const end = bytes.indexOf(10, at);
+  return new TextDecoder('latin1').decode(bytes.subarray(at, end < 0 ? at + 998 : end + 1));
+};
+
+/** One message in a file of its own, without an mbox line saved along with it. */
+function single(bytes: Uint8Array): { raw: Uint8Array; mboxLine: string } | null {
+  let at = opening(bytes);
+  let mboxLine = '';
+  const first = lineFrom(bytes, at);
+  if (first.startsWith('From ')) {
+    mboxLine = first.trimEnd();
+    at += first.length;
+  }
+  return HEADER.test(lineFrom(bytes, at)) ? { raw: bytes.subarray(at), mboxLine } : null;
+}
+
+async function head(file: string): Promise<Uint8Array> {
   const handle = await open(file, 'r');
   try {
-    const head = Buffer.alloc(5);
-    await handle.read(head, 0, head.length, 0);
-    return head.toString('latin1') === 'From ';
+    const bytes = Buffer.alloc(OPENING);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    return bytes.subarray(0, bytesRead);
   } finally {
     await handle.close();
   }
 }
 
+const startsAsMbox = (bytes: Uint8Array) => lineFrom(bytes, opening(bytes)).startsWith('From ');
+
+const reasonOf = (error: unknown) =>
+  `could not be read (${(error as NodeJS.ErrnoException).code ?? (error as Error).message})`;
+
+type File = { path: string; folder: string; mbox: boolean; rank: number; sent: boolean };
+
 /**
  * @param options.label the folder to put everything in, whatever it is found under
  * @param options.sent everything here was sent by the owner
- * @param skip is told of each file that is not mail; symbolic links are not followed
  */
 export async function* mailUnder(
   path: string,
   options: { label?: string; sent?: boolean },
-  skip: (file: string) => void,
-): AsyncGenerator<MailSource> {
+): AsyncGenerator<Found> {
   const started = Date.now();
   /** For a mail that says nothing: just after the one before it, so file order holds. */
   let previous = started;
+  const files: File[] = [];
+  const problems: Found[] = [];
+  const problem = (file: string, reason: string) => {
+    problems.push({ kind: 'problem', file, reason });
+  };
 
-  async function* from(file: string, folder: string, mbox: boolean): AsyncGenerator<MailSource> {
+  const note = (file: string, folder: string, mbox: boolean) => {
     const name = options.label ?? folder;
     const sent = options.sent === true || SENT.has(basename(name).toLowerCase());
-    const source = (raw: Uint8Array, mboxLine: string): MailSource => {
-      const said = receivedTime(raw, mboxLine);
-      previous = Number.isNaN(said) ? previous + 1 : Math.min(said, started);
-      return { raw, folder: name, sent, receivedAt: new Date(previous) };
-    };
-    if (!mbox) {
-      yield source(await readFile(file), '');
-      return;
-    }
-    let line = '';
-    const messages = splitMbox(createReadStream(file), (from) => {
-      line = from;
-    });
-    for await (const raw of messages) yield source(raw, line);
+    const label = folderLabel(name);
+    const away =
+      label !== null && 'system' in label && (label.system === 'junk' || label.system === 'trash');
+    files.push({ path: file, folder: name, mbox, sent, rank: sent ? 0 : away ? 2 : 1 });
+  };
+
+  /** A file in a folder: mbox by how it starts, else one message if it says so by name. */
+  async function look(file: string, name: string, names: string[]): Promise<void> {
+    if (/\.eml$/i.test(name)) return note(file, folderOf(names), false);
+    if (!startsAsMbox(await head(file))) return problem(file, 'no mail found in it');
+    // Some mail programs keep a folder as `Name.mbox/mbox`.
+    const bundle = name === 'mbox' && /\.mbox$/i.test(names.at(-1) ?? '');
+    note(file, folderOf(bundle ? names : [...names, name]), true);
   }
 
-  async function* walk(directory: string, names: string[]): AsyncGenerator<MailSource> {
+  async function walk(directory: string, names: string[]): Promise<void> {
     const entries = await readdir(directory, { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
       const file = join(directory, entry.name);
-      if (entry.isDirectory()) {
-        yield* walk(file, [...names, entry.name]);
-      } else if (!(await lstat(file)).isFile()) {
-        skip(file);
-      } else if (await isMbox(file)) {
-        // Some mail programs keep a folder as `Name.mbox/mbox`.
-        const bundle = entry.name === 'mbox' && /\.mbox$/i.test(names.at(-1) ?? '');
-        yield* from(file, folderOf(bundle ? names : [...names, entry.name]), true);
-      } else if (/\.eml$/i.test(entry.name)) {
-        yield* from(file, folderOf(names), false);
-      } else {
-        skip(file);
+      try {
+        if (entry.isDirectory()) await walk(file, [...names, entry.name]);
+        else if (!(await lstat(file)).isFile()) problem(file, 'not a file; links are not followed');
+        else await look(file, entry.name, names);
+      } catch (error) {
+        problem(file, reasonOf(error));
       }
     }
   }
 
-  if ((await stat(path)).isDirectory()) {
-    yield* walk(path, []);
-  } else {
-    const mbox = await isMbox(path);
-    yield* from(path, mbox ? folderOf([basename(path)]) : '', mbox);
+  try {
+    if ((await stat(path)).isDirectory()) {
+      await walk(path, []);
+    } else if (/\.eml$/i.test(path)) {
+      note(path, '', false);
+    } else {
+      const bytes = await head(path);
+      if (startsAsMbox(bytes)) note(path, folderOf([basename(path)]), true);
+      else if (single(bytes)) note(path, '', false);
+      else problem(path, 'no mail found in it');
+    }
+  } catch (error) {
+    problem(path, reasonOf(error));
+  }
+  yield* problems;
+  files.sort((a, b) => a.rank - b.rank || (a.path < b.path ? -1 : 1));
+
+  for (const file of files) {
+    const mail = (raw: Uint8Array, mboxLine: string): Found => {
+      const said = receivedTime(raw, mboxLine, started);
+      previous = Number.isNaN(said) ? previous + 1 : said;
+      const receivedAt = new Date(previous);
+      return {
+        kind: 'mail',
+        file: file.path,
+        raw,
+        folder: file.folder,
+        sent: file.sent,
+        receivedAt,
+      };
+    };
+    let found = 0;
+    try {
+      if (!file.mbox) {
+        const one = single(await readFile(file.path));
+        if (one) {
+          found++;
+          yield mail(one.raw, one.mboxLine);
+        }
+      } else {
+        let line = '';
+        const doubts: Found[] = [];
+        const messages = splitMbox(createReadStream(file.path), {
+          from: (from) => {
+            line = from;
+          },
+          doubt: (at) => doubts.push({ kind: 'doubt', file: file.path, ...at }),
+        });
+        for await (const raw of messages) {
+          found++;
+          yield mail(raw, line);
+          yield* doubts.splice(0);
+        }
+        yield* doubts;
+      }
+      if (found === 0) yield { kind: 'problem', file: file.path, reason: 'no mail found in it' };
+    } catch (error) {
+      yield { kind: 'problem', file: file.path, reason: reasonOf(error) };
+    }
   }
 }

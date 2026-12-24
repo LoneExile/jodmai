@@ -166,7 +166,7 @@ describe('indexDelivery', () => {
     await arrive(new TextDecoder().decode(raw));
     const [message] = await messages();
     expect(message).toMatchObject({ unreadable: true, attention: true, body_text: '' });
-    expect(await deps.blobs.get((message as { blob: string }).blob)).toHaveLength(raw.length);
+    expect(await deps.blobs.get(message?.blob ?? '')).toHaveLength(raw.length);
     const delivery = await deps.db.selectFrom('deliveries').selectAll().executeTakeFirstOrThrow();
     expect(delivery).toMatchObject({ state: 'attention', message_ref: message?.id });
     expect(delivery.error).toBeTruthy();
@@ -175,7 +175,8 @@ describe('indexDelivery', () => {
   it('counts a message as received when it arrived, whatever its date says', async () => {
     await arrive(from('ann@example.com', 'Later', { Date: '1 Jan 2035 00:00:00 +0000' }));
     const [message] = await messages();
-    expect(message?.sent_at?.getUTCFullYear()).toBe(2035);
+    expect(message?.date_text).toBe('1 Jan 2035 00:00:00 +0000');
+    expect(message?.sent_at).toEqual(message?.received_at);
     expect(message?.received_at.getUTCFullYear()).toBe(2026);
   });
 });
@@ -387,7 +388,7 @@ describe('a delivery something goes wrong with', () => {
     const noParse = { ...deps.reader, parse: async () => broken() };
     await indexDelivery({ ...deps, reader: noParse }, id);
     const stop = new AbortController();
-    const running = runIndexer(deps, stop.signal, 20);
+    const running = runIndexer(deps, stop.signal, { idleMs: 20, pauses: [20, 40] });
     await expect.poll(async () => (await listed(id)).message.body_text).toContain('Hello.');
     stop.abort();
     await running;
@@ -446,7 +447,7 @@ describe('runIndexer', () => {
       .executeTakeFirstOrThrow();
     await deps.blobs.delete(row.blob);
     const stop = new AbortController();
-    const running = runIndexer(deps, stop.signal, 20);
+    const running = runIndexer(deps, stop.signal, { idleMs: 20, pauses: [20, 40] });
     // The one whose bytes are gone is still listed.
     await expect.poll(async () => (await messages()).map((m) => m.subject)).toEqual(['', 'Fine']);
     stop.abort();

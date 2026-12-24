@@ -91,6 +91,7 @@ export interface DB {
     mine: Generated<boolean>;
     subject: string;
     sent_at: Date | null;
+    date_text: string | null;
     received_at: Date;
     body_text: string;
     preview: string;
@@ -113,6 +114,7 @@ export interface DB {
     imported: Generated<boolean>;
     verified: boolean;
     newcomer: Generated<boolean>;
+    automated: Generated<boolean>;
     unreadable: Generated<boolean>;
     attention: Generated<boolean>;
     open: Generated<boolean>;

@@ -33,6 +33,8 @@ export type ParsedMail = {
   bcc: Addr[];
   subject: string;
   date: Date | null;
+  /** The `Date` header as written. */
+  dateText: string | null;
   text: string;
   html: string | null;
   parts: AttachmentPart[];

@@ -3,7 +3,6 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
-import { sql } from 'kysely';
 import serverPackage from '../../package.json' with { type: 'json' };
 import { isClaimed } from '../auth/setup.ts';
 import type { Deps } from '../deps.ts';
@@ -11,6 +10,9 @@ import type { Env } from './env.ts';
 import { requireUser } from './require-user.ts';
 import { addressRoutes } from './routes/addresses.ts';
 import { authRoutes } from './routes/auth.ts';
+import { messageRoutes } from './routes/messages.ts';
+import { settingsRoutes } from './routes/settings.ts';
+import { threadRoutes } from './routes/threads.ts';
 import { securityHeaders } from './security-headers.ts';
 
 /** Paths under `/api` that answer without a session. Everything else needs one. */
@@ -42,6 +44,9 @@ function api(deps: Deps): Hono<Env> {
 
   routes.route('/', authRoutes(deps));
   routes.route('/addresses', addressRoutes(deps));
+  routes.route('/', threadRoutes(deps));
+  routes.route('/', messageRoutes(deps));
+  routes.route('/', settingsRoutes(deps));
   routes.all('*', (c) => c.json({ error: 'not found' }, 404));
   return routes;
 }
@@ -70,8 +75,13 @@ export function createApp(deps: Deps): Hono<Env> {
 
   app.get('/healthz', async (c) => {
     try {
-      await sql`select 1`.execute(deps.db);
-      return c.json({ ok: true, version: serverPackage.version });
+      // Deliveries taken in that are not yet fully in the mailbox.
+      const { waiting } = await deps.db
+        .selectFrom('deliveries')
+        .select((eb) => eb.fn.countAll<number>().as('waiting'))
+        .where((eb) => eb.or([eb('state', '=', 'pending'), eb('state', '=', 'attention')]))
+        .executeTakeFirstOrThrow();
+      return c.json({ ok: true, version: serverPackage.version, waiting });
     } catch {
       return c.json({ ok: false, version: serverPackage.version }, 503);
     }

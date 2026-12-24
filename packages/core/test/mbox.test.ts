@@ -40,9 +40,9 @@ describe('splitMbox', () => {
   });
 
   it('keeps carriage returns, and a last line without an ending', async () => {
-    expect(await split('From x\r\nSubject: one\r\n\r\nbody\r\n\r\nFrom y\r\nSubject: two')).toEqual(
-      ['Subject: one\r\n\r\nbody\r\n', 'Subject: two'],
-    );
+    const source =
+      'From x\r\nSubject: one\r\n\r\nbody\r\n\r\nFrom y Tue Dec  1 09:00:00 2026\r\nSubject: two';
+    expect(await split(source)).toEqual(['Subject: one\r\n\r\nbody\r\n', 'Subject: two']);
   });
 
   it('yields nothing for an empty file and refuses a file that is not an mbox', async () => {
@@ -96,5 +96,66 @@ describe('splitMbox on hostile archives', () => {
     expect(
       await split(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('From x\nA: b\n')])),
     ).toEqual(['A: b\n']);
+  });
+});
+
+describe('where one mail ends and the next begins', () => {
+  const from = 'From a@example.com Tue Dec  1 09:00:00 2026';
+  const doubts = async (source: string, size = 5) => {
+    const found: { message: number; line: number }[] = [];
+    const messages: string[] = [];
+    const bytes = Buffer.from(source, 'latin1');
+    for await (const message of splitMbox(chunks(bytes, size), {
+      doubt: (at) => found.push(at),
+    })) {
+      messages.push(Buffer.from(message).toString('latin1'));
+    }
+    return { messages, found };
+  };
+
+  it.each(['\n', '\r\n'])(
+    'is a dated From line with a header after it, blank line or not',
+    async (end) => {
+      const source = [from, 'Subject: one', '', 'x', from, 'Subject: two', '', 'y', ''].join(end);
+      for (const size of [1, 7, 4096]) {
+        expect(await doubts(source, size)).toEqual({
+          messages: [`Subject: one${end}${end}x${end}`, `Subject: two${end}${end}y${end}`],
+          found: [],
+        });
+      }
+    },
+  );
+
+  it('is not a sentence in a body that begins with From', async () => {
+    const body = [
+      from,
+      'Subject: plan',
+      '',
+      'Hi,',
+      '',
+      'From now on we meet at noon.',
+      'Bring the keys.',
+      '',
+    ];
+    expect(await doubts(body.join('\n'))).toMatchObject({ found: [] });
+    expect((await doubts(body.join('\n'))).messages).toHaveLength(1);
+  });
+
+  it.each([
+    ['a date but no header after it', from, 'we meet at noon.'],
+    ['a header after it but no date', 'From the office, about the keys', 'Note: bring them.'],
+  ])('splits nothing and says so for %s', async (_what, line, next) => {
+    const source = [from, 'Subject: one', '', 'x', '', line, next, ''].join('\n');
+    const result = await doubts(source);
+    expect(result.messages).toHaveLength(1);
+    expect(result.found).toEqual([{ message: 1, line: 6 }]);
+  });
+
+  it('skips a byte order mark and blank lines before the first', async () => {
+    for (const lead of ['\xef\xbb\xbf', '\n\r\n', '\xef\xbb\xbf\n']) {
+      expect((await doubts(`${lead}${from}\nSubject: one\n\nx\n`)).messages).toEqual([
+        'Subject: one\n\nx\n',
+      ]);
+    }
   });
 });

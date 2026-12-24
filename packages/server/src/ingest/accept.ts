@@ -19,6 +19,8 @@ async function accept(
     db
       .selectFrom('deliveries')
       .select(['id', 'blob'])
+      // What another account holds is no copy of this.
+      .where('owner_id', '=', delivery.owner_id)
       .where('source_key', '=', delivery.source_key)
       .executeTakeFirst();
   const known = await find();
@@ -37,7 +39,7 @@ async function accept(
     return trx
       .insertInto('deliveries')
       .values({ ...delivery, blob: sha256 })
-      .onConflict((conflict) => conflict.column('source_key').doNothing())
+      .onConflict((conflict) => conflict.columns(['owner_id', 'source_key']).doNothing())
       .returning('id')
       .executeTakeFirst();
   });

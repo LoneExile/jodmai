@@ -104,7 +104,7 @@ function looksAlike(address: string): boolean {
   );
 }
 
-export function impersonationSigns(mail: ParsedMail): ImpersonationSign[] {
+export function impersonationSigns(mail: Pick<ParsedMail, 'from'>): ImpersonationSign[] {
   const { from } = mail;
   if (!from) return [];
   const signs: ImpersonationSign[] = [];

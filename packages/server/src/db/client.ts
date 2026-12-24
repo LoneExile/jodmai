@@ -14,5 +14,8 @@ export function createDb(url: string): Db {
   const pool = new pg.Pool({ connectionString: url, max: 10, types });
   // Without a listener, a database restart would end the process.
   pool.on('error', (error) => console.error(`database connection lost: ${error.message}`));
+  // One held by a transaction, between two statements, reports on itself: the next
+  // statement on it fails, which says all there is to say.
+  pool.on('connect', (client) => client.on('error', () => {}));
   return new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
 }

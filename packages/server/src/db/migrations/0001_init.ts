@@ -141,6 +141,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       mine boolean not null default false,
       subject text not null,
       sent_at timestamptz,
+      -- What the Date header said, when it cannot be the time the message was written.
+      date_text text,
       received_at timestamptz not null,
       body_text text not null,
       preview text not null,
@@ -165,6 +167,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       verified boolean not null,
       -- Its sender takes no part in the thread it is in.
       newcomer boolean not null default false,
+      -- A list, bulk or automatic mail: nobody typed it to the owner.
+      automated boolean not null default false,
       -- The bytes could not be read: listed, and there to download.
       unreadable boolean not null default false,
       -- Something went wrong taking it in; it is tried again after an update.
@@ -191,6 +195,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     create index messages_open_topic on messages (owner_id, topic, received_at) where open;
     create index messages_parent on messages (parent_id) where parent_id is not null;
     create index messages_answers on messages (answers_id) where answers_id is not null;
+    create index messages_unread on messages (owner_id, thread_id) where not seen;
+    create index messages_starred on messages (owner_id, thread_id) where starred;
 
     -- The ids each message cites, to find who cites one.
     create table message_citations (
@@ -208,7 +214,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     create table deliveries (
       id uuid primary key default gen_random_uuid(),
       owner_id uuid not null references users on delete cascade,
-      source_key text not null unique,
+      source_key text not null,
       blob text not null references blobs,
       envelope_from text,
       envelope_to text,
@@ -225,6 +231,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       error text,
       message_ref uuid references messages on delete set null
     );
+    create unique index deliveries_source on deliveries (owner_id, source_key);
     create index deliveries_pending on deliveries (received_at) where state = 'pending';
     create index deliveries_attention on deliveries (received_at) where state = 'attention';
     create index deliveries_message on deliveries (message_ref);

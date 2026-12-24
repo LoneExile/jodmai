@@ -24,12 +24,22 @@ const corpus = (name: string) =>
 
 describe('prepare', () => {
   it('keeps the date of a message, and takes its arrival from the delivery alone', async () => {
-    const source = 'From: a@example.com\r\nDate: 1 Jan 2035 00:00:00 +0000\r\n\r\nx\r\n';
+    const source = (date: string) => `From: a@example.com\r\nDate: ${date}\r\n\r\nx\r\n`;
     for (const imported of [false, true]) {
-      const { message } = await of(source, { imported });
-      expect(message.sent_at?.getUTCFullYear()).toBe(2035);
-      expect(message.received_at).toEqual(now);
+      const { message } = await of(source('10 Dec 2026 11:00:00 +0000'), { imported });
+      expect(message.sent_at?.toISOString()).toBe('2026-12-10T11:00:00.000Z');
+      expect(message).toMatchObject({ date_text: null, received_at: now });
     }
+  });
+
+  it.each([
+    '1 Jan 2035 00:00:00 +0000',
+    '1 Jan 1900 00:00:00 +0000',
+    'Sat, 01 Jan -100000 00:00:00 +0000',
+    'sometime last week',
+  ])('takes the time of receipt for the date “%s”, and keeps what it said', async (said) => {
+    const { message } = await of(`From: a@example.com\r\nDate: ${said}\r\n\r\nx\r\n`);
+    expect(message).toMatchObject({ sent_at: now, date_text: said });
   });
 
   it('notes the sender as addresses are compared, and whether it is the owner', async () => {

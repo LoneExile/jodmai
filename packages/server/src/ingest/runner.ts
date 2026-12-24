@@ -3,52 +3,68 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fault, type IndexDeps, indexDelivery } from './index-message.ts';
 
 const BATCH = 50;
-const RETRY = 60_000;
+/** The pauses before what failed is tried again, growing to the last. */
+const PAUSES = [1000, 4000, 16_000, 64_000, 256_000, 1_024_000, 3_600_000];
 
 /** Runs until the signal; the message in hand is finished first. */
 export async function runIndexer(
   deps: IndexDeps,
   signal: AbortSignal,
-  idleMs = 1000,
+  { idleMs = 1000, pauses = PAUSES }: { idleMs?: number; pauses?: number[] } = {},
 ): Promise<void> {
-  /** Deliveries that failed, and when each may be tried again. */
-  const waiting = new Map<string, number>();
-  /** What needed attention at the start, tried once more when there is no new mail. */
-  let again: string[] | undefined;
+  /** What failed or needs attention: how often it was tried, and when it may be again. */
+  const retries = new Map<string, { tries: number; at: number }>();
+  const later = (id: string) => {
+    const tries = retries.get(id)?.tries ?? 0;
+    const pause = pauses[Math.min(tries, pauses.length - 1)] as number;
+    retries.set(id, { tries: tries + 1, at: Date.now() + pause });
+  };
+  async function take(id: string): Promise<void> {
+    try {
+      if ((await indexDelivery(deps, id)).attention) later(id);
+      else retries.delete(id);
+    } catch (error) {
+      deps.log.error(`indexing delivery ${id} failed: ${fault(error)}`);
+      later(id);
+    }
+  }
+
+  let starting = true;
   while (!signal.aborted) {
     let done = 0;
     try {
-      // An update restarts the server, and may have put right what went wrong.
-      again ??= (
-        await deps.db
-          .selectFrom('deliveries')
-          .select('id')
-          .where('state', '=', 'attention')
-          .orderBy('received_at')
-          .execute()
-      ).map((row) => row.id);
-      for (const [id, until] of waiting) if (until <= Date.now()) waiting.delete(id);
+      const resting = [...retries].filter(([, retry]) => retry.at > Date.now()).map(([id]) => id);
       let pending = deps.db
         .selectFrom('deliveries')
         .select('id')
         .where('state', '=', 'pending')
         .orderBy('received_at')
         .limit(BATCH);
-      if (waiting.size > 0) pending = pending.where('id', 'not in', [...waiting.keys()]);
+      if (resting.length > 0) pending = pending.where('id', 'not in', resting);
       for (const { id } of await pending.execute()) {
         if (signal.aborted) break;
-        try {
-          await indexDelivery(deps, id);
-          done++;
-        } catch (error) {
-          deps.log.error(`indexing delivery ${id} failed: ${fault(error)}`);
-          waiting.set(id, Date.now() + RETRY);
-        }
-      }
-      const retried = done === 0 && !signal.aborted ? again.shift() : undefined;
-      if (retried) {
+        await take(id);
         done++;
-        await indexDelivery(deps, retried);
+      }
+      // New mail first; then one of those that need attention, if its pause is over.
+      if (done === 0) {
+        const attention = await deps.db
+          .selectFrom('deliveries')
+          .select('id')
+          .where('state', '=', 'attention')
+          .orderBy('received_at')
+          .execute();
+        // What waits at the start is tried at once: an update may have put it right.
+        const first = starting ? 0 : Date.now() + (pauses[0] as number);
+        for (const { id } of attention) {
+          if (!retries.has(id)) retries.set(id, { tries: 0, at: first });
+        }
+        starting = false;
+        const due = attention.find(({ id }) => (retries.get(id)?.at ?? 0) <= Date.now());
+        if (due) {
+          await take(due.id);
+          done++;
+        }
       }
     } catch (error) {
       deps.log.error(`the indexer could not look for mail: ${fault(error)}`);

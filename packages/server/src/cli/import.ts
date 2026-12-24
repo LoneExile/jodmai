@@ -1,59 +1,188 @@
+/**
+ * `jodmai import`: takes in `.eml` and mbox files. It only ever adds, so it is safe to run
+ * again, and it always says what became of every message it found.
+ */
+import { basename, relative } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { acceptImport } from '../ingest/accept.ts';
 import { fault, type IndexDeps, indexDelivery, ownerAddresses } from '../ingest/index-message.ts';
-import { mailUnder } from '../ingest/sources.ts';
+import { type MailSource, mailUnder } from '../ingest/sources.ts';
 
-/** `jodmai import`: safe to run again, since what is there is not taken twice. */
+export type ImportOptions = {
+  label?: string;
+  sent?: boolean;
+  /** Stops after the message in hand, and reports as far as it came. */
+  signal?: AbortSignal;
+  /** How long to wait before trying again, one after the other. */
+  pauses?: number[];
+};
+
+const PAUSES = [500, 2000, 8000];
+/** This many messages in a row that cannot be taken in mean that something else is wrong. */
+const GIVE_UP = 3;
+
+/** Every message found is exactly one of the other four. */
+type Counts = {
+  found: number;
+  stored: number;
+  already: number;
+  attention: number;
+  unreadable: number;
+};
+
+const none = (): Counts => ({ found: 0, stored: 0, already: 0, attention: 0, unreadable: 0 });
+
+const counted = (name: string, c: Counts) =>
+  `${name}: ${c.found} found = ${c.stored} stored + ${c.already} already there + ` +
+  `${c.attention} need attention + ${c.unreadable} unreadable`;
+
+const quoted = (value: string) =>
+  /^[\w./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+
+const commandFor = (path: string, { label, sent }: ImportOptions) =>
+  `jodmai import ${quoted(path)}${label ? ` --label ${quoted(label)}` : ''}${sent ? ' --sent' : ''}`;
+
 export async function importMail(
   deps: IndexDeps,
   ownerId: string,
   path: string,
-  options: { label?: string; sent?: boolean },
+  options: ImportOptions,
 ): Promise<number> {
-  const mine = await ownerAddresses(deps.db, ownerId);
-  const count = { added: 0, already: 0, failed: 0, attention: 0, skipped: 0, foreign: 0 };
+  const { signal, pauses = PAUSES } = options;
+  const files = new Map<string, Counts>();
+  const problems: string[] = [];
+  const doubts: string[] = [];
+  /** Senders of Sent mail whose address is not listed, and how much of it there is. */
   const strangers = new Set<string>();
+  let held = 0;
+  let unsaved = 0;
+  let stopped: string | null = null;
+  /** What this run has put into the mailbox: a second copy of it may add to it. */
+  const added = new Set<string>();
+  const shown = (file: string) => relative(path, file) || basename(file);
 
-  for await (const source of mailUnder(path, options, () => count.skipped++)) {
+  /** A brief fault of storage or database is waited out. */
+  async function persist<T>(work: () => Promise<T>): Promise<T> {
+    for (const pause of pauses) {
+      try {
+        return await work();
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        await sleep(pause, undefined, { signal }).catch(() => {});
+      }
+    }
+    return work();
+  }
+
+  async function take(source: MailSource, mine: (address: string) => boolean, count: Counts) {
     // Sent mail from an address not on the list would look received, so it waits for that.
     if (source.sent) {
       const headers = await deps.reader.headers(source.raw).catch(() => null);
       const from = headers?.from?.address;
       if (from && !mine(from)) {
         strangers.add(from);
-        count.foreign++;
-        continue;
+        held++;
+        count.attention++;
+        return;
       }
     }
-    const accepted = await acceptImport(
-      deps,
-      ownerId,
-      source.raw,
-      { folder: source.folder, fromSent: source.sent },
-      source.receivedAt,
+    const { deliveryId } = await persist(() =>
+      acceptImport(
+        deps,
+        ownerId,
+        source.raw,
+        { folder: source.folder, fromSent: source.sent },
+        source.receivedAt,
+      ),
     );
-    if (accepted.duplicate) count.already++;
-    else count.added++;
-    try {
-      const { attention } = await indexDelivery(deps, accepted.deliveryId);
-      if (attention) count.attention++;
-    } catch (error) {
-      // It stays pending, and the server tries it again.
-      count.failed++;
-      deps.log.error(`a message could not be indexed yet: ${fault(error)}`);
-    }
+    const result = await persist(() => indexDelivery(deps, deliveryId, added));
+    if (result.unreadable) count.unreadable++;
+    else if (result.attention) count.attention++;
+    else if (result.created) count.stored++;
+    else count.already++;
+    if (result.created && result.messageId) added.add(result.messageId);
   }
 
-  deps.log.info(
-    `imported ${count.added} messages, ${count.already} already there` +
-      (count.attention > 0 ? `; ${count.attention} need attention` : '') +
-      (count.skipped > 0 ? `; ${count.skipped} files that are not mail` : ''),
-  );
-  if (count.foreign > 0) {
+  try {
+    const mine = await persist(() => ownerAddresses(deps.db, ownerId));
+    let failures = 0;
+    for await (const item of mailUnder(path, options)) {
+      if (signal?.aborted) break;
+      if (item.kind === 'problem') {
+        problems.push(`no mail taken from ${shown(item.file)}: ${item.reason}`);
+        continue;
+      }
+      if (item.kind === 'doubt') {
+        doubts.push(
+          `${shown(item.file)}: message ${item.message} (line ${item.line}) may contain two mails`,
+        );
+        continue;
+      }
+      const count = files.get(item.file) ?? none();
+      files.set(item.file, count);
+      count.found++;
+      try {
+        await take(item, mine, count);
+        failures = 0;
+      } catch (error) {
+        count.attention++;
+        unsaved++;
+        deps.log.error(
+          `${shown(item.file)}: message ${count.found} could not be taken in: ${fault(error)}`,
+        );
+        if (++failures >= GIVE_UP) {
+          stopped = `${GIVE_UP} messages in a row could not be taken in (${fault(error)})`;
+          break;
+        }
+      }
+    }
+  } catch (error) {
+    stopped = fault(error);
+  }
+  if (signal?.aborted) stopped = 'interrupted';
+
+  const total = none();
+  for (const [file, count] of files) {
+    deps.log.info(counted(shown(file), count));
+    for (const key of Object.keys(total) as (keyof Counts)[]) total[key] += count[key];
+  }
+  deps.log.info(counted('total', total));
+  if (total.found === 0 && problems.length === 0 && !stopped) {
+    problems.push(`no mail found under ${path}`);
+  }
+  for (const line of problems) deps.log.error(line);
+  for (const line of doubts) deps.log.info(line);
+  if (held > 0) {
     deps.log.error(
-      `left out ${count.foreign} messages in Sent folders, from addresses that are not yours: ` +
-        `${[...strangers].slice(0, 20).join(', ')}\n` +
-        'add each with "jodmai address add <address> --external", then run the import again',
+      `${held} of those needing attention are Sent mail from addresses that are not yours ` +
+        `(${[...strangers].slice(0, 20).join(', ')}) and were left out: add each with ` +
+        '"jodmai address add <address> --external", then run the import again',
     );
   }
-  return count.foreign > 0 || count.failed > 0 ? 1 : 0;
+  const again = commandFor(path, options);
+  if (stopped) deps.log.error(`stopped early: ${stopped}. Continue with: ${again}`);
+  else if (unsaved > 0) deps.log.error(`${unsaved} were not taken in. Try them with: ${again}`);
+
+  const wrong = problems.length + held + unsaved + total.unreadable;
+  return stopped || wrong > 0 ? 1 : 0;
+}
+
+/** As the command runs it: Ctrl-C stops after the message in hand, and reports. */
+export async function importUntilInterrupted(
+  deps: IndexDeps,
+  ownerId: string,
+  path: string,
+  options: ImportOptions,
+): Promise<number> {
+  const stop = new AbortController();
+  const interrupt = () => stop.abort();
+  // Once: a second Ctrl-C ends the process at once.
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  try {
+    return await importMail(deps, ownerId, path, { ...options, signal: stop.signal });
+  } finally {
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', interrupt);
+  }
 }

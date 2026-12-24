@@ -312,6 +312,10 @@ async function parse(raw: Uint8Array, trusted: string | undefined): Promise<Pars
     bcc: list('bcc', email.bcc),
     subject: visible(subject ?? ''),
     date: date(email.date),
+    dateText:
+      visible(header('date') ?? '')
+        .trim()
+        .slice(0, 100) || null,
     text: body(text).slice(0, MAX_TEXT).toWellFormed(),
     html,
     parts: await Promise.all(

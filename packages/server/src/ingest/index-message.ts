@@ -41,6 +41,7 @@ const NOTHING: ParsedMail = {
   bcc: [],
   subject: '',
   date: null,
+  dateText: null,
   text: '',
   html: null,
   parts: [],
@@ -85,7 +86,9 @@ export async function ownerAddresses(db: Db, ownerId: string) {
 /** Mail delivered to an address that is not on the list is the owner's too: a catch-all. */
 async function noteDeliveredTo(trx: Db, ownerId: string, envelopeTo: string): Promise<void> {
   const parsed = parseAddress(envelopeTo);
-  if (!parsed || (await ownerAddresses(trx, ownerId))(parsed.address)) return;
+  // Longer than an address can be: no address to add.
+  if (!parsed || parsed.address.length > 320) return;
+  if ((await ownerAddresses(trx, ownerId))(parsed.address)) return;
   await trx
     .insertInto('addresses')
     .values({
@@ -127,6 +130,9 @@ function isJunk(folder: string | null): boolean {
   return label !== null && 'system' in label && label.system === 'junk';
 }
 
+const isAway = (label: Folder) =>
+  'system' in label && (label.system === 'junk' || label.system === 'trash');
+
 /** A message already here that this delivery is a copy of. */
 async function copyOf(trx: Db, ownerId: string, message: Prepared['message']) {
   const stored = () =>
@@ -153,11 +159,15 @@ async function attach(
   { message, participants }: Prepared,
   existing: { id: string; direction: 'in' | 'out'; imported: boolean },
   mine: (address: string) => boolean,
+  added: ReadonlySet<string> | undefined,
 ): Promise<void> {
+  // An import only ever adds: what was in the mailbox before it is left as it is.
+  if (delivery.folder !== null && !added?.has(existing.id)) return;
   let changed = false;
   if (delivery.folder !== null) {
     const label = folderLabel(delivery.folder);
-    if (label) changed = await addLabel(trx, ownerId, existing.id, label);
+    // An old copy in Bin or Spam says nothing about a message kept elsewhere.
+    if (label && !isAway(label)) changed = await addLabel(trx, ownerId, existing.id, label);
     // Found in a Sent folder: now known to be the owner's own.
     if (message.direction === 'out' && existing.direction === 'in') {
       await trx
@@ -243,7 +253,8 @@ async function store(
   delivery: Delivery,
   mail: ParsedMail,
   unreadable: boolean,
-): Promise<string> {
+  added: ReadonlySet<string> | undefined,
+): Promise<{ messageId: string; created: boolean }> {
   const ownerId = delivery.owner_id;
   if (delivery.envelope_to) await noteDeliveredTo(trx, ownerId, delivery.envelope_to);
   const mine = await ownerAddresses(trx, ownerId);
@@ -258,12 +269,30 @@ async function store(
   };
   const prepared = await prepare(mail, arrival, mine);
   const existing = await copyOf(trx, ownerId, prepared.message);
-  if (!existing) return insert(trx, ownerId, delivery, prepared, mine);
-  await attach(trx, ownerId, delivery, prepared, existing, mine);
-  return existing.id;
+  if (!existing) {
+    return { messageId: await insert(trx, ownerId, delivery, prepared, mine), created: true };
+  }
+  await attach(trx, ownerId, delivery, prepared, existing, mine, added);
+  return { messageId: existing.id, created: false };
 }
 
-export type Indexed = { messageId: string | null; attention: boolean };
+export type Indexed = {
+  messageId: string | null;
+  /** Listed, but something went wrong taking it in; it is tried again. */
+  attention: boolean;
+  /** Its words could not be read. */
+  unreadable: boolean;
+  /** A message the mailbox did not have before. */
+  created: boolean;
+};
+
+/** Nothing to do: it is indexed, or gone. */
+const done = (messageId: string | null): Indexed => ({
+  messageId,
+  attention: false,
+  unreadable: false,
+  created: false,
+});
 
 /** The delivery, held together with all of its owner's mail: one message at a time. */
 async function held(trx: Db, deliveryId: string): Promise<Delivery | undefined> {
@@ -366,20 +395,16 @@ async function standIn(trx: Db, delivery: Delivery, mail: ParsedMail | null): Pr
   return id;
 }
 
-async function setState(
-  trx: Db,
-  deliveryId: string,
-  reason: string | null,
-  messageId: string,
-): Promise<Indexed> {
-  const attention = reason !== null;
-  await trx
+const setState = (trx: Db, deliveryId: string, reason: string | null, messageId: string) =>
+  trx
     .updateTable('deliveries')
-    .set({ state: attention ? 'attention' : 'indexed', error: reason, message_ref: messageId })
+    .set({
+      state: reason === null ? 'indexed' : 'attention',
+      error: reason,
+      message_ref: messageId,
+    })
     .where('id', '=', deliveryId)
     .execute();
-  return { messageId, attention };
-}
 
 /** Lists a delivery that could not be taken in; the next start tries it again. */
 async function setAside(
@@ -391,12 +416,11 @@ async function setAside(
   const list = (headers: ParsedMail | null) =>
     db.transaction().execute(async (trx) => {
       const delivery = await held(trx, deliveryId);
-      if (!delivery) return { messageId: null, attention: false };
-      if (delivery.state === 'indexed') {
-        return { messageId: delivery.message_ref, attention: false };
-      }
+      if (!delivery || delivery.state === 'indexed') return done(delivery?.message_ref ?? null);
+      const created = delivery.message_ref === null;
       const messageId = delivery.message_ref ?? (await standIn(trx, delivery, headers));
-      return setState(trx, deliveryId, reason, messageId);
+      await setState(trx, deliveryId, reason, messageId);
+      return { messageId, attention: true, unreadable: false, created };
     });
   if (!mail) return list(null);
   // Should what the headers say be what cannot be stored, it is listed without them.
@@ -406,8 +430,15 @@ async function setAside(
 /**
  * Indexes a delivery that waits, or tries again one that needs attention. It fails only
  * when the database cannot even list the message; the delivery then stays as it was.
+ *
+ * @param added what the running import has put into the mailbox; only that may change when
+ * an imported copy of it comes up again
  */
-export async function indexDelivery(deps: IndexDeps, deliveryId: string): Promise<Indexed> {
+export async function indexDelivery(
+  deps: IndexDeps,
+  deliveryId: string,
+  added?: ReadonlySet<string>,
+): Promise<Indexed> {
   let headers: ParsedMail | null = null;
   try {
     const delivery = await deps.db
@@ -415,20 +446,27 @@ export async function indexDelivery(deps: IndexDeps, deliveryId: string): Promis
       .selectAll()
       .where('id', '=', deliveryId)
       .executeTakeFirst();
-    if (!delivery) return { messageId: null, attention: false };
-    if (delivery.state === 'indexed') return { messageId: delivery.message_ref, attention: false };
+    if (!delivery || delivery.state === 'indexed') return done(delivery?.message_ref ?? null);
     // Read before the transaction: it may take seconds.
     const { mail, reason } = await read(deps, await deps.blobs.get(delivery.blob));
     headers = mail;
+    const unreadable = reason !== null;
+    const attention = (messageId: string, created: boolean): Indexed => ({
+      messageId,
+      attention: unreadable,
+      unreadable,
+      created,
+    });
 
     return await deps.db.transaction().execute(async (trx) => {
       const current = await held(trx, deliveryId);
-      if (!current || current.state === 'indexed') {
-        return { messageId: current?.message_ref ?? null, attention: false };
-      }
+      if (!current || current.state === 'indexed') return done(current?.message_ref ?? null);
+      // Still not readable: what is listed stays, rather than being made anew each try.
+      if (unreadable && current.message_ref) return attention(current.message_ref, false);
       const before = current.state === 'attention' ? await withdraw(trx, current) : undefined;
-      const messageId = await store(trx, current, mail, reason !== null);
-      if (before) {
+      const { messageId, created } = await store(trx, current, mail, unreadable, added);
+      // What the owner did to the stand-in goes on to the message, not to another's copy.
+      if (before && created) {
         const { seen, starred } = before;
         await trx
           .updateTable('messages')
@@ -436,7 +474,8 @@ export async function indexDelivery(deps: IndexDeps, deliveryId: string): Promis
           .where('id', '=', messageId)
           .execute();
       }
-      return setState(trx, deliveryId, reason, messageId);
+      await setState(trx, deliveryId, reason, messageId);
+      return attention(messageId, created);
     });
   } catch (error) {
     deps.log.error(`indexing delivery ${deliveryId} failed: ${fault(error)}`);

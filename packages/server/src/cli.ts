@@ -2,7 +2,7 @@
 import { parseArgs } from 'node:util';
 import { openBlobStore } from './blobs/open.ts';
 import { addressAdd } from './cli/address.ts';
-import { importMail } from './cli/import.ts';
+import { importUntilInterrupted } from './cli/import.ts';
 import { passkeyList, passkeyRemove } from './cli/passkey.ts';
 import { recover } from './cli/recover.ts';
 import { sessionsEnd } from './cli/sessions.ts';
@@ -34,7 +34,7 @@ async function runImport(db: Db, ownerId: string, config: Config, path: string, 
   try {
     const deps = { db, blobs: openBlobStore(config.storage), reader, log };
     const { label, sent } = flags;
-    return await importMail(deps, ownerId, path, { sent, ...(label && { label }) });
+    return await importUntilInterrupted(deps, ownerId, path, { sent, ...(label && { label }) });
   } finally {
     await reader.close();
   }
@@ -98,12 +98,16 @@ async function run(): Promise<number> {
 try {
   process.exitCode = await run();
 } catch (error) {
-  if (
-    !(error instanceof ConfigError) &&
-    !(error as { code?: string }).code?.startsWith('ERR_PARSE_ARGS')
-  ) {
+  if (!(error instanceof Error)) throw error;
+  const code = 'code' in error ? String(error.code) : '';
+  if (error instanceof ConfigError || code.startsWith('ERR_PARSE_ARGS')) {
+    log.error(error.message);
+    process.exitCode = 2;
+  } else if (code && !code.startsWith('ERR_')) {
+    // The database or the storage said no; where in our code we asked adds nothing.
+    log.error(`jodmai: ${code}: ${error.message}. Nothing is lost: run the command again.`);
+    process.exitCode = 1;
+  } else {
     throw error;
   }
-  log.error((error as Error).message);
-  process.exitCode = 2;
 }

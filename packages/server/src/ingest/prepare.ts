@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { addressKey } from '@jodmai/core/address';
 import { fingerprint } from '@jodmai/core/fingerprint';
 import { splitText, visibleText } from '@jodmai/core/quote';
-import { isAuthentic } from '@jodmai/core/sender';
+import { isAuthentic, isAutomated } from '@jodmai/core/sender';
 import { normalizeSubject } from '@jodmai/core/subject';
 import type { Addr, AuthVerdicts, ParsedMail } from '@jodmai/core/types';
 import type { ParticipantRole } from '../db/schema.ts';
@@ -35,6 +35,7 @@ const MAX_NAME = 200;
 const MAX_FIELD = 500;
 const MAX_DOMAIN = 253;
 const PREVIEW = 200;
+const DAY = 86_400_000;
 
 const cut = (value: string, max: number) => value.replaceAll('\0', '').slice(0, max).toWellFormed();
 const optional = (value: string | null | undefined, max: number) =>
@@ -51,9 +52,12 @@ const idKey = (id: string) =>
     : `sha256:${createHash('sha256').update(id).digest('hex')}`;
 const address = (value: Addr | null) => (value && whole(value.address, MAX_ADDRESS) ? value : null);
 
-/** Dates a mail can have been written on; anything else is nonsense. */
-const plausible = (date: Date | null) =>
-  date && date.getUTCFullYear() >= 1970 && date.getUTCFullYear() <= 9999 ? date : null;
+/**
+ * A date a message can have been written on: not before 1970, and not after it was
+ * received, give or take a day of clocks and time zones.
+ */
+const possible = (date: Date | null, receivedAt: Date) =>
+  date && date.getTime() >= 0 && date.getTime() <= receivedAt.getTime() + DAY ? date : null;
 
 function participants(mail: ParsedMail) {
   const roles: [ParticipantRole, (Addr | null)[]][] = [
@@ -86,7 +90,9 @@ export async function prepare(
   const silent = read.spf === 'unknown' && read.dkim === 'unknown' && read.dmarc === 'unknown';
   // The receiving server's header counts first; without one, what came with the delivery.
   const auth = silent ? arrival.auth : read;
-  const date = plausible(mail.date);
+  const written = possible(mail.date, arrival.receivedAt);
+  // What the header said is kept when it cannot be the time.
+  const dateText = written ? null : mail.dateText;
   const subject = cut(mail.subject, MAX_SUBJECT);
   const text = mail.text.replaceAll('\0', '');
   const split = splitText(text, subject);
@@ -108,7 +114,8 @@ export async function prepare(
     from_name: optional(from?.name, MAX_NAME),
     subject,
     topic: cut(normalizeSubject(subject), MAX_TOPIC),
-    sent_at: date,
+    sent_at: written ?? (dateText ? arrival.receivedAt : null),
+    date_text: dateText,
     // Our own time of receiving it, never the date the sender wrote: threads go by it.
     received_at: arrival.receivedAt,
     body_text: text.toWellFormed(),
@@ -131,6 +138,7 @@ export async function prepare(
     verified:
       (arrival.imported && !arrival.junk) || (from !== null && isAuthentic(auth, from.address)),
     imported: arrival.imported,
+    automated: isAutomated(mail),
     unreadable: arrival.unreadable,
     attention: arrival.unreadable,
     index_version: INDEX_VERSION,
