@@ -1,0 +1,33 @@
+Received: by mx.example; Thu, 24 Dec 2026 09:50:00 +0700
+From: Kanya Wongsa <kanya@example.com>
+To: Arin <arin@arin.example>
+Subject: Your bowl is ready
+Message-ID: <demo14@example.com>
+Date: Thu, 24 Dec 2026 09:50:00 +0700
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary=r
+
+--r
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<p>Hi Arin,</p>
+<p>Your bowl is out of the kiln. This is the celadon I told you about:</p>
+<p><img src="cid:bowl@example.com" alt="A green bowl" width="240" height="120"></p>
+<p>Collect it any Saturday.<br>Kanya</p>
+--r
+Content-Type: image/png
+Content-Disposition: inline; filename="bowl.png"
+Content-ID: <bowl@example.com>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAPAAAAB4CAIAAABD1OhwAAABu0lEQVR42u3dsQ3CQBBEURdKIa6B
+mCIojNQBHVABEtGxN/OkX4HnRQ5uj/f1kmI6fAIBLQEtAS0BLaAloCWgJaAloAW0BLQEtAS0BLSA
+loCWgJaAloAW0BLQEtAS0BLQAloCWgJaAloCWkBLQEtAS6NA3+6n9EtAC2igBTTQAhpoAS2gt/ht
+dz4f0re2/A9tNq3UDLSABlpAS0ALaKAFNNACGmj1gWZaKzUDLaCBVjNoprVMM9ACGmiVg2ZaazQD
+LaCZ1lTNQAtopjVVM9ACmmlN1fyfxxoNTDPQAnrwc7pmpjntfWhj05z24LnJaU57wd/wNAMtoAff
+WDE/zWlHgyCgOe0KFgo0p511A4LmwDuFZKCcdngTEZrTLsmCQnPaaWRcaA689c0NymnH6wGiOQo0
+1igHgmaa5jTQWKMcCBprlANBM01zGmisUQ4EjTXKgaDJLnccCxrrWsrJoMluc9wCGuseykWgye6Z
+uAt0Fe7OWXtBp8ouXxPoBNyGA3pv36YBelflPjjQm3H30YCWgBbQEtAS0BLQEtACWgJaAloCWgJa
+QEtAS0BLQEtAC2gJaAloCWgBLQEtzesDE3wiOKVdNGcAAAAASUVORK5CYII=
+--r--
