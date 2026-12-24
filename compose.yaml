@@ -14,6 +14,12 @@ services:
       SETUP_CODE: ${SETUP_CODE:-}
       TRUSTED_PROXY: ${TRUSTED_PROXY:-}
       TRUSTED_PROXY_HEADER: ${TRUSTED_PROXY_HEADER:-}
+      MAIL_BUCKET: ${MAIL_BUCKET:-}
+      MAIL_ENDPOINT: ${MAIL_ENDPOINT:-}
+      MAIL_REGION: ${MAIL_REGION:-}
+      MAIL_ACCESS_KEY_ID: ${MAIL_ACCESS_KEY_ID:-}
+      MAIL_SECRET_ACCESS_KEY: ${MAIL_SECRET_ACCESS_KEY:-}
+      POKE_SECRET: ${POKE_SECRET:-}
     volumes:
       - data:/data
     read_only: true

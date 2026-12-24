@@ -99,7 +99,8 @@ export async function prepare(
   const read = mail.authResults;
   const silent = read.spf === 'unknown' && read.dkim === 'unknown' && read.dmarc === 'unknown';
   // The receiving server's header counts first; without one, what came with the delivery.
-  const auth = silent ? arrival.auth : read;
+  // Imported mail did not pass our receiving server: a header naming it is the sender's own.
+  const auth = silent || arrival.imported ? arrival.auth : read;
   const written = possible(mail.date, arrival.receivedAt);
   // What the header said is kept when it cannot be the time.
   const dateText = written ? null : mail.dateText;

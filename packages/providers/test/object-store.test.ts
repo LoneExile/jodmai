@@ -2,8 +2,10 @@ import {
   CopyObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   NoSuchKey,
+  NotFound,
   PutObjectCommand,
   type S3Client,
 } from '@aws-sdk/client-s3';
@@ -30,6 +32,11 @@ function fakeS3(): S3Client {
         Body: { transformToByteArray: async () => found.body.slice() },
         Metadata: found.meta,
       };
+    }
+    if (command instanceof HeadObjectCommand) {
+      const found = objects.get(command.input.Key as string);
+      if (!found) throw new NotFound({ message: 'not found', $metadata: {} });
+      return { Metadata: found.meta };
     }
     if (command instanceof CopyObjectCommand) {
       const source = (command.input.CopySource as string).split('/').slice(1);
@@ -76,6 +83,13 @@ describe.each(stores)('%s object store', (_name, create) => {
       meta: { from: 'a@example.com' },
     });
     expect(await store.get('inbound/none')).toBeNull();
+  });
+
+  it('tells what is beside an object without its bytes, and null for a missing key', async () => {
+    const store = create();
+    await store.put('inbound/a.eml', data, { from: 'a@example.com' });
+    expect(await store.head('inbound/a.eml')).toEqual({ from: 'a@example.com' });
+    expect(await store.head('inbound/none')).toBeNull();
   });
 
   it('lists a prefix in key order, at most max', async () => {

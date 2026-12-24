@@ -144,4 +144,19 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...env, PORT: '70000' })).toThrow(/PORT/);
     expect(() => loadConfig({ ...env, SETUP_CODE: '1234-56' })).toThrow(/SETUP_CODE/);
   });
+
+  it('takes a mail bucket only with its keys, and a poke secret only if long', () => {
+    expect(loadConfig(env).mail).toBeUndefined();
+    expect(() => loadConfig({ ...env, MAIL_BUCKET: 'mail' })).toThrow(
+      /MAIL_ACCESS_KEY_ID.*MAIL_SECRET_ACCESS_KEY/,
+    );
+    const keys = { MAIL_ACCESS_KEY_ID: 'id', MAIL_SECRET_ACCESS_KEY: 'secret' };
+    expect(loadConfig({ ...env, ...keys, MAIL_BUCKET: 'mail' }).mail).toEqual({
+      bucket: 'mail',
+      region: 'auto',
+      accessKeyId: 'id',
+      secretAccessKey: 'secret',
+    });
+    expect(() => loadConfig({ ...env, POKE_SECRET: 'short' })).toThrow(/POKE_SECRET/);
+  });
 });

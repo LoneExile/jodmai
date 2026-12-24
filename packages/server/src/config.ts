@@ -28,6 +28,16 @@ export type Config = {
   /** The built web page. */
   webDir: string;
   setupCode?: string;
+  /** The bucket arriving mail waits in; without it the app receives none. */
+  mail?: {
+    bucket: string;
+    region: string;
+    endpoint?: string;
+    accessKeyId: string;
+    secretAccessKey: string;
+  };
+  /** Signs the Worker's word that mail is waiting. */
+  pokeSecret?: string;
   /**
    * The proxy in front of the server: the addresses it connects from, and the lower-case
    * header it writes the client's address to. Nobody else's header is believed.
@@ -138,6 +148,19 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     problems.push('SETUP_CODE must have at least 8 characters, or be left unset');
   }
 
+  if (env.POKE_SECRET && env.POKE_SECRET.length < 16) {
+    problems.push('POKE_SECRET must have at least 16 characters (openssl rand -hex 32)');
+  }
+  const mail = env.MAIL_BUCKET
+    ? {
+        bucket: env.MAIL_BUCKET,
+        region: env.MAIL_REGION || 'auto',
+        ...(env.MAIL_ENDPOINT && { endpoint: env.MAIL_ENDPOINT }),
+        accessKeyId: required('MAIL_ACCESS_KEY_ID'),
+        secretAccessKey: required('MAIL_SECRET_ACCESS_KEY'),
+      }
+    : undefined;
+
   const config: Config = {
     appUrl: url ? appUrl(url, problems) : new URL('http://localhost'),
     appKey,
@@ -147,6 +170,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     port,
     webDir: env.WEB_DIR || fileURLToPath(new URL('../../web/dist', import.meta.url)),
     ...(env.SETUP_CODE && { setupCode: env.SETUP_CODE }),
+    ...(mail && { mail }),
+    ...(env.POKE_SECRET && { pokeSecret: env.POKE_SECRET }),
   };
   const { TRUSTED_PROXY: peers, TRUSTED_PROXY_HEADER: header } = env;
   if (peers && header) {

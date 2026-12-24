@@ -17,7 +17,11 @@ export interface InboundSource {
   pull(max: number): Promise<Inbound[]>;
   /** Only after the message is durably stored. */
   ack(m: Inbound): Promise<void>;
+  /** What was acknowledged and is still held, for a mailbox put back from an older backup. */
+  kept?(): Promise<KeptMessage[]>;
 }
+
+export type KeptMessage = { key: string; open(): Promise<Inbound> };
 
 export type RecipientState = {
   address: string;
@@ -75,6 +79,8 @@ export interface Provider {
 export interface ObjectStore {
   list(prefix: string, max: number): Promise<{ key: string; size: number }[]>;
   get(key: string): Promise<{ bytes: Uint8Array; meta: Record<string, string> } | null>;
+  /** What is written beside an object, without its bytes; null when there is none. */
+  head(key: string): Promise<Record<string, string> | null>;
   put(key: string, bytes: Uint8Array, meta?: Record<string, string>): Promise<void>;
   move(from: string, to: string): Promise<void>;
   delete(key: string): Promise<void>;

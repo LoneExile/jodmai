@@ -1,11 +1,13 @@
 /** Starts the server. */
 import { serve } from '@hono/node-server';
+import { AUTH_SERV_ID } from '@jodmai/providers/cloudflare/inbound';
 import { generateSetupCode, isClaimed } from './auth/setup.ts';
 import { openBlobStore } from './blobs/open.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import { createDb } from './db/client.ts';
 import { migrate } from './db/migrate.ts';
 import { createApp } from './http/app.ts';
+import { createPullStatus, openMailSource, runPuller } from './ingest/puller.ts';
 import { runIndexer } from './ingest/runner.ts';
 import { consoleLog as log } from './log.ts';
 import { createMailReader } from './mail/reader.ts';
@@ -24,17 +26,35 @@ try {
   }
   const blobs = openBlobStore(config.storage);
   const reader = createMailReader();
-  const app = createApp({ db, config, setupCode, clock: () => new Date(), log, blobs, reader });
+  const clock = () => new Date();
+  const source = config.mail && openMailSource(config.mail);
+  const pull = source && createPullStatus(clock);
+  const app = createApp({
+    db,
+    config,
+    setupCode,
+    clock,
+    log,
+    blobs,
+    reader,
+    ...(pull && { pull }),
+  });
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, ({ port }) =>
     log.info(`listening on ${config.host}:${port}`),
   );
   const stop = new AbortController();
-  const indexer = runIndexer({ db, blobs, reader, log }, stop.signal);
+  const indexer = runIndexer(
+    { db, blobs, reader, log, trustedAuthServId: AUTH_SERV_ID },
+    stop.signal,
+  );
+  const puller =
+    source && pull && runPuller({ db, blobs, reader, log, source, status: pull }, stop.signal);
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, () => {
       stop.abort();
       server.close(async () => {
         // The message in hand is finished; being killed first loses nothing either.
+        await puller;
         await indexer;
         await reader.close();
         await db.destroy();

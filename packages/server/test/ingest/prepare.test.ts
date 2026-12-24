@@ -66,6 +66,12 @@ describe('prepare', () => {
     expect((await of(plain, { auth })).message).toMatchObject({ dmarc: 'pass', verified: true });
     expect((await of(plain)).message.verified).toBe(false);
     expect((await of(plain, { imported: true })).message.verified).toBe(true);
+    // A receiver's header in an imported file is the sender's own word.
+    const forged = await of(signed.replace('dmarc=fail', 'dmarc=pass'), {
+      imported: true,
+      junk: true,
+    });
+    expect(forged.message).toMatchObject({ dmarc: 'unknown', verified: false });
   });
 
   it('cuts what no database index could hold, and what is no address', async () => {

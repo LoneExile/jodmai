@@ -2,8 +2,10 @@ import {
   CopyObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   NoSuchKey,
+  NotFound,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -22,6 +24,10 @@ export function memoryObjectStore(): ObjectStore {
     async get(key) {
       const found = objects.get(key);
       return found ? { bytes: found.bytes.slice(), meta: { ...found.meta } } : null;
+    },
+    async head(key) {
+      const found = objects.get(key);
+      return found ? { ...found.meta } : null;
     },
     async put(key, bytes, meta = {}) {
       objects.set(key, { bytes: bytes.slice(), meta: { ...meta } });
@@ -46,6 +52,8 @@ export const s3Client = (options: {
   secretAccessKey: string;
 }) =>
   new S3Client({
+    // By default a connection that falls silent is waited for without end.
+    requestHandler: { connectionTimeout: 10_000, socketTimeout: 60_000 },
     region: options.region,
     ...(options.endpoint && { endpoint: options.endpoint, forcePathStyle: true }),
     credentials: {
@@ -85,6 +93,15 @@ export function s3ObjectStore(client: S3Client, bucket: string): ObjectStore {
         return { bytes: await object.Body.transformToByteArray(), meta: object.Metadata ?? {} };
       } catch (error) {
         if (error instanceof NoSuchKey) return null;
+        throw error;
+      }
+    },
+    async head(key) {
+      try {
+        const object = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+        return object.Metadata ?? {};
+      } catch (error) {
+        if (error instanceof NotFound) return null;
         throw error;
       }
     },

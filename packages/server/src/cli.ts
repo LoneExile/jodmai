@@ -1,16 +1,19 @@
 /** Commands run on the server, next to the app: `jodmai <command>`. */
 import { parseArgs } from 'node:util';
+import { AUTH_SERV_ID } from '@jodmai/providers/cloudflare/inbound';
 import { openBlobStore } from './blobs/open.ts';
 import { addressAdd } from './cli/address.ts';
 import { importUntilInterrupted } from './cli/import.ts';
 import { passkeyList, passkeyRemove } from './cli/passkey.ts';
 import { recover } from './cli/recover.ts';
 import { reindexMail } from './cli/reindex.ts';
+import { resyncCommand } from './cli/resync.ts';
 import { sessionsEnd } from './cli/sessions.ts';
 import { type Config, ConfigError, loadConfig } from './config.ts';
 import { createDb, type Db } from './db/client.ts';
 import { migrate } from './db/migrate.ts';
 import type { IndexDeps } from './ingest/index-message.ts';
+import { openMailSource } from './ingest/puller.ts';
 import { consoleLog as log } from './log.ts';
 import { createMailReader } from './mail/reader.ts';
 
@@ -22,7 +25,8 @@ const USAGE = `usage:
   jodmai address add <address> [--external] add one of your addresses
   jodmai import <path> [--label <name>] [--sent]
                                             take in .eml and mbox files
-  jodmai reindex [<message id>]             make anew what is read out of the stored mail`;
+  jodmai reindex [<message id>]             make anew what is read out of the stored mail
+  jodmai resync                             bring back what the mail bucket still holds`;
 
 type Command = {
   /** How many arguments follow the command's words; the last may be left out if optional. */
@@ -37,7 +41,8 @@ type Flags = { external: boolean; sent: boolean; label?: string | undefined };
 async function reading(db: Db, config: Config, work: (deps: IndexDeps) => Promise<number>) {
   const reader = createMailReader();
   try {
-    return await work({ db, blobs: openBlobStore(config.storage), reader, log });
+    const blobs = openBlobStore(config.storage);
+    return await work({ db, blobs, reader, log, trustedAuthServId: AUTH_SERV_ID });
   } finally {
     await reader.close();
   }
@@ -61,6 +66,22 @@ const COMMANDS = new Map<string, Command>([
     },
   ],
   ['import', { args: 1, run: runImport }],
+  [
+    'resync',
+    {
+      args: 0,
+      run: (db, owner, config) => {
+        const { mail } = config;
+        if (!mail) {
+          log.error('no mail bucket is set: there is nothing to bring back');
+          return Promise.resolve(1);
+        }
+        return reading(db, config, (deps) =>
+          resyncCommand({ ...deps, source: openMailSource(mail) }, owner),
+        );
+      },
+    },
+  ],
   [
     'reindex',
     {

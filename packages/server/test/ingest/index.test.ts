@@ -208,7 +208,9 @@ describe('importMail', () => {
     expect(await run()).toBe(0);
     const rows = await messages();
     expect(rows).toHaveLength(4);
-    expect(rows.every((row) => row.seen && row.imported && row.verified)).toBe(true);
+    expect(rows.every((row) => row.seen && row.imported)).toBe(true);
+    // What was kept as junk is not vouched for by the header it came with.
+    expect(rows.filter((row) => !row.verified).map((row) => row.subject)).toEqual(['Junk']);
     expect(rows.find((row) => row.subject === 'Sent long ago')?.direction).toBe('out');
     expect(await labelsOf('In the inbox')).toEqual(['inbox']);
     expect(await labelsOf('Sent long ago')).toEqual([]);

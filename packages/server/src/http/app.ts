@@ -3,15 +3,15 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
-import { sql } from 'kysely';
-import serverPackage from '../../package.json' with { type: 'json' };
 import { isClaimed } from '../auth/setup.ts';
 import type { Deps } from '../deps.ts';
 import type { Env } from './env.ts';
 import { requireUser } from './require-user.ts';
 import { addressRoutes } from './routes/addresses.ts';
 import { authRoutes } from './routes/auth.ts';
+import { health } from './routes/health.ts';
 import { messageRoutes } from './routes/messages.ts';
+import { poked } from './routes/poke.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { threadRoutes } from './routes/threads.ts';
 import { securityHeaders } from './security-headers.ts';
@@ -74,24 +74,12 @@ export function createApp(deps: Deps): Hono<Env> {
     return c.json({ error: 'internal error' }, 500);
   });
 
-  app.get('/healthz', async (c) => {
-    try {
-      // Mail taken in that is not yet fully in the mailbox: not listed, or not done.
-      const { rows } = await sql<{ waiting: number }>`
-        select (select count(*) from deliveries where state <> 'indexed')
-             + (select count(*) from messages m where m.derived <> 'done' and not exists (
-                  select 1 from deliveries d where d.message_ref = m.id and d.state <> 'indexed'))
-             as waiting
-      `.execute(deps.db);
-      return c.json({
-        ok: true,
-        version: serverPackage.version,
-        waiting: Number(rows[0]?.waiting),
-      });
-    } catch {
-      return c.json({ ok: false, version: serverPackage.version }, 503);
-    }
-  });
+  app.get('/healthz', health(deps));
+  // Ahead of the API's own guards: the Worker is no browser and has no session.
+  if (deps.pull && deps.config.pokeSecret) {
+    const small = bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: 'too large' }, 413) });
+    app.post('/api/poke', small, poked(deps.config.pokeSecret, deps.pull));
+  }
   app.route('/api', api(deps));
   if (existsSync(deps.config.webDir)) web(app, deps.config.webDir);
   return app;

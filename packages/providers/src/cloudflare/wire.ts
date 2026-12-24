@@ -6,7 +6,7 @@
 /** Goes up when the Worker changes in a way the app has to know of. */
 export const WORKER_VERSION = '1';
 
-export const PREFIX = { inbound: 'inbound/', events: 'events/' } as const;
+export const PREFIX = { inbound: 'inbound/', done: 'done/', events: 'events/' } as const;
 
 /** Beside each mail: its envelope, and which Worker wrote it. */
 export type EnvelopeMeta = { from: string; to: string; v: string };

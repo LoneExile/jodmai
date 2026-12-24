@@ -1,6 +1,7 @@
 import type { BlobStore } from './blobs/index.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db/client.ts';
+import type { PullStatus } from './ingest/puller.ts';
 import type { Log } from './log.ts';
 import type { MailReader } from './mail/reader.ts';
 
@@ -15,4 +16,6 @@ export type Deps = {
   blobs: BlobStore;
   /** Reads mail off the request's thread. */
   reader: MailReader;
+  /** How fetching arrived mail is going, where there is a place to fetch it from. */
+  pull?: PullStatus;
 };

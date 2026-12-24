@@ -1,8 +1,8 @@
 # Jodmai
 
-A mail app you host yourself, for your own mail. This first release reads: import the mail you
-have and read it on a computer or a phone, in Thai as well as English. Receiving and sending, through
-Cloudflare and later AWS SES, come next.
+A mail app you host yourself, for your own mail. Import the mail you have, receive new mail through
+Cloudflare, and read both on a computer or a phone, in Thai as well as English. Sending, and AWS
+SES, come next.
 
 You need Docker with Compose, and a browser that supports passkeys.
 
@@ -60,6 +60,43 @@ not readable (`EACCES`): copy the mail somewhere, run `chmod -R a+rX` on the cop
 `docker compose exec app jodmai` lists the other commands: a one-time link if you lose your passkey,
 signing out every device, and rebuilding what is read out of the stored mail.
 
+## Receive mail through Cloudflare
+
+Your domain's DNS has to be at Cloudflare. **Turning on Email Routing points the domain's mail at
+Cloudflare: whatever handles it now stops getting it.** Try it on a domain or subdomain you can spare.
+
+Cloudflare hands each arriving mail to a small Worker, which puts it in a bucket of yours. Jodmai
+fetches it from there, so nothing has to reach your server from outside and no mail is lost while it
+is down.
+
+1. In the dashboard, make an R2 bucket named `jodmai-mail`. Add two lifecycle rules that delete
+   objects under `done/` after 30 days and under `outbox/` after 90. Nothing may ever delete from
+   `inbound/`.
+2. Make an R2 API token with Object Read & Write for that bucket alone.
+3. Deploy the Worker from a clone of this repository (Node 26.13 or newer, and pnpm):
+
+   ```sh
+   pnpm install
+   cd packages/worker
+   pnpm exec wrangler login
+   pnpm run deploy
+   ```
+
+4. Turn on Email Routing for your domain and, for each of your addresses, add a rule that sends it
+   to the Worker `jodmai-door`.
+5. Set `MAIL_BUCKET`, `MAIL_ENDPOINT` (the S3 address the dashboard shows for your account),
+   `MAIL_ACCESS_KEY_ID` and `MAIL_SECRET_ACCESS_KEY` in `.env`, then `docker compose up -d --wait`.
+
+Jodmai looks for mail every half minute, and `/healthz` answers 503 if it has not managed to for
+ten minutes. Two extras, both off until you set them up in `packages/worker/wrangler.jsonc`:
+
+- **At once instead of within half a minute.** Put one secret in `.env` as `POKE_SECRET` and in the
+  Worker (`pnpm exec wrangler secret put POKE_SECRET`), and give the Worker your app's address. The
+  app then has to be reachable from the internet at `/api/poke`; a login wall in front of it must
+  let that path through.
+- **A mail to you when your server is down.** If something has waited half an hour, the Worker
+  writes to an address you have verified in Email Routing.
+
 ## Back up and restore
 
 Both volumes hold your mail: the database, and the original messages. Keep `.env` with the two
@@ -78,6 +115,10 @@ docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U jodmai jodmai < jodmai.s
 docker compose run --rm -T --no-deps app tar -C /data -xf - < jodmai-data.tar
 docker compose up -d --wait
 ```
+
+If you receive through Cloudflare, mail that arrived after the backup comes back by itself when the
+app starts, from the copies the bucket keeps for 30 days. `docker compose exec app jodmai resync`
+does the same at any time.
 
 ## Update
 
@@ -104,7 +145,8 @@ white. One that sets any colour is shown on white, as sent.
 
 ## Known limits
 
-- It reads mail only: no receiving and no sending yet. One account.
+- No sending yet. One account.
+- Receiving has been tested against a simulation of Cloudflare, not yet with real mail.
 - The compose file keeps messages on a disk volume. Keeping them in S3 is not wired in or tried yet.
 - A conversation holds 200 messages; later ones start a new one.
 - A reply that names no earlier message is joined by its subject. After a large import of old mail
@@ -126,7 +168,8 @@ white. One that sets any colour is shown on white, as sent.
   its own address stands beside the name.
 - A damaged stored message is reported; importing it again does not repair it. A server killed while
   storing can leave a `.tmp` file in the data folder, which is safe to delete.
-- `/healthz` tells whoever can reach it the version and how many messages wait to be read.
+- `/healthz` tells whoever can reach it the version, how many messages wait to be read and, when
+  mail is received, when it was last fetched.
 - The container image is built on Alpine Linux, whose tools keep their own licences, GPL-2.0 among them.
 
 ## Security
