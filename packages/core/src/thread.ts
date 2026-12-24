@@ -129,14 +129,18 @@ export function answeredAmong<T extends ThreadMail>(
 
 /**
  * Whether a claimant received after `mail` may take it under itself: only one that `mail`
- * was written to, so that a stranger claiming a cited id gathers nothing. Between two of
- * the owner's own mails there is nothing to prove.
+ * was written to, so that a stranger claiming a cited id gathers nothing, or one from the
+ * sender of `mail` itself, who gathers only his own. Between two of the owner's own mails
+ * there is nothing to prove.
  */
 export function adopts(claimant: ThreadMail, mail: ThreadMail): boolean {
   return (
     bringsIn(claimant) &&
     ((claimant.own && mail.own) ||
-      (claimant.from !== null && mail.recipients.includes(claimant.from))) &&
+      (claimant.from !== null &&
+        (mail.recipients.includes(claimant.from) ||
+          // A forgery in a sender's name is not gathered under what he really wrote.
+          (claimant.from === mail.from && !mail.failed)))) &&
     // What answers a mail is not what that mail answers.
     !claimant.cites.some((id) => mail.ids.includes(id))
   );

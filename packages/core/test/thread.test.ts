@@ -162,6 +162,15 @@ describe('adopts', () => {
     expect(adopts(mail('o', me, [ann], { own: true }), own)).toBe(true);
   });
 
+  it('takes its author’s own earlier mail, which the reply was not written to', () => {
+    // A follow-up to one's own mail, received before the mail it follows up.
+    const followUp = mail('f', ann, [me], { cites: ['a@id'] });
+    expect(adopts(mail('a', ann, [me]), followUp)).toBe(true);
+    // Not one that failed the check: it is not known to be from that author at all.
+    const forged = mail('f', ann, [me], { cites: ['a@id'], failed: true });
+    expect(adopts(mail('a', ann, [me]), forged)).toBe(false);
+  });
+
   it.each([
     ['one the reply was not written to', mail('x', phisher, [bo, me])],
     ['one that failed the sender check', mail('a', ann, [me], { failed: true })],

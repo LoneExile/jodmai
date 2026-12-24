@@ -210,11 +210,12 @@ async function claimants(
   side: 'before' | 'after',
 ): Promise<Node[]> {
   const before = side === 'before';
-  // Only a mail this one was written to, or for the owner's mail another of the owner's,
-  // can take it later, and only one that passed the check: ask for no others.
+  // Only a mail this one was written to, one of its own sender's, or for the owner's mail
+  // another of the owner's, can take it later, and only one that passed the check: ask for
+  // no others.
   const senders = before
     ? each([...(await sendersOf(context, 'messages', id)), mail.from, ...mail.recipients])
-    : each([...mail.recipients, ...(mail.own ? context.owned : [])]);
+    : each([mail.from, ...mail.recipients, ...(mail.own ? context.owned : [])]);
   const when = before
     ? sql`received_at <= ${mail.receivedAt}`
     : sql`received_at >= ${mail.receivedAt} and verified`;

@@ -181,6 +181,16 @@ describe('a mail that arrives after its replies', () => {
     ).toEqual(['r1 r2 root']);
   });
 
+  it('keeps one sender’s own follow-ups together, however late each parent comes', async () => {
+    // As a folder of saved mail is read: by file name, so "10" is received before "2".
+    const byName = Array.from({ length: 25 }, (_, i) => `p${i}`).sort();
+    const chain = byName.map((key, at) => {
+      const n = Number(key.slice(1));
+      return mail(key, at, ann, [me], n ? re(`p${n - 1}`) : {});
+    });
+    expect((await threads(chain)).map((thread) => thread.split(' ').length)).toEqual([25]);
+  });
+
   it('survives mails that cite each other', async () => {
     const loop = [mail('a', 0, ann, [me], re('b')), mail('b', 1, bo, [me, ann], re('a'))];
     expect((await run(loop)).threads).toEqual(['a b']);
