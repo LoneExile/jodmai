@@ -4,7 +4,7 @@ import { fetchMe, fetchSetupState } from './api/auth.ts';
 import { ApiError } from './api/client.ts';
 import { explain } from './api/errors.ts';
 import { Alert } from './components/Alert.tsx';
-import { Home } from './views/Home.tsx';
+import { Desk } from './views/desk/Desk.tsx';
 import { Recover } from './views/Recover.tsx';
 import { Setup } from './views/Setup.tsx';
 import { SignIn } from './views/SignIn.tsx';
@@ -21,7 +21,7 @@ export function App() {
   if (setup.data?.claimed === false) return <Setup />;
   if (recovering) return <Recover onDone={() => setRecovering(false)} />;
   if (me.error instanceof ApiError && me.error.status === 401) return <SignIn />;
-  if (me.data) return <Home me={me.data} />;
+  if (me.data) return <Desk me={me.data} />;
   const failed = setup.error ?? me.error;
   return (
     <main className="flex min-h-full items-center justify-center p-4">

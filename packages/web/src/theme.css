@@ -103,4 +103,30 @@
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
+
+  /* The colours an initial stands on. */
+  .av-1 {
+    background: light-dark(#fde2dc, #43241d);
+    color: light-dark(#8a2c14, #ffc4b5);
+  }
+  .av-2 {
+    background: light-dark(#fdf0cf, #3b3012);
+    color: light-dark(#6d4a00, #ffdb8a);
+  }
+  .av-3 {
+    background: light-dark(#e4e1fb, #2a2755);
+    color: light-dark(#3b2f99, #c9c3ff);
+  }
+  .av-4 {
+    background: light-dark(#daf1e4, #16382a);
+    color: light-dark(#1f6b45, #a5e6c3);
+  }
+  .av-5 {
+    background: light-dark(#d9edf8, #132f40);
+    color: light-dark(#14567a, #a9dcf7);
+  }
+  .av-warn {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
 }
