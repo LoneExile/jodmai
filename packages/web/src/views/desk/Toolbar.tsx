@@ -1,6 +1,6 @@
 /** What can be done with the open conversation. Which of it is offered depends on the folder. */
 import type { Action, Folder } from '@jodmai/core/api';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
   ArchiveRestore,
@@ -17,7 +17,10 @@ import {
 import { type FormEvent, useState } from 'react';
 import { createLabel, fetchLabels } from '../../api/actions.ts';
 import { explain } from '../../api/errors.ts';
+import { fetchMessage } from '../../api/mail.ts';
+import { chooseNotify } from '../../api/push.ts';
 import { Alert } from '../../components/Alert.tsx';
+import { NotifyChoice } from '../../components/NotifyChoice.tsx';
 
 export type Doing = (action: Action, labelId?: string) => void;
 
@@ -106,15 +109,57 @@ function Labels({ carried, onDoing }: { carried: string[]; onDoing: Doing }) {
   );
 }
 
+/** The choice for the sender of the newest mail that is not his own. */
+function Notify({ from, suspicious }: { from: string; suspicious: boolean }) {
+  const queryClient = useQueryClient();
+  const message = useQuery({
+    queryKey: ['message', from, suspicious],
+    queryFn: () => fetchMessage(from),
+  });
+  const [failed, setFailed] = useState('');
+  const { sender, from: person } = message.data ?? {};
+  if (!sender) return null;
+  // A name is the sender's own claim: it stands alone only for an address he knows.
+  const who = (person?.known && person.name) || person?.address || 'this sender';
+  return (
+    <div className="border-t border-line px-2 pt-2 pb-1">
+      <p className="pb-1 text-caption break-words text-text-muted">
+        Notify me about mail from {who}
+      </p>
+      <NotifyChoice
+        label={`Notify me about mail from ${who}`}
+        value={sender.notify}
+        onChoose={async (notify) => {
+          try {
+            await chooseNotify(sender.personId, notify);
+            setFailed('');
+            await Promise.all(
+              ['message', 'people'].map((key) =>
+                queryClient.invalidateQueries({ queryKey: [key] }),
+              ),
+            );
+          } catch (error) {
+            setFailed(explain(error));
+          }
+        }}
+      />
+      {failed && <Alert>{failed}</Alert>}
+    </div>
+  );
+}
+
 export function Toolbar({
   folder,
   starred,
   labels,
+  latest,
   onDoing,
 }: {
   folder: Folder;
   starred: boolean;
   labels: string[];
+  /** The newest mail of the conversation that is not the owner's, if any. */
+  latest: { id: string; suspicious: boolean } | null;
   onDoing: Doing;
 }) {
   return (
@@ -176,6 +221,7 @@ export function Toolbar({
             Report spam
           </button>
         )}
+        {latest && <Notify from={latest.id} suspicious={latest.suspicious} />}
       </div>
     </div>
   );

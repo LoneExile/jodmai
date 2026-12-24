@@ -25,6 +25,14 @@ export async function createSession(
   passkeyId: string | null,
 ) {
   const token = newToken();
+  // A device stays subscribed to pushes when its sign-in merely runs out.
+  await db
+    .updateTable('push_subscriptions')
+    .set({ session_hash: null })
+    .where('session_hash', 'in', (eb) =>
+      eb.selectFrom('sessions').select('token_hash').where('expires_at', '<=', now),
+    )
+    .execute();
   await db.deleteFrom('sessions').where('expires_at', '<=', now).execute();
   await db
     .insertInto('sessions')
@@ -96,6 +104,18 @@ export async function findSession(
   };
 }
 
+/**
+ * Forgets the devices whose sign-in only ran out. Ending sign-ins is for a lost device,
+ * which may be one of them; the others subscribe again when next opened.
+ */
+export async function forgetDetached(db: Db, userId: string): Promise<void> {
+  await db
+    .deleteFrom('push_subscriptions')
+    .where('owner_id', '=', userId)
+    .where('session_hash', 'is', null)
+    .execute();
+}
+
 export async function endSession(db: Db, token: string): Promise<void> {
   await db.deleteFrom('sessions').where('token_hash', '=', hash(token)).execute();
 }
@@ -105,6 +125,7 @@ export async function endSessions(db: Db, userId: string, keep?: string): Promis
   let ending = db.deleteFrom('sessions').where('user_id', '=', userId);
   if (keep) ending = ending.where('token_hash', '!=', keep);
   const { numDeletedRows } = await ending.executeTakeFirst();
+  await forgetDetached(db, userId);
   return Number(numDeletedRows);
 }
 
@@ -138,6 +159,7 @@ export async function useRecoveryLink(db: Db, token: string, now: Date): Promise
     if (!used) return null;
     await trx.deleteFrom('sign_in_links').where('user_id', '=', used.user_id).execute();
     await trx.deleteFrom('sessions').where('user_id', '=', used.user_id).execute();
+    await forgetDetached(trx, used.user_id);
     return used.user_id;
   });
 }

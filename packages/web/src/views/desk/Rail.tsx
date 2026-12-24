@@ -6,6 +6,7 @@ import {
   type LucideIcon,
   Newspaper,
   Send,
+  Settings as SettingsIcon,
   ShieldAlert,
   Star,
   Trash2,
@@ -15,6 +16,8 @@ import { explain } from '../../api/errors.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Licences } from '../../components/Licences.tsx';
+import { navigate } from '../../navigate.ts';
+import { forgetDevice } from '../../pwa/push.ts';
 
 export const NAMES: Record<Folder, string> = {
   inbox: 'Inbox',
@@ -85,11 +88,23 @@ export function Folders({
 
 export function Account({ me }: { me: Me }) {
   const queryClient = useQueryClient();
-  const leave = useMutation({ mutationFn: signOut, onSuccess: () => queryClient.resetQueries() });
+  const leave = useMutation({
+    // This device stops being told of mail first; signing out goes on if that fails, as it
+    // ends the subscription on the server either way.
+    mutationFn: async () => {
+      await forgetDevice().catch(() => {});
+      await signOut();
+    },
+    onSuccess: () => queryClient.resetQueries(),
+  });
   const others = useMutation({ mutationFn: signOutOtherDevices });
   return (
     <div className="flex flex-col items-start gap-1 text-small">
       <p className="px-3 text-text-muted">{me.name}</p>
+      <Button variant="quiet" onClick={() => navigate('/settings/notifications')}>
+        <SettingsIcon className="size-4" aria-hidden="true" />
+        Settings
+      </Button>
       <Button variant="quiet" onClick={() => leave.mutate()}>
         Sign out
       </Button>

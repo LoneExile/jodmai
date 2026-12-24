@@ -8,6 +8,7 @@ import { fsBlobStore } from '../../src/blobs/fs.ts';
 import { type Config, loadConfig } from '../../src/config.ts';
 import { createDb, type Db } from '../../src/db/client.ts';
 import { migrate } from '../../src/db/migrate.ts';
+import type { Deps } from '../../src/deps.ts';
 import { createApp } from '../../src/http/app.ts';
 import type { Env } from '../../src/http/env.ts';
 import type { IndexDeps } from '../../src/ingest/index-message.ts';
@@ -43,7 +44,10 @@ export type Harness = {
 export const jsonOf = async <T = { challenge: string }>(response: Response): Promise<T> =>
   (await response.json()) as T;
 
-export async function harness(env: Record<string, string> = {}): Promise<Harness> {
+export async function harness(
+  env: Record<string, string> = {},
+  more: Partial<Deps> = {},
+): Promise<Harness> {
   const database = await testDatabase();
   const db: Db = createDb(database.url);
   await migrate(db);
@@ -65,8 +69,9 @@ export async function harness(env: Record<string, string> = {}): Promise<Harness
       error: (message: string) => void logged.push(message),
     },
     trustedAuthServId: 'mx.example',
+    clock: () => clock.now,
   };
-  const app = createApp({ ...deps, config, setupCode: CODE, clock: () => clock.now });
+  const app = createApp({ ...deps, config, setupCode: CODE, ...more });
 
   /** A browser: keeps the session cookie and sends the page's origin. */
   function browser(headers: Record<string, string> = {}, peer?: string): Browser {

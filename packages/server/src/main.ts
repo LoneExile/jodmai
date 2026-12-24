@@ -12,6 +12,10 @@ import { runIndexer } from './ingest/runner.ts';
 import { consoleLog as log } from './log.ts';
 import { createMailReader } from './mail/reader.ts';
 import { runSweep } from './mail/sweep.ts';
+import { resolvePublic } from './net/public-address.ts';
+import { vapidKeys } from './push/keys.ts';
+import { runNotifier } from './push/queue.ts';
+import { pushSender } from './push/send.ts';
 
 try {
   const config = loadConfig(process.env);
@@ -31,6 +35,8 @@ try {
   const source = config.mail && openMailSource(config.mail);
   const pull = source && createPullStatus(clock);
   const stop = new AbortController();
+  const keys = await vapidKeys(db, config.appKey, log);
+  const send = pushSender(keys, config.appUrl);
   const app = createApp({
     db,
     config,
@@ -40,6 +46,7 @@ try {
     blobs,
     reader,
     stop: stop.signal,
+    push: { publicKey: keys.publicKey, send, resolve: resolvePublic },
     ...(pull && { pull }),
   });
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, ({ port }) =>
@@ -50,6 +57,7 @@ try {
     { db, blobs, reader, log, trustedAuthServId: AUTH_SERV_ID },
     stop.signal,
   );
+  const notifier = runNotifier({ db, log, clock, send }, stop.signal);
   const puller =
     source && pull && runPuller({ db, blobs, reader, log, source, status: pull }, stop.signal);
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
@@ -60,6 +68,7 @@ try {
         await puller;
         await indexer;
         await sweep;
+        await notifier;
         await reader.close();
         await db.destroy();
       });

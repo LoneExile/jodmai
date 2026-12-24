@@ -14,7 +14,9 @@ import { eventRoutes } from './routes/events.ts';
 import { health } from './routes/health.ts';
 import { labelRoutes } from './routes/labels.ts';
 import { messageRoutes } from './routes/messages.ts';
+import { peopleRoutes } from './routes/people.ts';
 import { poked } from './routes/poke.ts';
+import { pushRoutes } from './routes/push.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { threadRoutes } from './routes/threads.ts';
 import { securityHeaders } from './security-headers.ts';
@@ -54,6 +56,8 @@ function api(deps: Deps): Hono<Env> {
   routes.route('/', actionRoutes(deps));
   routes.route('/', labelRoutes(deps));
   routes.route('/', eventRoutes(deps));
+  routes.route('/', peopleRoutes(deps));
+  routes.route('/', pushRoutes(deps));
   routes.all('*', (c) => c.json({ error: 'not found' }, 404));
   return routes;
 }

@@ -19,6 +19,7 @@ import {
 import { readShown } from '@jodmai/core/shown';
 import { normalizeSubject } from '@jodmai/core/subject';
 import { adopts, answeredAmong, membersOf, newcomers, type ThreadMail } from '@jodmai/core/thread';
+import { findCodes, timeCritical } from '@jodmai/core/time-critical';
 import { describe, expect, it } from 'vitest';
 
 /** Characters and short sequences that steer parsers, alone and as openers without an end. */
@@ -105,6 +106,15 @@ async function* chunked(bytes: Uint8Array) {
 }
 
 const ENTRIES: Record<string, Entry> = {
+  'findCodes among code words': {
+    build: (filler) => `code ${filler} 123456 verify ${filler}`,
+    run: (text: string) => findCodes('Your code', text),
+  },
+  timeCritical: {
+    build: (filler) => filler,
+    run: (text: string) =>
+      timeCritical({ subject: text.slice(0, 4096), text, listId: null, listUnsubscribe: false }),
+  },
   'the whole message': { build: (filler) => mail(filler), run: read },
   'the Subject header': header('Subject'),
   'the From header': header('From'),

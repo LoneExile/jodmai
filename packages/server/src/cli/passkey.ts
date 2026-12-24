@@ -1,3 +1,4 @@
+import { forgetDetached } from '../auth/sessions.ts';
 import type { Db } from '../db/client.ts';
 import type { Log } from '../log.ts';
 
@@ -33,6 +34,7 @@ export async function passkeyRemove(
     log.error('no such passkey; see: jodmai passkey list');
     return 1;
   }
+  await forgetDetached(db, ownerId);
   log.info('the passkey is removed and its sessions have ended');
   return 0;
 }

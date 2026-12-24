@@ -180,7 +180,16 @@ function addressee(person: Person, owner: Acquaintances): Person {
  * What a message's sender is to the owner: its marks, and the name it may go by. A name is
  * the sender's own claim. One that passes him off as somebody else never stands as his name.
  */
-function judge(row: Row, owner: Acquaintances): { from: Person; marks: Marks } {
+type Judgement = {
+  from: Person;
+  marks: Marks;
+  /** It passes itself off: as somebody he knows, or as him. */
+  imitation: boolean;
+  /** Its sender check failed. */
+  failed: boolean;
+};
+
+function judge(row: Row, owner: Acquaintances): Judgement {
   const you = row.mine && row.verified;
   const address = row.from_addr;
   // A list's rewrite, believed only with its List-Id and a passed check.
@@ -235,18 +244,31 @@ function judge(row: Row, owner: Acquaintances): { from: Person; marks: Marks } {
           // Beside a list's rewrite its address always stands.
           ...(row.verified && !listed && owner.knows(key) && { known: true as const }),
         };
+  // An unusual address is only unusual, until the check fails as well.
+  const passesOff = imitation || forged || (unusualAddress && !row.verified && !accepted);
   return {
     from,
+    imitation: passesOff,
+    failed,
     marks: {
       you,
       unverified: !row.verified,
-      // An unusual address is only unusual, until the check fails as well.
-      suspicious: imitation || failed || forged || (unusualAddress && !row.verified && !accepted),
+      suspicious: passesOff || failed,
       unusualAddress,
       newInThread: row.newcomer,
       attention: row.derived === 'attention',
     },
   };
+}
+
+/** What the screen would say of one message's sender; for what is said of it elsewhere. */
+export async function judgeMessage(db: Db, ownerId: string, messageId: string) {
+  const owner = await acquaintances(db, ownerId);
+  const { rows } = await sql<Row>`
+    select ${columns} from messages m where m.owner_id = ${ownerId} and m.id = ${messageId}
+  `.execute(db);
+  const row = rows[0];
+  return row && { ...judge(row, owner), knows: owner.knows };
 }
 
 export type Cursor = { at: string; id: string };
@@ -380,9 +402,11 @@ function summary(
   owner: Acquaintances,
   { to, cc, unlisted }: { to: Person[]; cc: Person[]; unlisted: number },
 ): Summary {
+  const { from, marks } = judge(row, owner);
   return {
     id: row.id,
-    ...judge(row, owner),
+    from,
+    marks,
     to,
     cc,
     unlisted,
@@ -491,6 +515,13 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
     .execute();
   const { to, cc, bcc, replyTo, unlisted } = of(id);
   const { attachments: _, ...rest } = summary(row, owner, { to, cc, unlisted });
+  const sender = await db
+    .selectFrom('person_addresses as a')
+    .innerJoin('people as p', 'p.id', 'a.person_id')
+    .select(['p.id', 'p.notify'])
+    .where('a.owner_id', '=', ownerId)
+    .where('a.address_key', '=', row.from_key)
+    .executeTakeFirst();
   // Those the HTML shows: the page loads them by itself. A file only attached is asked for.
   const pictures = attachments.filter((a) => a.placed);
   const view: Omit<MessageView, 'html' | 'linksOff' | 'tooComplex'> = {
@@ -513,6 +544,8 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
       inBody: a.placed,
     })),
     picturesTooLarge: tooManyPictures(pictures.length, sum(pictures)),
+    // Whom a choice about notifications would be for; nobody for his own mail.
+    sender: sender && !rest.marks.you ? { personId: sender.id, notify: sender.notify } : null,
     auth: { spf: row.spf, dkim: row.dkim, dmarc: row.dmarc, verified: row.verified },
   };
   return {

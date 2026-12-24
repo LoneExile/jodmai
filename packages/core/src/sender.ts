@@ -217,15 +217,29 @@ export function impersonationSigns(mail: Pick<ParsedMail, 'from'>): Impersonatio
 
 const NO_REPLY = /(^|[-_.+])(no|do[-_.]?not)[-_.]?reply($|[-_.+])/;
 
+/** What a mail's headers say of how it was sent. */
+export type Heading = Pick<
+  ParsedMail,
+  'from' | 'listId' | 'listUnsubscribe' | 'autoSubmitted' | 'precedence'
+>;
+
+const fromNoReply = ({ from }: Heading) =>
+  NO_REPLY.test(from ? (addressKey(from.address).split('@')[0] ?? '') : '');
+
+/** Nothing says a machine sent it. */
+export const isByHand = (mail: Heading): boolean =>
+  (mail.autoSubmitted === null || mail.autoSubmitted === 'no') &&
+  mail.precedence === null &&
+  !fromNoReply(mail);
+
 /** List, bulk or automatic mail: nobody typed this one to him. */
-export function isAutomated(mail: ParsedMail): boolean {
-  const local = mail.from ? addressKey(mail.from.address).split('@')[0] : '';
+export function isAutomated(mail: Heading): boolean {
   return (
     mail.listId !== null ||
     mail.listUnsubscribe ||
     (mail.autoSubmitted !== null && mail.autoSubmitted !== 'no') ||
     ['bulk', 'list', 'junk'].includes(mail.precedence ?? '') ||
-    NO_REPLY.test(local ?? '')
+    fromNoReply(mail)
   );
 }
 
@@ -233,7 +247,7 @@ export function senderCategory(input: {
   /** He has written to this sender or accepted them. */
   known: boolean;
   override: Category | null;
-  mail: ParsedMail;
+  mail: Heading;
   inThreadHeWrote: boolean;
 }): Category {
   if (input.override) return input.override;

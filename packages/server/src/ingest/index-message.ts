@@ -11,6 +11,7 @@ import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
 import type { Log } from '../log.ts';
 import type { MailReader } from '../mail/reader.ts';
+import { queueNotification } from '../push/queue.ts';
 import {
   arrivalOf,
   change,
@@ -37,6 +38,7 @@ export type IndexDeps = {
   log: Log;
   /** The receiving server whose `Authentication-Results` count. */
   trustedAuthServId?: string;
+  clock?: () => Date;
 };
 
 /** Mail delivered to an address that is not on the list is the owner's too: a catch-all. */
@@ -459,7 +461,10 @@ export async function indexDelivery(deps: IndexDeps, deliveryId: string): Promis
       messageId = await deps.db.transaction().execute(async (trx) => {
         const current = await held(trx, deliveryId);
         if (!current || current.state === 'indexed') return current?.message_ref ?? null;
-        return apply(trx, current, mail, reason);
+        const made = await apply(trx, current, mail, reason);
+        // In the same transaction: a mail taken in is never left untold.
+        if (made) await queueNotification(trx, made, deps.clock?.() ?? new Date());
+        return made;
       });
     }
   } catch (error) {

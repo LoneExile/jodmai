@@ -4,6 +4,8 @@ import type { Db } from './db/client.ts';
 import type { PullStatus } from './ingest/puller.ts';
 import type { Log } from './log.ts';
 import type { MailReader } from './mail/reader.ts';
+import type { Resolve } from './net/public-address.ts';
+import type { PushSend } from './push/send.ts';
 
 export type Deps = {
   db: Db;
@@ -20,6 +22,8 @@ export type Deps = {
   pull?: PullStatus;
   /** The server is going down: what would stay open ends. */
   stop?: AbortSignal;
+  /** Web Push, where the server is set up for it: its public key and how it sends. */
+  push?: { publicKey: string; send: PushSend; resolve: Resolve };
   /** How often open event streams look and speak; tests make both short. */
   events?: { lookMs: number; heartbeatMs: number };
 };

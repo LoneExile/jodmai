@@ -97,6 +97,19 @@ ten minutes. Two extras, both off until you set them up in `packages/worker/wran
 - **A mail to you when your server is down.** If something has waited half an hour, the Worker
   writes to an address you have verified in Email Routing.
 
+## Notifications
+
+Turn them on per device under Settings, Notifications. Browsers allow them only over HTTPS (or on
+`http://localhost`), and a phone first wants Jodmai added to its home screen. The server sends them
+through the browser maker's push service, so it must be able to reach the internet over HTTPS; what
+it sends is encrypted for your device.
+
+People, replies where you wrote, new senders and mail that cannot wait (sign-in codes, security
+notices, deadlines) notify; newsletters and other automatic mail do not. Set any sender to always or
+never from a conversation's menu. Each device can show sender and subject or only "New mail", and
+shows a sign-in code only if you let it. The key pushes are signed with is kept in the database,
+sealed with `APP_KEY`; with another `APP_KEY` every device has to turn them on again.
+
 ## Back up and restore
 
 Both volumes hold your mail: the database, and the original messages. Keep `.env` with the two
@@ -146,6 +159,8 @@ white. One that sets any colour is shown on white, as sent.
 ## Known limits
 
 - No sending yet. One account.
+- Notifications are sorted by fixed English and Thai word lists; what they miss stays unread in the
+  list. There is no offline reading yet.
 - Receiving has been tested against a simulation of Cloudflare, not yet with real mail.
 - The compose file keeps messages on a disk volume. Keeping them in S3 is not wired in or tried yet.
 - A conversation holds 200 messages; later ones start a new one.

@@ -76,6 +76,7 @@ function Conversation({
   const subject = newest?.subject ?? '';
   // Each page is oldest first, and each next page is older than the one before it.
   const messages = thread.data?.pages.toReversed().flatMap((page) => page.messages) ?? [];
+  const incoming = messages.findLast((message) => !message.marks.you);
   const [failed, setFailed] = useState('');
   /** Set while the conversation is being put away, or made unread again. */
   const leaving = useRef(false);
@@ -137,6 +138,7 @@ function Conversation({
             folder={folder}
             starred={newest.starred}
             labels={newest.labels}
+            latest={incoming ? { id: incoming.id, suspicious: incoming.marks.suspicious } : null}
             onDoing={(action, labelId) => void doing(action, labelId)}
           />
         )}

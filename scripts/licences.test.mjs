@@ -31,6 +31,21 @@ describe('what is shipped', () => {
     );
   });
 
+  it('says where the source of a package under the Mozilla licence is', () => {
+    const made = mkdtempSync(join(tmpdir(), 'licences-'));
+    try {
+      writeFileSync(join(made, 'LICENSE'), 'Mozilla Public License.\n');
+      const shipped = [{ name: 'filed', version: '4.0.0', licence: 'MPL-2.0', path: made }];
+      assert.deepEqual(refused(shipped), []);
+      assert.match(
+        notices(shipped, 'ours', ''),
+        /filed 4\.0\.0 \(MPL-2\.0\)\n\nIts source is the package filed, version 4\.0\.0, in the npm registry\./,
+      );
+    } finally {
+      rmSync(made, { recursive: true, force: true });
+    }
+  });
+
   it('carries each package’s own licence texts, or says it brought none', () => {
     const made = mkdtempSync(join(tmpdir(), 'licences-'));
     try {

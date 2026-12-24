@@ -18,6 +18,8 @@ const ALLOWED = new Set([
   'ISC',
   'MIT',
   'MIT-0',
+  // Copyleft of its own files only: they ship unchanged, and the notices say where they are.
+  'MPL-2.0',
   'OFL-1.1',
   '(MPL-2.0 OR Apache-2.0)',
 ]);
@@ -61,7 +63,11 @@ export function notices(shipped, ours, apache) {
       fromReadme(path, files) ||
       (licence === 'Apache-2.0' && apache) ||
       `The package carries no licence text; its terms are ${licence}.`;
-    return `${name} ${version} (${licence})\n\n${text}`;
+    const source =
+      licence === 'MPL-2.0'
+        ? `Its source is the package ${name}, version ${version}, in the npm registry.\n\n`
+        : '';
+    return `${name} ${version} (${licence})\n\n${source}${text}`;
   });
   return `${[ours, ...parts].join(`\n\n${'-'.repeat(72)}\n\n`)}\n`;
 }

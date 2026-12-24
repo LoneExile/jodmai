@@ -130,6 +130,34 @@ export interface DB {
     created_seq: number;
     severed: Generated<boolean>;
   };
+  push_keys: {
+    id: Generated<boolean>;
+    public_key: string;
+    private_key: Buffer;
+  };
+  push_subscriptions: {
+    id: Generated<string>;
+    owner_id: string;
+    session_hash: string | null;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    preview: Generated<'full' | 'minimal'>;
+    show_codes: Generated<boolean>;
+  };
+  notifications: {
+    id: Generated<string>;
+    owner_id: string;
+    message_id: string;
+    kind: 'mail' | 'send_problem';
+    mark: 'new' | 'unverified' | null;
+    sign_in: Generated<boolean>;
+    queued_at: Date;
+    attempts: Generated<number>;
+    next_at: Date;
+    served: Generated<string[]>;
+    sent_at: Date | null;
+  };
   removed_ids: {
     owner_id: string;
     message_id: string;

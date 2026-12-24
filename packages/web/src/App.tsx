@@ -1,13 +1,37 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { fetchMe, fetchSetupState } from './api/auth.ts';
+import { useEffect, useState } from 'react';
+import { fetchMe, fetchSetupState, type Me } from './api/auth.ts';
 import { ApiError } from './api/client.ts';
 import { explain } from './api/errors.ts';
 import { Alert } from './components/Alert.tsx';
+import { navigate } from './navigate.ts';
+import { reregister } from './pwa/push.ts';
 import { Desk } from './views/desk/Desk.tsx';
 import { Recover } from './views/Recover.tsx';
 import { Setup } from './views/Setup.tsx';
 import { SignIn } from './views/SignIn.tsx';
+import { Settings } from './views/settings/Settings.tsx';
+
+function SignedIn({ me }: { me: Me }) {
+  const [path, setPath] = useState(() => window.location.pathname);
+  useEffect(() => {
+    const moved = () => setPath(window.location.pathname);
+    // A click on a notification opens its mail in the window already there.
+    const clicked = (event: MessageEvent) => {
+      if (typeof event.data?.open === 'string') navigate(event.data.open);
+    };
+    window.addEventListener('popstate', moved);
+    navigator.serviceWorker?.addEventListener('message', clicked);
+    // The server may have forgotten this device since it was last open. Settings shows why
+    // when this fails.
+    reregister().catch(() => {});
+    return () => {
+      window.removeEventListener('popstate', moved);
+      navigator.serviceWorker?.removeEventListener('message', clicked);
+    };
+  }, []);
+  return path.startsWith('/settings') ? <Settings /> : <Desk me={me} />;
+}
 
 export function App() {
   const [recovering, setRecovering] = useState(() => window.location.pathname === '/recover');
@@ -21,7 +45,7 @@ export function App() {
   if (setup.data?.claimed === false) return <Setup />;
   if (recovering) return <Recover onDone={() => setRecovering(false)} />;
   if (me.error instanceof ApiError && me.error.status === 401) return <SignIn />;
-  if (me.data) return <Desk me={me.data} />;
+  if (me.data) return <SignedIn me={me.data} />;
   const failed = setup.error ?? me.error;
   return (
     <main className="flex min-h-full items-center justify-center p-4">

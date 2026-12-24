@@ -86,7 +86,10 @@ async function open(page: Page) {
   });
   await signIn(page);
   if (!imported) {
-    jodmai('address', 'add', 'me@example.org');
+    // Refused if a spec before this one added it.
+    try {
+      jodmai('address', 'add', 'me@example.org');
+    } catch {}
     jodmai('import', mailbox());
     imported = true;
     await page.reload();

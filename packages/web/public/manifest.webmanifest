@@ -1,0 +1,20 @@
+{
+  "name": "Jodmai",
+  "short_name": "Jodmai",
+  "description": "Mail on a server of your own",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#2347b8",
+  "icons": [
+    { "src": "/icons/jodmai-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/jodmai-512.png", "sizes": "512x512", "type": "image/png" },
+    {
+      "src": "/icons/jodmai-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

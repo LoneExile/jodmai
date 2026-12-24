@@ -1,0 +1,233 @@
+/**
+ * Notifications are queued in the transaction that makes the message, so that none is lost
+ * to a restart, and sent from the queue until the push service has taken them.
+ */
+import { setTimeout as sleep } from 'node:timers/promises';
+import { type NotifyInput, notifyDecision } from '@jodmai/core/notify';
+import { type Heading, isByHand, senderCategory } from '@jodmai/core/sender';
+import { timeCritical } from '@jodmai/core/time-critical';
+import { sql } from 'kysely';
+import type { Db } from '../db/client.ts';
+import { fault } from '../ingest/derived.ts';
+import type { Log } from '../log.ts';
+import { judgeMessage } from '../mail/queries.ts';
+import { pushPayload } from './payload.ts';
+import type { PushSend } from './send.ts';
+
+/** How long a notification is still worth sending; older mail is history by then. */
+const LIFETIME_MS = 3 * 24 * 60 * 60_000;
+const FIRST_RETRY_MS = 60_000;
+const LONGEST_RETRY_MS = 60 * 60_000;
+const LOOK_MS = 2_000;
+const BATCH = 20;
+
+/** What the rules need to know of a mail that has just been taken in. */
+async function ask(trx: Db, messageId: string, now: Date) {
+  const row = await trx
+    .selectFrom('messages')
+    .select([
+      'owner_id',
+      'thread_id',
+      'direction',
+      'imported',
+      'received_at',
+      'from_addr',
+      'from_name',
+      'from_key',
+      'subject',
+      'body_text',
+      'list_id',
+      'list_unsubscribe',
+      'precedence',
+      'auto_submitted',
+    ])
+    .where('id', '=', messageId)
+    .executeTakeFirst();
+  // His own copies and history are not news, and neither is mail days late.
+  if (!row || row.direction === 'out' || row.imported) return null;
+  if (now.getTime() - row.received_at.getTime() > LIFETIME_MS) return null;
+  const subscribed = await trx
+    .selectFrom('push_subscriptions')
+    .select('id')
+    .where('owner_id', '=', row.owner_id)
+    .limit(1)
+    .executeTakeFirst();
+  if (!subscribed) return null;
+
+  const verdict = await judgeMessage(trx, row.owner_id, messageId);
+  if (!verdict) return null;
+  const person = await trx
+    .selectFrom('person_addresses as a')
+    .innerJoin('people as p', 'p.id', 'a.person_id')
+    .select(['p.notify', 'p.blocked', 'p.category_override'])
+    .where('a.owner_id', '=', row.owner_id)
+    .where('a.address_key', '=', row.from_key)
+    .executeTakeFirst();
+  const { rows: held } = await sql<{ answered: boolean; spam: boolean }>`
+    select
+      exists (select 1 from messages m
+        where m.thread_id = ${row.thread_id} and m.direction = 'out'
+          and m.received_at <= ${row.received_at}) as answered,
+      exists (select 1 from deliveries d
+          where d.message_ref = ${messageId} and d.spam = 'fail')
+        -- From the junk folder outwards: it is small, and senders have no index of their own.
+        or exists (select 1 from labels l
+          join message_labels ml on ml.label_id = l.id
+          join messages m on m.id = ml.message_id
+          where l.owner_id = ${row.owner_id} and l.system = 'junk'
+            and m.from_key = ${row.from_key}) as spam
+  `.execute(trx);
+  const { answered = false, spam = false } = held[0] ?? {};
+
+  const heading: Heading = {
+    from: row.from_addr ? { address: row.from_addr } : null,
+    listId: row.list_id,
+    listUnsubscribe: row.list_unsubscribe,
+    precedence: row.precedence,
+    autoSubmitted: row.auto_submitted,
+  };
+  const known = row.from_key !== null && verdict.knows(row.from_key);
+  const critical = timeCritical({
+    subject: row.subject,
+    text: row.body_text,
+    listId: row.list_id,
+    listUnsubscribe: row.list_unsubscribe,
+  });
+  const input: NotifyInput = {
+    quiet: person?.blocked ?? false,
+    choice: person?.notify ?? null,
+    inHisThread: answered,
+    // His own address, checked: from himself.
+    category: verdict.marks.you
+      ? 'person'
+      : senderCategory({
+          known,
+          override: person?.category_override ?? null,
+          mail: heading,
+          inThreadHeWrote: answered,
+        }),
+    imitation: verdict.imitation,
+    failed: verdict.failed,
+    spam: spam || row.precedence === 'junk',
+    timeCritical: critical,
+  };
+  // A code a person he knows typed to him is ordinary mail; any other is a sign-in code.
+  const signIn = critical === 'code' && !(known && isByHand(heading));
+  return { ownerId: row.owner_id, input, signIn };
+}
+
+export async function queueNotification(trx: Db, messageId: string, now: Date): Promise<void> {
+  const asked = await ask(trx, messageId, now);
+  if (!asked) return;
+  const { push, mark } = notifyDecision(asked.input);
+  if (!push) return;
+  await trx
+    .insertInto('notifications')
+    .values({
+      owner_id: asked.ownerId,
+      message_id: messageId,
+      kind: 'mail',
+      mark,
+      sign_in: asked.signIn,
+      queued_at: now,
+      next_at: now,
+      sent_at: null,
+    })
+    // A copy of the same message arriving again is not told twice.
+    .onConflict((conflict) => conflict.columns(['message_id', 'kind']).doNothing())
+    .execute();
+}
+
+export type NotifierDeps = { db: Db; log: Log; clock: () => Date; send: PushSend };
+
+type Due = Awaited<ReturnType<typeof dueNotifications>>[number];
+
+const dueNotifications = (db: Db, now: Date) =>
+  db
+    .selectFrom('notifications')
+    .selectAll()
+    .where('sent_at', 'is', null)
+    .where('next_at', '<=', now)
+    .orderBy('next_at')
+    .limit(BATCH)
+    .execute();
+
+async function deliver({ db, log, clock, send }: NotifierDeps, due: Due): Promise<void> {
+  const settle = (change: object) =>
+    db.updateTable('notifications').set(change).where('id', '=', due.id).execute();
+  if (clock().getTime() - due.queued_at.getTime() > LIFETIME_MS) {
+    log.error('gave up on a notification the push service did not take in three days');
+    await settle({ sent_at: clock() });
+    return;
+  }
+  const devices = await db
+    .selectFrom('push_subscriptions')
+    .selectAll()
+    .where('owner_id', '=', due.owner_id)
+    .execute();
+  const waiting = devices.filter((device) => !due.served.includes(device.id));
+  const verdict = await judgeMessage(db, due.owner_id, due.message_id);
+  const mail = await db
+    .selectFrom('messages')
+    .select(['thread_id', 'subject', 'body_text'])
+    .where('id', '=', due.message_id)
+    .executeTakeFirst();
+  if (!verdict || !mail) return;
+  const about = {
+    from: verdict.from,
+    you: verdict.marks.you,
+    subject: mail.subject,
+    text: mail.body_text,
+  };
+
+  const served = [...due.served];
+  let missed = 0;
+  for (const device of waiting) {
+    const alert = pushPayload(
+      about,
+      { mark: due.mark, signIn: due.sign_in },
+      { preview: device.preview, showCodes: device.show_codes },
+    );
+    const payload = JSON.stringify({
+      ...alert,
+      url: `/inbox/${mail.thread_id}`,
+      tag: due.message_id,
+    });
+    let status = 0;
+    try {
+      status = await send(device, payload);
+    } catch (error) {
+      log.error(`a push could not be sent: ${fault(error)}`);
+    }
+    if (status >= 200 && status < 300) served.push(device.id);
+    // The browser has let the subscription go.
+    else if (status === 404 || status === 410) {
+      await db.deleteFrom('push_subscriptions').where('id', '=', device.id).execute();
+    } else {
+      if (status) log.error(`a push service answered ${status}`);
+      missed++;
+    }
+  }
+  const pause = Math.min(FIRST_RETRY_MS * 2 ** due.attempts, LONGEST_RETRY_MS);
+  await settle(
+    missed === 0
+      ? { served, sent_at: clock() }
+      : { served, attempts: due.attempts + 1, next_at: new Date(clock().getTime() + pause) },
+  );
+}
+
+/** Sends what is due, once. */
+export async function sendDue(deps: NotifierDeps): Promise<void> {
+  for (const due of await dueNotifications(deps.db, deps.clock())) await deliver(deps, due);
+}
+
+export async function runNotifier(deps: NotifierDeps, signal: AbortSignal): Promise<void> {
+  while (!signal.aborted) {
+    try {
+      await sendDue(deps);
+    } catch (error) {
+      deps.log.error(`sending notifications failed: ${fault(error)}`);
+    }
+    await sleep(LOOK_MS, undefined, { signal }).catch(() => {});
+  }
+}

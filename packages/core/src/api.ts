@@ -142,6 +142,12 @@ export type Attachment = {
   inBody: boolean;
 };
 
+export type NotifyChoice = 'always' | 'never';
+/** A sender he has made a choice about. */
+export type Chosen = { id: string; name: string; address: string; notify: NotifyChoice };
+/** What this device is told of a mail. */
+export type PushSettings = { preview: 'full' | 'minimal'; showCodes: boolean };
+
 export type MessageView = Omit<Summary, 'attachments'> & {
   threadId: string;
   subject: string;
@@ -163,6 +169,8 @@ export type MessageView = Omit<Summary, 'attachments'> & {
   linksOff: { links: { text: string; target: string }[]; more: number } | null;
   /** It carries more pictures than are shown here; the original can be downloaded. */
   picturesTooLarge: boolean;
+  /** Whom a choice about notifications is for; null for his own mail. */
+  sender: { personId: string; notify: NotifyChoice | null } | null;
   /** Has HTML that is too much to lay out; the original can be downloaded. */
   tooComplex: boolean;
   attachments: Attachment[];
