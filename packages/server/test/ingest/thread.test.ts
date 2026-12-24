@@ -221,6 +221,14 @@ describe('a reply without headers', () => {
     expect(await later(from, more)).toEqual(['root', 's']);
   });
 
+  it('takes no subject from a mail of somebody who takes no part', async () => {
+    // The stranger's mail hangs in the friends' conversation, marked new, under another subject.
+    const lunch = mail('a', 0, ann, [me, bo], { subject: 'Re: Lunch' });
+    const stranger = mail('s', 1, cy, [me, bo], { cites: ['a@id'], subject: 'Roof' });
+    const roof = mail('b', 2, bo, [me], { subject: 'Re: Roof' });
+    expect(await threads([lunch, stranger, roof], [ann, bo])).toEqual(['a s', 'b']);
+  });
+
   it('stays apart after 30 days, and picks the latest otherwise', async () => {
     expect(await later(ann, {}, 31)).toEqual(['root', 's']);
     const both = [root, mail('new', 18, ann, [me]), mail('s', 20, ann, [me], re())];

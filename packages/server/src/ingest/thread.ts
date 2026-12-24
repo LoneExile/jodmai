@@ -287,7 +287,10 @@ async function bySubject(context: Context, mail: Node): Promise<Node | null> {
 
   const stored = new Map<string, Node[]>();
   /** By starter, since what is one thread now may have been two when the reply came. */
-  const verdicts = new Map<string, 'preferred' | 'possible' | 'no'>();
+  const judged = new Map<
+    string,
+    { verdict: 'preferred' | 'possible' | 'no'; members: Set<string> }
+  >();
   let possible: Node | null = null;
   for (const candidate of candidates) {
     let thread = stored.get(candidate.threadId);
@@ -311,22 +314,25 @@ async function bySubject(context: Context, mail: Node): Promise<Node | null> {
       return at;
     };
     const starter = top(candidate);
-    let verdict = verdicts.get(starter.id);
-    if (!verdict) {
-      if (verdicts.size === THREAD_LIMITS.subjectThreads) break;
+    let known = judged.get(starter.id);
+    if (!known) {
+      if (judged.size === THREAD_LIMITS.subjectThreads) break;
       const tree = [...earlier.values()].filter((other) => top(other).id === starter.id);
       const members = membersOf(tree, starter);
       if ((await byStranger(context, starter)) || !others.some((a) => members.has(a))) {
-        verdict = 'no';
+        known = { verdict: 'no', members };
       } else {
         const preferred =
           tree.some((other) => other.own) ||
           starter.from === mail.from ||
           (!starter.mine && starter.from !== null && mail.recipients.includes(starter.from));
-        verdict = preferred ? 'preferred' : 'possible';
+        known = { verdict: preferred ? 'preferred' : 'possible', members };
       }
-      verdicts.set(starter.id, verdict);
+      judged.set(starter.id, known);
     }
+    const { verdict, members } = known;
+    // Somebody who takes no part may sit in a conversation; his subject does not become its own.
+    if (!candidate.own && (candidate.failed || !members.has(candidate.from ?? ''))) continue;
     // The candidates come latest first.
     if (verdict === 'preferred') return candidate;
     if (verdict === 'possible') possible ??= candidate;
