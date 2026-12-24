@@ -111,7 +111,8 @@ and styles that would do the same are ignored.
 - A link to a conversation can stop working after older mail is imported; open it from the list.
 - Not every look-alike letter is recognised. The address always stands beside a name you do not know.
 - A mail laid out wider than the screen has its widths loosened, and a wide table may then be
-  drawn smaller. Very long words are broken where they do not fit.
+  drawn smaller. Very long words are broken where they do not fit. A very large mail is left as
+  it is and can scroll sideways.
 - A mail that asks too much of a browser is shown as its words, with a note and the original to
   download. A mail crafted for it can still freeze or crash the tab it is opened in. Only that
   conversation is affected: reload, and that mail is shown as its words. Nothing in it runs.
