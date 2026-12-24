@@ -7,9 +7,12 @@ import { isClaimed } from '../auth/setup.ts';
 import type { Deps } from '../deps.ts';
 import type { Env } from './env.ts';
 import { requireUser } from './require-user.ts';
+import { actionRoutes } from './routes/actions.ts';
 import { addressRoutes } from './routes/addresses.ts';
 import { authRoutes } from './routes/auth.ts';
+import { eventRoutes } from './routes/events.ts';
 import { health } from './routes/health.ts';
+import { labelRoutes } from './routes/labels.ts';
 import { messageRoutes } from './routes/messages.ts';
 import { poked } from './routes/poke.ts';
 import { settingsRoutes } from './routes/settings.ts';
@@ -48,6 +51,9 @@ function api(deps: Deps): Hono<Env> {
   routes.route('/', threadRoutes(deps));
   routes.route('/', messageRoutes(deps));
   routes.route('/', settingsRoutes(deps));
+  routes.route('/', actionRoutes(deps));
+  routes.route('/', labelRoutes(deps));
+  routes.route('/', eventRoutes(deps));
   routes.all('*', (c) => c.json({ error: 'not found' }, 404));
   return routes;
 }

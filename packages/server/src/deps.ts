@@ -18,4 +18,8 @@ export type Deps = {
   reader: MailReader;
   /** How fetching arrived mail is going, where there is a place to fetch it from. */
   pull?: PullStatus;
+  /** The server is going down: what would stay open ends. */
+  stop?: AbortSignal;
+  /** How often open event streams look and speak; tests make both short. */
+  events?: { lookMs: number; heartbeatMs: number };
 };

@@ -11,6 +11,7 @@ import { createPullStatus, openMailSource, runPuller } from './ingest/puller.ts'
 import { runIndexer } from './ingest/runner.ts';
 import { consoleLog as log } from './log.ts';
 import { createMailReader } from './mail/reader.ts';
+import { runSweep } from './mail/sweep.ts';
 
 try {
   const config = loadConfig(process.env);
@@ -29,6 +30,7 @@ try {
   const clock = () => new Date();
   const source = config.mail && openMailSource(config.mail);
   const pull = source && createPullStatus(clock);
+  const stop = new AbortController();
   const app = createApp({
     db,
     config,
@@ -37,12 +39,13 @@ try {
     log,
     blobs,
     reader,
+    stop: stop.signal,
     ...(pull && { pull }),
   });
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, ({ port }) =>
     log.info(`listening on ${config.host}:${port}`),
   );
-  const stop = new AbortController();
+  const sweep = runSweep({ db, blobs, log, clock }, stop.signal);
   const indexer = runIndexer(
     { db, blobs, reader, log, trustedAuthServId: AUTH_SERV_ID },
     stop.signal,
@@ -56,6 +59,7 @@ try {
         // The message in hand is finished; being killed first loses nothing either.
         await puller;
         await indexer;
+        await sweep;
         await reader.close();
         await db.destroy();
       });

@@ -69,6 +69,8 @@ async function accept(
       .values({ sha256, size, unused_since: null })
       .onConflict((conflict) => conflict.column('sha256').doUpdateSet({ unused_since: null }))
       .execute();
+    // The row is now held: a sweep that was dropping these bytes is over, so they stay.
+    if (!(await blobs.has(sha256))) await blobs.put(raw);
     const insert = (claims: boolean) =>
       trx
         .insertInto('deliveries')

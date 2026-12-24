@@ -28,7 +28,7 @@ const MOST_PICTURE_BYTES = 20 * 1024 * 1024;
 const NONE = '00000000-0000-0000-0000-000000000000';
 
 /** Which of the owner's messages `m` each folder shows. */
-async function folders(db: Db, ownerId: string) {
+export async function folders(db: Db, ownerId: string) {
   const rows = await db
     .selectFrom('labels')
     .select(['id', 'system'])
