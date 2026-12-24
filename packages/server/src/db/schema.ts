@@ -73,6 +73,7 @@ export interface DB {
     participant_key: string;
     members: Generated<string[]>;
     last_at: Date;
+    kept: Generated<string[] | null>;
   };
   messages: {
     id: Generated<string>;

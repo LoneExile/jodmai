@@ -1,7 +1,8 @@
-import { sql } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb, type Db } from '../../src/db/client.ts';
 import { migrate, NewerDatabaseError } from '../../src/db/migrate.ts';
+import * as first from '../../src/db/migrations/0001_init.ts';
 import { testDatabase } from '../database.ts';
 
 const databases: { drop(): Promise<void> }[] = [];
@@ -25,11 +26,15 @@ afterAll(async () => {
 describe('migrate', () => {
   it('creates the schema once, however often it runs', async () => {
     const { db } = await fresh();
+    const applied = async () =>
+      (await sql`select name, applied_at from schema_migrations order by name`.execute(db)).rows;
     await migrate(db);
-    const first = await tables(db);
+    const made = await tables(db);
+    const once = await applied();
     await migrate(db);
-    expect(await tables(db)).toEqual(first);
-    expect(first).toEqual(
+    expect(await tables(db)).toEqual(made);
+    expect(await applied()).toEqual(once);
+    expect(made).toEqual(
       expect.arrayContaining([
         'addresses',
         'attachments',
@@ -49,8 +54,25 @@ describe('migrate', () => {
         'users',
       ]),
     );
-    const applied = await sql<{ name: string }>`select name from schema_migrations`.execute(db);
-    expect(applied.rows).toEqual([{ name: '0001_init' }]);
+  });
+
+  it('brings a database of the first schema up to date, keeping what it holds', async () => {
+    const { db } = await fresh();
+    // As a server that knew only the first migration left it.
+    await sql`
+      create table schema_migrations (
+        name text primary key, applied_at timestamptz not null default now()
+      )`.execute(db);
+    await first.up(db as unknown as Kysely<unknown>);
+    await sql`insert into schema_migrations (name) values ('0001_init')`.execute(db);
+    await sql`
+      with owner as (insert into users (name, role) values ('Arin', 'owner') returning id)
+      insert into threads (owner_id, subject_norm, participant_key, last_at)
+        select id, 'plans', '', now() from owner`.execute(db);
+    await migrate(db);
+    expect((await sql`select subject_norm, kept from threads`.execute(db)).rows).toEqual([
+      { subject_norm: 'plans', kept: null },
+    ]);
   });
 
   it('lets two processes migrate at the same moment', async () => {

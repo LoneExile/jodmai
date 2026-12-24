@@ -17,6 +17,7 @@ import {
   receivedBefore,
   THREAD_LIMITS,
   type ThreadMail,
+  takingPart,
 } from '@jodmai/core/thread';
 import { type RawBuilder, type Selectable, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
@@ -419,7 +420,8 @@ async function newWhereItHangs(context: Context, mail: Node): Promise<boolean> {
     context,
     line.map((m) => m.from),
   );
-  return newcomers(line, line[0] as Node, [], (address) => known.has(address)).has(mail.key);
+  const kept = await keptOf(context, mail.threadId);
+  return newcomers(line, line[0] as Node, [], (address) => known.has(address), kept).has(mail.key);
 }
 
 /**
@@ -454,22 +456,33 @@ async function lateParent(context: Context, mail: Node): Promise<Node | null> {
   return first;
 }
 
+/** Who took part in a thread when mail of it was removed for good, if any was. */
+const keptOf = async ({ trx }: Context, threadId: string) =>
+  (await trx.selectFrom('threads').select('kept').where('id', '=', threadId).executeTakeFirst())
+    ?.kept ?? undefined;
+
+/** The first to arrive of those that hang under no other; undefined of a thread with none. */
+function starterOf(all: Node[]): Node | undefined {
+  const present = new Set(all.map((mail) => mail.id));
+  return all.find((mail) => !mail.parentId || !present.has(mail.parentId)) ?? all[0];
+}
+
 /** Works out again who takes part in a thread and who is new in it. */
 async function summarize(context: Context, threadId: string): Promise<Node[]> {
   const { trx, isOwner } = context;
   const all = (await inThread(context, threadId)).sort(byReceipt);
-  const present = new Set(all.map((mail) => mail.id));
-  const starter = all.find((mail) => !mail.parentId || !present.has(mail.parentId)) ?? all[0];
+  const starter = starterOf(all);
   if (!starter) {
     await trx.deleteFrom('threads').where('id', '=', threadId).execute();
     return all;
   }
-  const members = membersOf(all, starter);
+  const kept = await keptOf(context, threadId);
+  const members = membersOf(all, starter, kept);
   const known = await knownAmong(
     context,
     all.map((mail) => mail.from),
   );
-  const marked = newcomers(all, starter, sidesOf(all), (address) => known.has(address));
+  const marked = newcomers(all, starter, sidesOf(all), (address) => known.has(address), kept);
   for (const newcomer of [true, false]) {
     const changed = all.filter(
       (mail) => marked.has(mail.key) === newcomer && mail.newcomer !== newcomer,
@@ -515,8 +528,11 @@ async function summarize(context: Context, threadId: string): Promise<Node[]> {
   await trx
     .updateTable('threads')
     .set({
-      subject_norm: starter.topic,
-      participant_key: [...new Set(others)].sort().join(','),
+      // With mail removed, the one at the top is not the one who began it.
+      ...(!kept && {
+        subject_norm: starter.topic,
+        participant_key: [...new Set(others)].sort().join(','),
+      }),
       members: [...members],
       last_at: (all.at(-1) as Node).receivedAt,
     })
@@ -765,13 +781,16 @@ async function unsettled(context: Context, id: string): Promise<string[]> {
     context,
     [...thread.values()].map((m) => m.from),
   );
+  const kept = await keptOf(context, mail.threadId);
   const broken = (one: Node) => {
     const above = thread.get(one.parentId ?? '');
     if (!above || above.own || !receivedBefore(one, above)) return false;
     const carried = [...branch(thread, one.id)].map((under) => thread.get(under) as Node);
     if (carried.some((under) => under.own && receivedBefore(under, above))) return true;
     const line = lineOf(thread, above).toReversed();
-    return newcomers(line, line[0] as Node, [], (address) => known.has(address)).has(above.key);
+    return newcomers(line, line[0] as Node, [], (address) => known.has(address), kept).has(
+      above.key,
+    );
   };
   const links = [...thread.values()].filter(broken).map((one) => one.id);
   // What cites the moved mail itself is asked anyway; this is for what hangs below it.
@@ -798,20 +817,56 @@ async function noteCitations({ trx, ownerId }: Context, mail: Node): Promise<voi
     .execute();
 }
 
-/** Places a mail just inserted in a thread of its own, and whatever it bears on. */
-export async function placeMail(trx: Db, ownerId: string, messageId: string): Promise<void> {
+async function contextOf(trx: Db, ownerId: string): Promise<Context> {
   const addresses = await trx
     .selectFrom('addresses')
     .select('address')
     .where('owner_id', '=', ownerId)
     .execute();
   const owned = new Set(addresses.map((row) => row.address));
-  const context: Context = {
+  return {
     trx,
     ownerId,
     owned: [...owned],
     isOwner: (address) => owned.has(address) || owned.has(untagged(address)),
   };
+}
+
+/**
+ * Removes messages of the owner for good. Who takes part in their conversations stays as it
+ * is now: no mail loses its mark by it, and whoever is left at the top does not gain a place.
+ */
+export async function removeMail(trx: Db, ownerId: string, ids: string[]): Promise<void> {
+  const context = await contextOf(trx, ownerId);
+  const threads = await trx
+    .selectFrom('messages')
+    .select('thread_id')
+    .distinct()
+    .where('id', 'in', ids)
+    .execute();
+  for (const { thread_id } of threads) {
+    const all = (await inThread(context, thread_id)).sort(byReceipt);
+    const starter = starterOf(all) as Node;
+    const known = await knownAmong(
+      context,
+      all.map((mail) => mail.from),
+    );
+    const kept = takingPart(
+      all,
+      starter,
+      sidesOf(all),
+      (address) => known.has(address),
+      await keptOf(context, thread_id),
+    );
+    await trx.updateTable('threads').set({ kept }).where('id', '=', thread_id).execute();
+  }
+  await trx.deleteFrom('messages').where('id', 'in', ids).execute();
+  for (const { thread_id } of threads) await summarize(context, thread_id);
+}
+
+/** Places a mail just inserted in a thread of its own, and whatever it bears on. */
+export async function placeMail(trx: Db, ownerId: string, messageId: string): Promise<void> {
+  const context = await contextOf(trx, ownerId);
   const added = await find(context, messageId);
   if (!added) return;
   await noteCitations(context, added);

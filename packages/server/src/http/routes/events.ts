@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
-import { findSession, SESSION_COOKIE } from '../../auth/sessions.ts';
+import { SESSION_COOKIE, sessionLives } from '../../auth/sessions.ts';
 import type { Deps } from '../../deps.ts';
 import { changesSince, latestSeq } from '../../mail/changes.ts';
 import type { Env } from '../env.ts';
@@ -48,17 +48,19 @@ export function eventRoutes({ db, clock, stop, events }: Deps): Hono<Env> {
       while (!signal.aborted) {
         const found = await changesSince(db, owner, since);
         since = found.seq;
-        if (found.reload) {
-          await stream.writeSSE({ event: 'reload', id: String(since), data: '' });
-          quiet = 0;
-        } else if (found.changes.length > 0) {
-          const data = JSON.stringify(found.changes);
-          await stream.writeSSE({ event: 'change', id: String(since), data });
-          quiet = 0;
-        } else if (quiet >= beat) {
-          // Signed out elsewhere: the stream ends with the session.
-          if (!(await findSession(db, token, clock()))) return;
-          await stream.write(': still here\n\n');
+        const news = found.reload || found.changes.length > 0;
+        if (news || quiet >= beat) {
+          // Signed out elsewhere: the stream ends with the session, before it says any more.
+          // Not renewed here: only an answer that carries the cookie may do that.
+          if (!(await sessionLives(db, token, clock()))) return;
+          if (found.reload) {
+            await stream.writeSSE({ event: 'reload', id: String(since), data: '' });
+          } else if (news) {
+            const data = JSON.stringify(found.changes);
+            await stream.writeSSE({ event: 'change', id: String(since), data });
+          } else {
+            await stream.write(': still here\n\n');
+          }
           quiet = 0;
         }
         await sleep(look, undefined, { signal }).catch(() => {});

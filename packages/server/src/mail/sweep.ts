@@ -14,7 +14,7 @@ const PAUSE_MS = 60 * 60_000;
 
 export type SweepDeps = { db: Db; blobs: BlobStore; log: Log; clock: () => Date };
 
-export async function sweepBlobs({ db, blobs, clock }: SweepDeps): Promise<number> {
+export async function sweepBlobs({ db, blobs, clock, log }: SweepDeps): Promise<number> {
   const before = new Date(clock().getTime() - KEEP_MS);
   const due = await db
     .selectFrom('blobs')
@@ -23,26 +23,31 @@ export async function sweepBlobs({ db, blobs, clock }: SweepDeps): Promise<numbe
     .execute();
   let dropped = 0;
   for (const { sha256 } of due) {
-    await db.transaction().execute(async (trx) => {
-      // Held until the file is gone: a mail taken in meanwhile waits, then writes it anew.
-      const { rows } = await sql<{ used: boolean }>`
-        select exists (select 1 from messages m where m.blob = b.sha256)
-            or exists (select 1 from deliveries d
-                       where d.blob = b.sha256 and d.state <> 'indexed') as used
-          from blobs b where b.sha256 = ${sha256} and b.unused_since < ${before}
-          for update
-      `.execute(trx);
-      if (!rows[0]) return;
-      if (!rows[0].used) {
-        await blobs.delete(sha256);
-        dropped++;
-      }
-      await trx
-        .updateTable('blobs')
-        .set({ unused_since: null })
-        .where('sha256', '=', sha256)
-        .execute();
-    });
+    // One file that cannot be dropped must not keep the ones after it.
+    try {
+      await db.transaction().execute(async (trx) => {
+        // Held until the file is gone: a mail taken in meanwhile waits, then writes it anew.
+        const { rows } = await sql<{ used: boolean }>`
+          select exists (select 1 from messages m where m.blob = b.sha256)
+              or exists (select 1 from deliveries d
+                         where d.blob = b.sha256 and d.state <> 'indexed') as used
+            from blobs b where b.sha256 = ${sha256} and b.unused_since < ${before}
+            for update
+        `.execute(trx);
+        if (!rows[0]) return;
+        if (!rows[0].used) {
+          await blobs.delete(sha256);
+          dropped++;
+        }
+        await trx
+          .updateTable('blobs')
+          .set({ unused_since: null })
+          .where('sha256', '=', sha256)
+          .execute();
+      });
+    } catch (error) {
+      log.error(`dropping an unused file failed: ${fault(error)}`);
+    }
   }
   return dropped;
 }

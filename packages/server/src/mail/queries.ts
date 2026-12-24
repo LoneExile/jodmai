@@ -14,6 +14,7 @@ import { type RawBuilder, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import type { Derived, ParticipantRole } from '../db/schema.ts';
 import { ownerAddresses } from '../ingest/derived.ts';
+import { latestSeq } from './changes.ts';
 
 /** Messages of a conversation given at once; the rest come when asked for. */
 const PAGE = 20;
@@ -259,6 +260,9 @@ export async function listThreads(
   folder: Folder,
   { cursor, limit }: { cursor: Cursor | null; limit: number },
 ): Promise<{ items: Listed[]; next: Cursor | null; seq: number }> {
+  // Read before the rows: what arrives in between is then newer than the number, and no action
+  // taken on this list touches it.
+  const seq = await latestSeq(db, ownerId);
   const { shows, away } = await folders(db, ownerId);
   const after = cursor
     ? sql`and (t.last_at < ${cursor.at}::timestamptz
@@ -311,15 +315,8 @@ export async function listThreads(
       },
     ];
   });
-  const change = await db
-    .selectFrom('changes')
-    .select('seq')
-    .where('owner_id', '=', ownerId)
-    .orderBy('seq', 'desc')
-    .limit(1)
-    .executeTakeFirst();
   const next = threads.length > limit ? (page.at(-1) as Cursor) : null;
-  return { items, next, seq: change?.seq ?? 0 };
+  return { items, next, seq };
 }
 
 /** How many conversations hold something unread, where the rail says so. */
@@ -408,6 +405,8 @@ export async function threadView(
   folder: Folder,
   before: Cursor | null,
 ): Promise<ThreadView | null> {
+  // Before the rows, as for a list.
+  const seq = await latestSeq(db, ownerId);
   const { shows, away } = await folders(db, ownerId);
   const here = folder === 'junk' || folder === 'trash' ? shows[folder] : sql`not ${away}`;
   const mine = sql`m.owner_id = ${ownerId} and m.thread_id = ${threadId}`;
@@ -436,11 +435,26 @@ export async function threadView(
     owner,
   );
   const oldest = page[0] as (typeof page)[number];
+  const labelled = await db
+    .selectFrom('message_labels as ml')
+    .innerJoin('labels as l', 'l.id', 'ml.label_id')
+    .select('ml.label_id')
+    .distinct()
+    .where('l.system', 'is', null)
+    .where(
+      'ml.message_id',
+      'in',
+      page.map((row) => row.id),
+    )
+    .execute();
   return {
     id: threadId,
     subject: newest.subject,
     messages: page.map((row) => summary(row, owner, of(row.id))),
     earlier: rows.length > PAGE ? writeCursor({ at: oldest.at, id: oldest.id }) : null,
+    seq,
+    labels: labelled.map((row) => row.label_id),
+    starred: page.some((row) => row.starred),
   };
 }
 

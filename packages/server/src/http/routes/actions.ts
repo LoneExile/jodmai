@@ -1,6 +1,7 @@
+import { ACTIONS, type Action, type Target } from '@jodmai/core/api';
 import { Hono } from 'hono';
 import type { Deps } from '../../deps.ts';
-import { ACTIONS, type Action, act, type Target } from '../../mail/actions.ts';
+import { act } from '../../mail/actions.ts';
 import { jsonBody } from '../body.ts';
 import type { Env } from '../env.ts';
 import { isId } from '../params.ts';

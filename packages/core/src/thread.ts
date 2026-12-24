@@ -182,21 +182,26 @@ export const addsMembers = (mail: ThreadMail, members: Set<string>): boolean =>
   mail.recipients.some((to) => !members.has(to));
 
 /**
- * The mails of a conversation that are shown as new in it: those of whoever takes no part.
- * The starter takes part by starting, unless he is a stranger and somebody the owner knows
- * is heard in what he started without a word of it being for him. Then only the word of the
- * owner, or of somebody he knows who takes part, brings the starter in; of those he
- * addressed himself, only the ones the owner knows stay.
+ * Who takes part as the marks have it, and whether the starter does by starting. He does,
+ * unless he is a stranger and somebody the owner knows is heard in what he started without a
+ * word of it being for him. Then only the word of the owner, or of somebody he knows who
+ * takes part, brings the starter in; of those he addressed himself, only the ones the owner
+ * knows stay.
+ *
+ * `kept` are those who took part when mail was last removed for good: they stand in for the
+ * starter, so that whoever is left at the top does not come to take part by that.
  */
-function outsiders<T extends ThreadMail>(
+function standing<T extends ThreadMail>(
   mails: T[],
   starter: T,
   knows: (address: string) => boolean,
-): T[] {
+  kept: string[] | undefined,
+): { starts: boolean; members: Set<string> } {
+  if (kept) return { starts: false, members: membersOf(mails, starter, kept) };
   const byStarting = membersOf(mails, starter);
   const from = starter.from;
   const stranger = !starter.own && !starter.mine && from !== null && !knows(from);
-  const counts =
+  const starts =
     !stranger ||
     !mails.some((m) => bringsIn(m) && m.from !== null && m.from !== from && knows(m.from)) ||
     mails.some(
@@ -204,15 +209,26 @@ function outsiders<T extends ThreadMail>(
         m.recipients.includes(from) &&
         (m.own || (bringsIn(m) && m.from !== null && knows(m.from) && byStarting.has(m.from))),
     );
-  const members = counts
+  const members = starts
     ? byStarting
     : membersOf(
         mails,
         starter,
         [...byStarting].filter((address) => address !== from && knows(address)),
       );
+  return { starts, members };
+}
+
+/** The mails of a conversation that are shown as new in it: those of whoever takes no part. */
+function outsiders<T extends ThreadMail>(
+  mails: T[],
+  starter: T,
+  knows: (address: string) => boolean,
+  kept: string[] | undefined,
+): T[] {
+  const { starts, members } = standing(mails, starter, knows, kept);
   return mails.filter((mail) => {
-    if (mail.own || (counts && mail.key === starter.key)) return false;
+    if (mail.own || (starts && mail.key === starter.key)) return false;
     return mail.failed || !(mail.mine || (mail.from !== null && members.has(mail.from)));
   });
 }
@@ -227,13 +243,14 @@ export function newcomers<T extends ThreadMail>(
   starter: T,
   sides: T[][],
   knows: (address: string) => boolean,
+  kept?: string[],
 ): Set<string> {
-  const marked = new Set(outsiders(mails, starter, knows).map((mail) => mail.key));
+  const marked = new Set(outsiders(mails, starter, knows, kept).map((mail) => mail.key));
   if (sides.length < 2) return marked;
   const written = new Set(mails.filter((mail) => mail.own).flatMap((mail) => mail.recipients));
   const stays = new Set(
     sides
-      .flatMap((side) => outsiders(side, side[0] as T, knows))
+      .flatMap((side) => outsiders(side, side[0] as T, knows, kept))
       .flatMap((mail) => (mail.from !== null && !written.has(mail.from) ? [mail.from] : [])),
   );
   for (const mail of mails) {
@@ -241,4 +258,26 @@ export function newcomers<T extends ThreadMail>(
     if (theirs) marked.add(mail.key);
   }
   return marked;
+}
+
+/**
+ * Who takes part now: what to keep before mail of the conversation is removed for good.
+ * Whoever is shown as new is not among them, though a member's mail addressed him.
+ */
+export function takingPart<T extends ThreadMail>(
+  mails: T[],
+  starter: T,
+  sides: T[][],
+  knows: (address: string) => boolean,
+  kept?: string[],
+): string[] {
+  const { members } = standing(mails, starter, knows, kept);
+  const marked = newcomers(mails, starter, sides, knows, kept);
+  // A mail that failed the sender check, or claims to be the owner's, says nothing of its From.
+  for (const mail of mails) {
+    if (mail.from !== null && !mail.failed && !mail.mine && marked.has(mail.key)) {
+      members.delete(mail.from);
+    }
+  }
+  return [...members];
 }

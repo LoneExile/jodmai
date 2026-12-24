@@ -2,35 +2,23 @@
  * What the owner does to mail. It touches only what he could have seen: nothing that came
  * after the change he names, so a mail arriving as he archives a conversation stays.
  */
+import type { ActionRequest } from '@jodmai/core/api';
 import { sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import { change, lockOwner } from '../ingest/derived.ts';
 import { labelId as systemLabel } from '../ingest/records.ts';
+import { removeMail } from '../ingest/thread.ts';
 import { latestSeq } from './changes.ts';
 import { folders } from './queries.ts';
 
-export const ACTIONS = [
-  'read',
-  'unread',
-  'star',
-  'unstar',
-  'archive',
-  'inbox',
-  'trash',
-  'junk',
-  'notJunk',
-  'label',
-  'unlabel',
-  'purge',
-] as const;
-export type Action = (typeof ACTIONS)[number];
-export type Target = { messageIds: string[] } | { threadId: string } | { lane: 'updates' };
-export type Request = { target: Target; action: Action; labelId?: string; upTo: number };
-
-type Chosen = { id: string; direction: string; blob: string };
+type Chosen = { id: string; direction: string; blob: string; away: boolean };
 type System = 'inbox' | 'junk' | 'trash';
 
-async function choose(trx: Db, ownerId: string, { target, upTo }: Request): Promise<Chosen[]> {
+async function choose(
+  trx: Db,
+  ownerId: string,
+  { target, upTo }: ActionRequest,
+): Promise<Chosen[]> {
   const where =
     'messageIds' in target
       ? sql<boolean>`m.id = any(${target.messageIds}::uuid[])`
@@ -38,7 +26,11 @@ async function choose(trx: Db, ownerId: string, { target, upTo }: Request): Prom
         ? sql<boolean>`m.thread_id = ${target.threadId}`
         : (await folders(trx, ownerId)).shows.updates;
   const { rows } = await sql<Chosen>`
-    select m.id, m.direction, m.blob from messages m
+    select m.id, m.direction, m.blob, exists (
+        select 1 from message_labels ml join labels l on l.id = ml.label_id
+          where ml.message_id = m.id and l.system in ('trash', 'junk')
+      ) as away
+    from messages m
       where m.owner_id = ${ownerId} and m.created_seq <= ${upTo} and ${where}
       order by m.received_at, m.id
       for update
@@ -117,7 +109,7 @@ async function purge(trx: Db, ownerId: string, chosen: Chosen[]): Promise<string
     .where('message_ref', 'in', ids)
     .where('state', '!=', 'indexed')
     .execute();
-  await trx.deleteFrom('messages').where('id', 'in', ids).execute();
+  await removeMail(trx, ownerId, ids);
   await sql`
     update blobs b set unused_since = now()
       where b.sha256 = any(${rows.map((row) => row.blob)}::text[])
@@ -126,7 +118,14 @@ async function purge(trx: Db, ownerId: string, chosen: Chosen[]): Promise<string
   return ids;
 }
 
-async function apply(trx: Db, ownerId: string, request: Request, chosen: Chosen[]) {
+/** The latest mail of a conversation: of those not in the bin or junk, while there is one. */
+function latest(chosen: Chosen[], direction?: 'in'): string[] {
+  const mails = direction ? chosen.filter((m) => m.direction === direction) : chosen;
+  const here = mails.filter((m) => !m.away);
+  return (here.length > 0 ? here : mails).slice(-1).map((m) => m.id);
+}
+
+async function apply(trx: Db, ownerId: string, request: ActionRequest, chosen: Chosen[]) {
   const all = chosen.map((m) => m.id);
   const incoming = chosen.filter((m) => m.direction === 'in').map((m) => m.id);
   const of = (system: System) => systemLabel(trx, ownerId, { system });
@@ -136,15 +135,18 @@ async function apply(trx: Db, ownerId: string, request: Request, chosen: Chosen[
       return mark(trx, 'seen', true, all);
     // A conversation is unread by its latest mail; so is it starred.
     case 'unread':
-      return mark(trx, 'seen', false, inThread ? incoming.slice(-1) : all);
+      return mark(trx, 'seen', false, inThread ? latest(chosen, 'in') : all);
     case 'star':
-      return mark(trx, 'starred', true, inThread ? all.slice(-1) : all);
+      return mark(trx, 'starred', true, inThread ? latest(chosen) : all);
     case 'unstar':
       return mark(trx, 'starred', false, all);
     case 'archive':
       return remove(trx, await of('inbox'), all);
     case 'trash':
       return add(trx, ownerId, await of('trash'), all);
+    // Out of the bin, back to where it was.
+    case 'restore':
+      return remove(trx, await of('trash'), all);
     case 'junk': {
       const changed = await add(trx, ownerId, await of('junk'), incoming);
       return [...changed, ...(await remove(trx, await of('inbox'), incoming))];
@@ -176,7 +178,7 @@ async function apply(trx: Db, ownerId: string, request: Request, chosen: Chosen[
 }
 
 /** Null when the label named is not one of the owner's own. */
-export function act(db: Db, ownerId: string, request: Request) {
+export function act(db: Db, ownerId: string, request: ActionRequest) {
   return db.transaction().execute(async (trx) => {
     await lockOwner(trx, ownerId);
     if (request.labelId !== undefined) {

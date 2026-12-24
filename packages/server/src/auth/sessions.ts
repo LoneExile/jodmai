@@ -48,6 +48,17 @@ const RENEW_AFTER = 60 * 60_000;
  * The signed-in user. `renewedUntil` is set when this use moved the end of the session, so
  * that the browser's cookie can be moved with it.
  */
+/** Whether the token still signs anybody in. Unlike `findSession`, it renews nothing. */
+export async function sessionLives(db: Db, token: string, now: Date): Promise<boolean> {
+  const found = await db
+    .selectFrom('sessions')
+    .select('user_id')
+    .where('token_hash', '=', hash(token))
+    .where('expires_at', '>', now)
+    .executeTakeFirst();
+  return found !== undefined;
+}
+
 export async function findSession(
   db: Db,
   token: string,

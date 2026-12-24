@@ -7,6 +7,7 @@ import { acceptImport, acceptInbound } from '../../src/ingest/accept.ts';
 import { lockOwner } from '../../src/ingest/derived.ts';
 import { indexDelivery } from '../../src/ingest/index-message.ts';
 import { act } from '../../src/mail/actions.ts';
+import { listThreads, threadView } from '../../src/mail/queries.ts';
 import { sweepBlobs } from '../../src/mail/sweep.ts';
 import { type Browser, type Harness, harness, jsonOf, ORIGIN } from '../auth/app.ts';
 
@@ -44,8 +45,12 @@ const mail = (subject: string, more: string[] = [], from = 'bo@example.com') =>
     '',
   ].join('\r\n');
 
-async function arrive(text: string) {
+/** What the receiving server says of mail whose sender it could check. */
+const CHECKED = { spf: 'pass', dkim: 'pass', dmarc: 'pass' } as const;
+
+async function arrive(text: string, auth?: typeof CHECKED) {
   const { deliveryId } = await acceptInbound(server.deps, owner, {
+    auth,
     key: `${++keys}.eml`,
     from: 'bounce@example.com',
     to: 'me@example.org',
@@ -126,6 +131,66 @@ async function conversation() {
   return { first, own, last, thread };
 }
 
+/** The database, with `then` run after the `nth` query made on it: halfway through a read. */
+function meanwhile(nth: number, then: () => Promise<void>) {
+  let queries = 0;
+  return server.deps.db.withPlugin({
+    transformQuery: ({ node }) => node,
+    async transformResult({ result }) {
+      if (++queries === nth) await then();
+      return result;
+    },
+  });
+}
+
+const createdSeq = async (messageId: string) =>
+  Number(
+    (
+      await server.db
+        .selectFrom('messages')
+        .select('created_seq')
+        .where('id', '=', messageId)
+        .executeTakeFirstOrThrow()
+    ).created_seq,
+  );
+
+describe('a read that mail arrives in the middle of', () => {
+  // Wherever in the read it arrives, a mail is either in what was read or past its number:
+  // an action on what was read cannot reach a mail that nobody was shown.
+  it('never numbers a list past a conversation it left out', async () => {
+    await arrive(mail('plans'));
+    let nth = 1;
+    for (; ; nth++) {
+      let late = '';
+      const db = meanwhile(nth, async () => {
+        late = await arrive(mail(`news ${nth}`));
+      });
+      const list = await listThreads(db, owner, 'inbox', { cursor: null, limit: 100 });
+      if (!late) break;
+      const thread = await threadOf(late);
+      const shown = list.items.some((item) => item.id === thread);
+      expect(shown || (await createdSeq(late)) > list.seq, `after query ${nth}`).toBe(true);
+    }
+    expect(nth).toBeGreaterThan(2);
+  });
+
+  it('never numbers a conversation past a mail it left out', async () => {
+    const thread = await threadOf(await arrive(mail('plans')));
+    let nth = 1;
+    for (; ; nth++) {
+      let late = '';
+      const db = meanwhile(nth, async () => {
+        late = await arrive(mail(`Re: plans ${nth}`, ['In-Reply-To: <plans@example.com>']));
+      });
+      const view = await threadView(db, owner, thread, 'inbox', null);
+      if (!late) break;
+      const shown = view?.messages.some((message) => message.id === late);
+      expect(shown || (await createdSeq(late)) > (view?.seq ?? 0), `after query ${nth}`).toBe(true);
+    }
+    expect(nth).toBeGreaterThan(2);
+  });
+});
+
 describe('actions', () => {
   it('never touch mail that came after the change the page had seen', async () => {
     const first = await arrive(mail('plans'));
@@ -156,6 +221,25 @@ describe('actions', () => {
     expect(await labels(own)).toEqual([]);
   });
 
+  it('restore from the bin to where each was, unlike moving to the inbox', async () => {
+    const { first, own, thread } = await conversation();
+    await doing('archive', { threadId: thread });
+    await doing('trash', { threadId: thread });
+    await doing('restore', { threadId: thread });
+    expect([await labels(first), await labels(own)]).toEqual([[], []]);
+    expect(await subjects('archive')).toEqual(['Re: plans again']);
+  });
+
+  it('tell a conversation’s page how far it has seen, its labels and its star', async () => {
+    const message = await arrive(mail('plans'));
+    const made = await jsonOf<{ id: string }>(await browser.post('/api/labels', { name: 'Trip' }));
+    const target = { messageIds: [message] };
+    await doing('label', target, { labelId: made.id });
+    await doing('star', target);
+    const view = await get(`/api/threads/${await threadOf(message)}?folder=inbox`);
+    expect(view).toMatchObject({ seq: await seen(), labels: [made.id], starred: true });
+  });
+
   it('mark junk only what came from others, and only notJunk undoes it', async () => {
     const { first, own, last, thread } = await conversation();
     await doing('junk', { threadId: thread });
@@ -182,6 +266,19 @@ describe('actions', () => {
     expect((await doing('star', { messageIds: [last] })).changed).toEqual([]);
     await doing('unstar', { threadId: thread });
     expect((await state(last)).starred).toBe(false);
+  });
+
+  it('pass over what is in the bin when marking a conversation by its latest mail', async () => {
+    const { first, last, thread } = await conversation();
+    await doing('read', { threadId: thread });
+    await doing('trash', { messageIds: [last] });
+    await doing('unread', { threadId: thread });
+    await doing('star', { threadId: thread });
+    // The star goes to the owner's answer, the latest that is still there.
+    expect([await state(first), await state(last)]).toEqual([
+      { seen: false, starred: false },
+      { seen: true, starred: false },
+    ]);
   });
 
   it('clear the newsletters at once, and nothing else', async () => {
@@ -364,6 +461,104 @@ describe('purge', () => {
     expect(await blobs.has(await blobOf(message))).toBe(true);
   });
 
+  /** bo's plans, a stranger who butts in, and what each of them says after bo's is purged. */
+  it('takes no mark off, whoever is left at the top of the conversation', async () => {
+    const sly = 'sly@example.net';
+    const first = await arrive(mail('plans'), CHECKED);
+    const intruder = await arrive(mail('Re: plans', ['In-Reply-To: <plans@example.com>'], sly));
+    const thread = await threadOf(first);
+    const of = async () => {
+      const row = await server.db
+        .selectFrom('threads')
+        .select(['members', 'participant_key', 'subject_norm'])
+        .where('id', '=', thread)
+        .executeTakeFirstOrThrow();
+      return { ...row, members: row.members.toSorted() };
+    };
+    const before = await of();
+    const marked = async (...ids: string[]) =>
+      Promise.all(
+        ids.map(
+          async (id) =>
+            await server.db
+              .selectFrom('messages')
+              .select(['newcomer', 'thread_id'])
+              .where('id', '=', id)
+              .executeTakeFirstOrThrow(),
+        ),
+      );
+    expect(await marked(intruder)).toEqual([{ newcomer: true, thread_id: thread }]);
+
+    await doing('trash', { messageIds: [first] });
+    await doing('purge', { messageIds: [first] });
+    const again = await arrive(
+      mail('Re: plans still', ['In-Reply-To: <Re:.plans@example.com>'], sly),
+      CHECKED,
+    );
+    const friend = await arrive(
+      mail('Re: plans after all', ['In-Reply-To: <Re:.plans.still@example.com>']),
+      CHECKED,
+    );
+    expect(await marked(intruder, again, friend)).toEqual([
+      { newcomer: true, thread_id: thread },
+      { newcomer: true, thread_id: thread },
+      { newcomer: false, thread_id: thread },
+    ]);
+    expect(await of()).toEqual(before);
+
+    // Once more: what was kept is kept, and the stranger still takes no part.
+    await doing('trash', { messageIds: [friend] });
+    await doing('purge', { messageIds: [friend] });
+    const last = await arrive(
+      mail('Re: plans at last', ['In-Reply-To: <Re:.plans.still@example.com>'], sly),
+      CHECKED,
+    );
+    expect(await marked(intruder, again, last)).toEqual(
+      Array.from({ length: 3 }, () => ({ newcomer: true, thread_id: thread })),
+    );
+    expect((await of()).members).not.toContain(sly);
+  });
+
+  it('puts the conversation back where its remaining mail has it', async () => {
+    const { first, own, last, thread } = await conversation();
+    await doing('trash', { messageIds: [own, last] });
+    await doing('purge', { messageIds: [own, last] });
+    const at = await server.db
+      .selectFrom('messages')
+      .select('received_at')
+      .where('id', '=', first)
+      .executeTakeFirstOrThrow();
+    expect(
+      await server.db
+        .selectFrom('threads')
+        .select('last_at')
+        .where('id', '=', thread)
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ last_at: at.received_at });
+    await doing('trash', { messageIds: [first] });
+    await doing('purge', { messageIds: [first] });
+    expect(await server.db.selectFrom('threads').select('id').execute()).toEqual([]);
+  });
+
+  it('goes on past a file it cannot drop, and drops it the next time', async () => {
+    const both = [await arrive(mail('one')), await arrive(mail('two'))];
+    await doing('trash', { messageIds: both });
+    await doing('purge', { messageIds: both });
+    const { blobs } = server.deps;
+    let failed = false;
+    server.deps.blobs = {
+      ...blobs,
+      delete(sha256: string) {
+        if (failed) return blobs.delete(sha256);
+        failed = true;
+        return Promise.reject(new Error('the disk is away'));
+      },
+    };
+    expect(await sweep(31)).toBe(1);
+    server.deps.blobs = blobs;
+    expect(await sweep(31)).toBe(1);
+  });
+
   it('keeps the bytes of mail that arrives again before they are dropped', async () => {
     const message = await arrive(mail('plans'));
     const blob = await blobOf(message);
@@ -378,7 +573,7 @@ describe('purge', () => {
 });
 
 describe('live updates', () => {
-  const stop = () => {
+  const stop = (heartbeatMs = 50) => {
     const stopping = new AbortController();
     streams.push(stopping);
     const app = createApp({
@@ -387,7 +582,7 @@ describe('live updates', () => {
       setupCode: null,
       clock: () => server.clock.now,
       stop: stopping.signal,
-      events: { lookMs: 10, heartbeatMs: 50 },
+      events: { lookMs: 10, heartbeatMs },
     });
     return { stopping, app };
   };
@@ -405,9 +600,12 @@ describe('live updates', () => {
         }
         return heard;
       },
+      /** Reads to the end; returns all the stream ever said. */
       async ended() {
-        while (!(await reader.read()).done);
-        return true;
+        for (let next = await reader.read(); !next.done; next = await reader.read()) {
+          heard += new TextDecoder().decode(next.value);
+        }
+        return heard;
       },
     };
   }
@@ -435,7 +633,7 @@ describe('live updates', () => {
     await stream.until(new RegExp(third));
     await stream.until(/still here/);
     stopping.abort();
-    expect(await stream.ended()).toBe(true);
+    await stream.ended();
   });
 
   it('end when the session they were opened with does', async () => {
@@ -443,7 +641,29 @@ describe('live updates', () => {
     const stream = listen(await open(app));
     await stream.until(/open/);
     await server.db.deleteFrom('sessions').execute();
-    expect(await stream.ended()).toBe(true);
+    await stream.ended();
+  });
+
+  it('say nothing more once the session is gone, however much happens', async () => {
+    // No heartbeat in the time of this test: the news itself is what has to ask.
+    const { app } = stop(600_000);
+    const stream = listen(await open(app));
+    await stream.until(/open/);
+    await server.db.deleteFrom('sessions').execute();
+    const later = await arrive(mail('one'));
+    expect(await stream.ended()).not.toContain(later);
+  });
+
+  it('renew no session by staying open, which only an answer with its cookie may', async () => {
+    const { app } = stop();
+    const expiry = () =>
+      server.db.selectFrom('sessions').select('expires_at').executeTakeFirstOrThrow();
+    const stream = listen(await open(app));
+    await stream.until(/open/);
+    const before = await expiry();
+    server.clock.now = new Date(server.clock.now.getTime() + 2 * 60 * 60_000);
+    await stream.until(/still here[\s\S]*still here/);
+    expect(await expiry()).toEqual(before);
   });
 
   it('are for the signed in alone, and say to reload after a restore', async () => {

@@ -32,6 +32,35 @@ export function pictureLookup<T extends { contentId: string | null; contentType:
 export const FOLDERS = ['inbox', 'starred', 'sent', 'archive', 'updates', 'junk', 'trash'] as const;
 export type Folder = (typeof FOLDERS)[number];
 
+/** What the owner can do to mail. */
+export const ACTIONS = [
+  'read',
+  'unread',
+  'star',
+  'unstar',
+  'archive',
+  'inbox',
+  'trash',
+  'restore',
+  'junk',
+  'notJunk',
+  'label',
+  'unlabel',
+  'purge',
+] as const;
+export type Action = (typeof ACTIONS)[number];
+export type Target = { messageIds: string[] } | { threadId: string } | { lane: 'updates' };
+export type ActionRequest = {
+  target: Target;
+  action: Action;
+  /** For `label` and `unlabel`. */
+  labelId?: string;
+  /** The last change the page has seen: nothing that came after it is touched. */
+  upTo: number;
+};
+export type Done = { changed: string[]; seq: number };
+export type Label = { id: string; name: string; color: string | null };
+
 export type Person = {
   /** Never a name that passes its bearer off as somebody else: then it is null. */
   name: string | null;
@@ -96,6 +125,11 @@ export type ThreadView = {
   messages: Summary[];
   /** Where the page before these starts, if there is one. */
   earlier: string | null;
+  /** The last change when this was read: what an action on it may touch goes no further. */
+  seq: number;
+  /** The owner's labels that any of these messages carries. */
+  labels: string[];
+  starred: boolean;
 };
 
 export type Attachment = {
