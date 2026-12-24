@@ -1,0 +1,122 @@
+/**
+ * For mail that is marked suspicious: its HTML with every target taken out, so that nothing
+ * in it can be followed whatever shows it, and a list of where its links went. The mail is
+ * read by a parser that builds what a browser builds.
+ */
+import { type DefaultTreeAdapterTypes, parse, serialize } from 'parse5';
+
+type Node = DefaultTreeAdapterTypes.Node;
+type Element = DefaultTreeAdapterTypes.Element;
+
+export type Link = { text: string; target: string };
+export type Defused = {
+  html: string;
+  links: Link[];
+  /** Targets beyond those listed. */
+  more: number;
+};
+
+/** Attributes that are followed or sent to, on whatever element they stand. */
+const TARGETS = new Set(['href', 'action', 'formaction', 'ping', 'srcdoc']);
+/**
+ * Elements that are a target themselves, or whose insides another reader of the same bytes
+ * might take for something else: they go, with all they hold.
+ */
+const DROPPED = new Set([
+  'area',
+  'base',
+  'embed',
+  'frame',
+  'frameset',
+  'iframe',
+  'math',
+  'meta',
+  'noembed',
+  'noframes',
+  'noscript',
+  'object',
+  'plaintext',
+  'script',
+  'svg',
+  'template',
+  'xmp',
+]);
+const MOST_LINKS = 50;
+const MOST_TEXT = 200;
+const MOST_TARGET = 500;
+/** Nodes read for one link's words. */
+const MOST_NODES = 500;
+
+const isElement = (node: Node): node is Element => 'tagName' in node;
+const inside = (node: Node): Node[] => [
+  ...('childNodes' in node ? node.childNodes : []),
+  ...('content' in node ? node.content.childNodes : []),
+];
+
+/** Every node below, in the order written; no recursion, however deep the mail goes. */
+function* walk(from: Node): Generator<Node> {
+  const waiting = inside(from).reverse();
+  for (let node = waiting.pop(); node; node = waiting.pop()) {
+    yield node;
+    const below = inside(node);
+    for (let i = below.length - 1; i >= 0; i--) waiting.push(below[i] as Node);
+  }
+}
+
+function words(element: Element): string {
+  let text = '';
+  let read = 0;
+  for (const node of walk(element)) {
+    if ('value' in node) text += node.value;
+    if (++read === MOST_NODES || text.length > MOST_TEXT * 2) break;
+  }
+  return text
+    .replace(/\p{Cf}/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MOST_TEXT);
+}
+
+export function defuse(html: string): Defused {
+  const document = parse(html, { scriptingEnabled: false });
+  const links = new Map<string, Link>();
+  const targets = new Set<string>();
+  const gone: Node[] = [];
+  for (const node of walk(document)) {
+    if (node.nodeName === '#comment') {
+      gone.push(node);
+      continue;
+    }
+    if (!isElement(node)) continue;
+    const href = node.attrs.find((attribute) => attribute.name === 'href')?.value.trim();
+    if (href && !href.startsWith('#') && ['a', 'area'].includes(node.tagName)) {
+      const target = href.slice(0, MOST_TARGET);
+      targets.add(target);
+      if (!links.has(target) && links.size < MOST_LINKS) {
+        links.set(target, { text: words(node), target });
+      }
+    }
+    if (DROPPED.has(node.tagName)) {
+      gone.push(node);
+      continue;
+    }
+    node.attrs = node.attrs.filter((attribute) => !TARGETS.has(attribute.name));
+    if (node.tagName === 'a') {
+      // No link any more, and no mail style for links reaches it.
+      node.tagName = 'span';
+      node.nodeName = 'span';
+      const styled = node.attrs.find((attribute) => attribute.name === 'class');
+      if (styled) styled.value = `jm-off ${styled.value}`;
+      else node.attrs.push({ name: 'class', value: 'jm-off' });
+    }
+  }
+  for (const node of gone) {
+    const parent = 'parentNode' in node ? node.parentNode : null;
+    if (parent) parent.childNodes.splice(parent.childNodes.indexOf(node as never), 1);
+  }
+  return {
+    html: serialize(document),
+    links: [...links.values()],
+    more: targets.size - links.size,
+  };
+}

@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { addressKey } from '@jodmai/core/address';
 import { fingerprint } from '@jodmai/core/fingerprint';
+import { tooComplexToShow } from '@jodmai/core/html-text';
 import { splitText, visibleText } from '@jodmai/core/quote';
 import { isAuthentic, isAutomated } from '@jodmai/core/sender';
 import { normalizeSubject } from '@jodmai/core/subject';
@@ -82,6 +83,15 @@ function participants(mail: ParsedMail) {
   );
 }
 
+/** The HTML as it is kept for showing, unless it is more than a page can lay out. */
+function shown(html: string | null) {
+  const tooComplex = html !== null && tooComplexToShow(html);
+  return {
+    html: html === null || tooComplex ? null : html.replaceAll('\0', '').toWellFormed(),
+    too_complex: tooComplex,
+  };
+}
+
 export async function prepare(
   mail: ParsedMail,
   arrival: Arrival,
@@ -130,6 +140,7 @@ export async function prepare(
     quote_start: split.quoteStart,
     signature_start: split.signatureStart,
     has_html: mail.html !== null,
+    ...shown(mail.html),
     has_layout: mail.html !== null && /<(table|style)\b/i.test(mail.html),
     list_id: optional(mail.listId, MAX_FIELD),
     list_post: optional(mail.listPost, MAX_FIELD),

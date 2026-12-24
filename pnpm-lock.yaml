@@ -206,6 +206,9 @@ importers:
       entities:
         specifier: 9.0.0
         version: 9.0.0
+      parse5:
+        specifier: 8.1.1
+        version: 8.1.1
       postal-mime:
         specifier: 4.3.0
         version: 4.3.0
@@ -1403,6 +1406,9 @@ packages:
 
   once@1.4.0:
     resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
+
+  parse5@8.1.1:
+    resolution: {integrity: sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==}
 
   pg-cloudflare@1.4.1:
     resolution: {integrity: sha512-6PQbsFWZcp9EmJEwy5cGQ2La+AMWpP46lgbb8X+U/XsHIUweYDNCpeuKck5RxL2MdVFi7krbbEi5nX4Zh7JhrQ==}
@@ -2772,6 +2778,10 @@ snapshots:
   once@1.4.0:
     dependencies:
       wrappy: 1.0.2
+
+  parse5@8.1.1:
+    dependencies:
+      entities: 9.0.0
 
   pg-cloudflare@1.4.1:
     optional: true

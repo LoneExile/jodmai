@@ -3,9 +3,10 @@
  * point reads inputs made of one fragment repeated, growing 2, 4 and 8 times.
  */
 import { addressKey, parseAddress } from '@jodmai/core/address';
+import { defuse } from '@jodmai/core/defuse';
 import { htmlToText } from '@jodmai/core/html-text';
 import { splitMbox } from '@jodmai/core/mbox';
-import { parseMail, readPart } from '@jodmai/core/mime';
+import { parseMail, readParts } from '@jodmai/core/mime';
 import { splitText, visibleText } from '@jodmai/core/quote';
 import { hasFailed, impersonationSigns, isAuthentic, senderCategory } from '@jodmai/core/sender';
 import { normalizeSubject } from '@jodmai/core/subject';
@@ -74,7 +75,7 @@ const attachmentName = (before: string, after: string): Entry => ({
         `Content-Disposition: attachment; filename=${before}a${folded(filler)}z${after}\r\n\r\nx\r\n--m--\r\n`,
     ),
   run: async (raw: Uint8Array) => {
-    await readPart(raw, '1');
+    await readParts(raw);
   },
 });
 
@@ -120,6 +121,15 @@ const ENTRIES: Record<string, Entry> = {
   'htmlToText in an attribute': {
     build: (filler) => `<a title="${filler}">x</a>`,
     run: (html: string) => htmlToText(html),
+  },
+  defuse: { build: (filler) => `a${filler}z`, run: (html: string) => defuse(html) },
+  'defuse in a link': {
+    build: (filler) => `<a href="${filler}">${filler}</a>`,
+    run: (html: string) => defuse(html),
+  },
+  'defuse in a style sheet': {
+    build: (filler) => `<style>${filler}</style>`,
+    run: (html: string) => defuse(html),
   },
   addressKey: { build: (filler) => `a${filler}z`, run: (text: string) => addressKey(text) },
   'addressKey of a domain': {

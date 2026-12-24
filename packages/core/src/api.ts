@@ -4,7 +4,12 @@ import type { Verdict } from './types.ts';
 export const FOLDERS = ['inbox', 'starred', 'sent', 'archive', 'updates', 'junk', 'trash'] as const;
 export type Folder = (typeof FOLDERS)[number];
 
-export type Person = { name: string | null; address: string | null };
+export type Person = {
+  name: string | null;
+  address: string | null;
+  /** A name that passes itself off: for the warning only, never shown as the sender. */
+  claimed?: string;
+};
 
 /** What a reader is told about a message besides what is in it. */
 export type Marks = {
@@ -41,6 +46,8 @@ export type Summary = {
   from: Person;
   to: Person[];
   cc: Person[];
+  /** Recipients there are besides those listed. */
+  unlisted: number;
   at: string;
   preview: string;
   seen: boolean;
@@ -49,7 +56,14 @@ export type Summary = {
   marks: Marks;
 };
 
-export type ThreadView = { id: string; subject: string; messages: Summary[] };
+export type ThreadView = {
+  id: string;
+  subject: string;
+  /** A page of the conversation, oldest first; the first page holds the newest. */
+  messages: Summary[];
+  /** Where the page before these starts, if there is one. */
+  earlier: string | null;
+};
 
 export type Attachment = {
   id: string;
@@ -72,8 +86,15 @@ export type MessageView = Omit<Summary, 'attachments'> & {
   /** Where the quoted original and the signature begin in `text`. */
   quoteStart: number | null;
   signatureStart: number | null;
-  /** As the sender wrote it: the page cleans it before showing it. */
+  /**
+   * As the sender wrote it, the page cleans it before showing it; of a mail that may be a
+   * trick, with every target already taken out.
+   */
   html: string | null;
+  /** Where the links of such a mail went. */
+  linksOff: { links: { text: string; target: string }[]; more: number } | null;
+  /** It carries more pictures than are shown here; the original can be downloaded. */
+  picturesTooLarge: boolean;
   /** Has HTML that is too much to lay out; the original can be downloaded. */
   tooComplex: boolean;
   attachments: Attachment[];

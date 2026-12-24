@@ -4,6 +4,7 @@
  * away when either is passed.
  */
 import { Worker } from 'node:worker_threads';
+import type { Defused } from '@jodmai/core/defuse';
 import { MailTooComplex, UnreadableMail } from '@jodmai/core/mime';
 import type { ParsedMail } from '@jodmai/core/types';
 import type { Job, Reply } from './reader-worker.ts';
@@ -15,7 +16,13 @@ export type MailReader = {
   parse(raw: Uint8Array, trustedAuthServId?: string): Promise<ParsedMail>;
   /** What the header block alone says, when the whole cannot be read. */
   headers(raw: Uint8Array, trustedAuthServId?: string): Promise<ParsedMail>;
-  part(raw: Uint8Array, partId: string): Promise<MailPart | null>;
+  /**
+   * One attachment of a stored mail. The bytes are loaded only when this thread does not
+   * hold that mail already, and only when its turn has come.
+   */
+  part(key: string, load: () => Promise<Uint8Array>, partId: string): Promise<MailPart | null>;
+  /** The HTML with every link's target taken out, and where they went. */
+  defuse(html: string): Promise<Defused>;
   close(): Promise<void>;
 };
 
@@ -25,8 +32,10 @@ const SCRIPT = new URL(
   import.meta.url,
 );
 
-export function createMailReader({ deadlineMs = 10_000, memoryMb = 512 } = {}): MailReader {
+export function createMailReader({ deadlineMs = 10_000, memoryMb = 256 } = {}): MailReader {
   let worker: Worker | null = null;
+  /** The mail whose parts the thread holds. */
+  let held: { thread: Worker; key: string } | null = null;
   let queue: Promise<unknown> = Promise.resolve();
 
   function start(): Worker {
@@ -79,16 +88,28 @@ export function createMailReader({ deadlineMs = 10_000, memoryMb = 512 } = {}): 
   }
 
   /** One message at a time: a deadline is for that message's work alone. */
-  function next<T>(job: Job): Promise<T> {
-    const result = queue.then(() => send<T>(job));
+  function inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const result = queue.then(work);
     queue = result.catch(() => {});
     return result;
   }
+  const next = <T>(job: Job) => inTurn(() => send<T>(job));
+
+  const part: MailReader['part'] = (key, load, partId) =>
+    inTurn(async () => {
+      const holds = held !== null && held.key === key && held.thread === worker;
+      const raw = holds ? undefined : await load();
+      held = null;
+      const found = await send<MailPart | null>({ op: 'part', key, raw, partId });
+      held = worker && { thread: worker, key };
+      return found;
+    });
 
   return {
     parse: (raw, trustedAuthServId) => next({ op: 'parse', raw, trustedAuthServId }),
     headers: (raw, trustedAuthServId) => next({ op: 'headers', raw, trustedAuthServId }),
-    part: (raw, partId) => next({ op: 'part', raw, partId }),
+    part,
+    defuse: (html) => next({ op: 'defuse', html }),
     async close() {
       await queue;
       await worker?.terminate();

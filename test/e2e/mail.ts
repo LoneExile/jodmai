@@ -1,0 +1,82 @@
+/** What the specs that read mail share: signing in, making mail and bringing it in. */
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, type Page } from '@playwright/test';
+import { virtualAuthenticator } from './passkey.ts';
+import { ENV_FILE, SETUP_CODE } from './settings.ts';
+
+export const root = fileURLToPath(new URL('../..', import.meta.url));
+
+export const jodmai = (...args: string[]) =>
+  execFileSync(process.execPath, [join(root, 'packages/server/src/cli.ts'), ...args], {
+    env: { ...process.env, ...JSON.parse(readFileSync(ENV_FILE, 'utf8')) },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+export function eml(
+  subject: string,
+  body: string,
+  {
+    type = 'text/plain',
+    from = 'Ann <ann@example.com>',
+    to = 'me@example.org',
+    headers = [] as string[],
+  } = {},
+): string {
+  return [
+    `From: ${from}`,
+    `To: ${to}`,
+    `Subject: ${subject}`,
+    `Message-ID: <${subject.replaceAll(' ', '.')}@example.com>`,
+    'Date: Tue, 01 Dec 2026 09:00:00 +0700',
+    ...headers,
+    'MIME-Version: 1.0',
+    `Content-Type: ${type}; charset=utf-8`,
+    '',
+    body,
+    '',
+  ].join('\r\n');
+}
+
+/** A directory holding these files, each under its folder, ready for `jodmai import`. */
+export function mailbox(files: Record<string, string>): string {
+  const directory = mkdtempSync(join(tmpdir(), 'mail-'));
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(directory, path)), { recursive: true });
+    writeFileSync(join(directory, path), content);
+  }
+  return directory;
+}
+
+/** The first spec claims the server with its passkey; the others get in by a recovery link. */
+export async function signIn(page: Page): Promise<void> {
+  await virtualAuthenticator(page);
+  await page.goto('/');
+  const { claimed } = await (await page.request.get('/api/setup/state')).json();
+  if (!claimed) {
+    await page.getByLabel('Setup code').fill(SETUP_CODE);
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByLabel('Your name').fill('Arin Example');
+    await page.getByRole('button', { name: 'Create passkey' }).click();
+  } else {
+    const link = /http\S+/.exec(jodmai('recover'))?.[0] as string;
+    await page.goto(link);
+    await page.getByRole('button', { name: 'Sign in with this link' }).click();
+    await page.getByRole('button', { name: 'Not now' }).click();
+  }
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+}
+
+export const rows = (page: Page) =>
+  page.getByRole('list', { name: 'Conversations' }).getByRole('button');
+
+/** Opens a conversation by its subject, with its newest page of messages. */
+export async function read(page: Page, subject: string) {
+  await rows(page).filter({ hasText: subject }).first().click();
+  await expect(page.getByRole('heading', { level: 2, name: subject })).toBeVisible();
+  await expect(page.getByRole('main').getByText('Loading…')).toHaveCount(0);
+}

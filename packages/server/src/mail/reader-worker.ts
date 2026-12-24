@@ -1,22 +1,38 @@
 /** The thread that does all reading of mail bytes; see reader.ts. */
 import { parentPort } from 'node:worker_threads';
+import { defuse } from '@jodmai/core/defuse';
 import {
   MailTooComplex,
   parseHeaders,
   parseMail,
-  readPart,
+  readParts,
   UnreadableMail,
 } from '@jodmai/core/mime';
 
 export type Job =
   | { op: 'parse' | 'headers'; raw: Uint8Array; trustedAuthServId?: string | undefined }
-  | { op: 'part'; raw: Uint8Array; partId: string };
+  | { op: 'defuse'; html: string }
+  /** Without bytes: a part of the mail this thread read last. */
+  | { op: 'part'; key: string; raw?: Uint8Array | undefined; partId: string };
 
 export type Reply =
   { ok: true; value: unknown } | { ok: false; tooComplex: boolean; message: string };
 
-function run(job: Job): Promise<unknown> {
-  if (job.op === 'part') return readPart(job.raw, job.partId);
+/** The parts of the last mail asked for: a page asks for its pictures all at once. */
+let kept: { key: string; parts: Awaited<ReturnType<typeof readParts>> } | null = null;
+
+async function part(key: string, raw: Uint8Array | undefined, partId: string) {
+  if (raw) {
+    kept = null;
+    kept = { key, parts: await readParts(raw) };
+  }
+  if (kept?.key !== key) throw new Error('the mail asked for is not held');
+  return kept.parts.get(partId) ?? null;
+}
+
+async function run(job: Job): Promise<unknown> {
+  if (job.op === 'part') return part(job.key, job.raw, job.partId);
+  if (job.op === 'defuse') return defuse(job.html);
   const read = job.op === 'parse' ? parseMail : parseHeaders;
   return read(job.raw, job.trustedAuthServId ? { trustedAuthServId: job.trustedAuthServId } : {});
 }

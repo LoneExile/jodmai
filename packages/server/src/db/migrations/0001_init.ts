@@ -150,6 +150,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       signature_start integer,
       has_html boolean not null,
       has_layout boolean not null,
+      -- The HTML part as it is shown; null without one, or when it is too much to lay out.
+      html text,
+      too_complex boolean not null default false,
       list_id text,
       list_post text,
       list_unsubscribe boolean not null,

@@ -4,7 +4,7 @@ import {
   MailTooComplex,
   parseHeaders,
   parseMail,
-  readPart,
+  readParts,
   UnreadableMail,
 } from '@jodmai/core/mime';
 import type { Addr, ParsedMail } from '@jodmai/core/types';
@@ -158,11 +158,11 @@ describe('bodies', () => {
     const raw = read('thai-filename.eml');
     const mail = await parseMail(raw);
     const part = mail.parts[1];
-    const found = await readPart(raw, part?.partId ?? '');
+    const found = (await readParts(raw)).get(part?.partId ?? '');
     expect(found).toMatchObject({ filename: 'รูปถ่าย.jpg', contentType: 'image/jpeg' });
     expect(sha256(found?.bytes ?? new Uint8Array())).toBe(part?.sha256);
     for (const id of ['0', '3', '1.0', '-1', 'x', '__proto__']) {
-      expect(await readPart(raw, id)).toBeNull();
+      expect((await readParts(raw)).get(id)).toBeUndefined();
     }
   });
 });

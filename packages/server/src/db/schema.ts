@@ -101,6 +101,8 @@ export interface DB {
     signature_start: number | null;
     has_html: boolean;
     has_layout: boolean;
+    html: Generated<string | null>;
+    too_complex: Generated<boolean>;
     list_id: string | null;
     list_post: string | null;
     list_unsubscribe: boolean;

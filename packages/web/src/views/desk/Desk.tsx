@@ -1,12 +1,13 @@
 /** Folders, the conversations of one, and the one being read. A phone shows one at a time. */
 import type { Folder } from '@jodmai/core/api';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Ellipsis, Inbox, Newspaper } from 'lucide-react';
 import { useState } from 'react';
 import type { Me } from '../../api/auth.ts';
 import { explain } from '../../api/errors.ts';
 import { fetchThread, fetchUnread } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
+import { Button } from '../../components/Button.tsx';
 import { Wordmark } from '../../components/Logo.tsx';
 import { hasThai } from './format.ts';
 import { Message } from './Message.tsx';
@@ -15,11 +16,15 @@ import { useRoute } from './route.ts';
 import { ThreadList } from './ThreadList.tsx';
 
 function Conversation({ id, folder, onBack }: { id: string; folder: Folder; onBack: () => void }) {
-  const thread = useQuery({
+  const thread = useInfiniteQuery({
     queryKey: ['thread', id, folder],
-    queryFn: () => fetchThread(id, folder),
+    queryFn: ({ pageParam }) => fetchThread(id, folder, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.earlier ?? undefined,
   });
-  const subject = thread.data?.subject ?? '';
+  const subject = thread.data?.pages[0]?.subject ?? '';
+  // Each page is oldest first, and each next page is older than the one before it.
+  const messages = thread.data?.pages.toReversed().flatMap((page) => page.messages) ?? [];
   return (
     <>
       <div className="sticky top-0 z-10 flex h-14 items-center border-b border-line bg-bg px-2 md:hidden">
@@ -36,12 +41,19 @@ function Conversation({ id, folder, onBack }: { id: string; folder: Folder; onBa
             <h2 lang={hasThai(subject) ? 'th' : undefined} className="mb-4 text-title font-bold">
               {subject || '(no subject)'}
             </h2>
-            {thread.data.messages.map((message, i) => (
-              <Message
-                key={message.id}
-                summary={message}
-                first={i === thread.data.messages.length - 1}
-              />
+            {thread.hasNextPage && (
+              <div className="flex justify-center border-b border-line pb-2">
+                <Button
+                  variant="link"
+                  disabled={thread.isFetchingNextPage}
+                  onClick={() => thread.fetchNextPage()}
+                >
+                  Show earlier
+                </Button>
+              </div>
+            )}
+            {messages.map((message, i) => (
+              <Message key={message.id} summary={message} first={i === messages.length - 1} />
             ))}
           </>
         )}

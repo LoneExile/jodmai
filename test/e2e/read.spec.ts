@@ -1,46 +1,15 @@
 /// <reference lib="dom" />
 /** Reading mail in the desk layout, with the nastiest mail there is. */
-import { execFileSync } from 'node:child_process';
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
-import { virtualAuthenticator } from './passkey.ts';
-import { ENV_FILE, ORIGIN, SETUP_CODE } from './settings.ts';
+import { eml, jodmai, read, root, rows, signIn } from './mail.ts';
+import { ORIGIN } from './settings.ts';
 
-const root = fileURLToPath(new URL('../..', import.meta.url));
 const corpus = join(root, 'test/corpus');
 
-const jodmai = (...args: string[]) =>
-  execFileSync(process.execPath, [join(root, 'packages/server/src/cli.ts'), ...args], {
-    env: { ...process.env, ...JSON.parse(readFileSync(ENV_FILE, 'utf8')) },
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-
 const THAI = 'สวัสดีครับ นัดกินข้าวเย็นวันศุกร์นี้ที่ร้านเดิมนะครับ';
-
-const eml = (subject: string, body: string, type = 'text/plain') =>
-  [
-    'From: Ann <ann@example.com>',
-    'To: me@example.org',
-    `Subject: ${subject}`,
-    `Message-ID: <${subject.replaceAll(' ', '.')}@example.com>`,
-    'Date: Tue, 01 Dec 2026 09:00:00 +0700',
-    'MIME-Version: 1.0',
-    `Content-Type: ${type}; charset=utf-8`,
-    '',
-    body,
-    '',
-  ].join('\r\n');
 
 /** Everything a sender might try at once, each thing leaving a mark if it works. */
 const HOSTILE = `<html><head>
@@ -78,35 +47,22 @@ function mailbox(): string {
     if (name.endsWith('.eml')) copyFileSync(join(corpus, name), join(inbox, name));
   }
   writeFileSync(join(inbox, 'z-thai.eml'), eml('Thai plain', THAI));
-  writeFileSync(join(inbox, 'z-thai-html.eml'), eml('Thai html', `<p>${THAI}</p>`, 'text/html'));
+  const html = { type: 'text/html' };
+  writeFileSync(join(inbox, 'z-thai-html.eml'), eml('Thai html', `<p>${THAI}</p>`, html));
+  writeFileSync(
+    join(inbox, 'z-thai-name.eml'),
+    eml('Thai name', THAI, { from: 'วรรณา <wan@example.com>' }),
+  );
   writeFileSync(
     join(inbox, 'z-own-font.eml'),
-    eml('Own font', `<p style="font-family: 'Courier New', monospace">${THAI}</p>`, 'text/html'),
+    eml('Own font', `<p style="font-family: 'Courier New', monospace">${THAI}</p>`, html),
   );
-  writeFileSync(join(inbox, 'z-hostile.eml'), eml('Hostile page', HOSTILE, 'text/html'));
+  writeFileSync(join(inbox, 'z-hostile.eml'), eml('Hostile page', HOSTILE, html));
   writeFileSync(
     join(directory, 'Junk', 'forged.eml'),
-    eml('Forged invoice', 'Pay now.').replace('ann@example.com', 'billing@example.net'),
+    eml('Forged invoice', 'Pay now.', { from: 'Ann <billing@example.net>' }),
   );
   return directory;
-}
-
-async function signIn(page: Page): Promise<void> {
-  await virtualAuthenticator(page);
-  await page.goto('/');
-  const { claimed } = await (await page.request.get('/api/setup/state')).json();
-  if (!claimed) {
-    await page.getByLabel('Setup code').fill(SETUP_CODE);
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByLabel('Your name').fill('Arin Example');
-    await page.getByRole('button', { name: 'Create passkey' }).click();
-  } else {
-    const link = /http\S+/.exec(jodmai('recover'))?.[0] as string;
-    await page.goto(link);
-    await page.getByRole('button', { name: 'Sign in with this link' }).click();
-    await page.getByRole('button', { name: 'Not now' }).click();
-  }
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -136,15 +92,6 @@ async function open(page: Page) {
     await page.reload();
   }
   return { elsewhere, dialogs };
-}
-
-const rows = (page: Page) => page.getByRole('list', { name: 'Conversations' }).getByRole('button');
-
-/** Opens a conversation by its subject, with every message of it. */
-async function read(page: Page, subject: string) {
-  await rows(page).filter({ hasText: subject }).first().click();
-  await expect(page.getByRole('heading', { level: 2, name: subject })).toBeVisible();
-  await expect(page.getByRole('main').getByText('Loading…')).toHaveCount(0);
 }
 
 test('opening every message runs nothing and asks nothing of anyone else', async ({ page }) => {
@@ -207,7 +154,10 @@ test('a hostile page is shown without its tricks, and says where a link goes', a
     await expect(frame.locator(`body ${tag}`), tag).toHaveCount(0);
   }
   await expect(frame.locator('a', { hasText: 'run' })).not.toHaveAttribute('href');
-  await expect(frame.getByText('(goes to evil.example)')).toBeVisible();
+  // Said by the app, outside anything the sender draws.
+  await expect(page.getByRole('list', { name: 'Links that go elsewhere' })).toHaveText(
+    'A link here says bank.example but goes to evil.example.',
+  );
   await expect(frame.locator('a', { hasText: 'bank.example' })).toHaveAttribute(
     'rel',
     'noopener noreferrer',
@@ -232,6 +182,10 @@ test('Thai mail is set in the looped face from our own server, unless it brings 
   await open(page);
   const looped = /^["']?IBM Plex Sans Thai Looped/;
   const family = (element: Element) => getComputedStyle(element).fontFamily;
+
+  // A Thai letter in the round mark beside a name keeps its loops.
+  const mark = rows(page).filter({ hasText: 'Thai name' }).getByText('ว', { exact: true });
+  expect(await mark.evaluate(family)).toMatch(looped);
 
   await read(page, 'Thai plain');
   const plain = page.getByRole('main').getByText(THAI).last();

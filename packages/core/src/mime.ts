@@ -368,20 +368,21 @@ export async function parseHeaders(
   return parseMail(block, opts);
 }
 
-/** The decoded bytes of one attachment, addressed by the `partId` `parseMail` gave it. */
-export async function readPart(
+/** The decoded bytes of every attachment, by the `partId` `parseMail` gave it. */
+export async function readParts(
   raw: Uint8Array,
-  partId: string,
-): Promise<{ filename: string; contentType: string; bytes: Uint8Array } | null> {
-  if (!/^[1-9]\d*$/.test(partId)) return null;
+): Promise<Map<string, { filename: string; contentType: string; bytes: Uint8Array }>> {
   return readable(async () => {
     const { email, nodeOf } = await read(withoutLead(raw));
-    const attachment = email.attachments[Number(partId) - 1];
-    if (!attachment) return null;
-    return {
-      filename: fileName(attachment, nodeOf(attachment.content)),
-      contentType: contentType(attachment),
-      bytes: new Uint8Array(attachment.content as ArrayBuffer),
-    };
+    return new Map(
+      email.attachments.map((attachment, i) => [
+        String(i + 1),
+        {
+          filename: fileName(attachment, nodeOf(attachment.content)),
+          contentType: contentType(attachment),
+          bytes: new Uint8Array(attachment.content as ArrayBuffer),
+        },
+      ]),
+    );
   });
 }

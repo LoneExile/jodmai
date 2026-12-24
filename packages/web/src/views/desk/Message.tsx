@@ -6,22 +6,30 @@ import { explain } from '../../api/errors.ts';
 import { fetchMessage } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { MessageFrame } from '../../components/MessageFrame.tsx';
-import { sanitizeMailHtml } from '../../components/sanitize.ts';
+import { type Cleaned, sanitizeMailHtml } from '../../components/sanitize.ts';
 import { Avatar } from './Avatar.tsx';
 import { fileSize, fullTime, hasThai, shortTime } from './format.ts';
 import { personName } from './ThreadList.tsx';
 
 const WEB_ADDRESS = /(https?:\/\/[^\s<>"'()[\]]+)/g;
 
-/** Plain text, with its web addresses as links that tell the other side nothing. */
-function Words({ text }: { text: string }) {
+/**
+ * Plain text, with its web addresses as links that tell the other side nothing. Of a mail
+ * that may be a trick they are only words.
+ */
+function Words({ text, off }: { text: string; off: boolean }) {
   return (
     <div
       lang={hasThai(text) ? 'th' : undefined}
       className="font-mail text-body break-words whitespace-pre-wrap"
     >
       {text.split(WEB_ADDRESS).map((piece, i) =>
-        i % 2 ? (
+        i % 2 && off ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one text never move
+          <span key={i} className="text-text-muted line-through">
+            {piece}
+          </span>
+        ) : i % 2 ? (
           <a
             // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one text never move
             key={i}
@@ -43,10 +51,11 @@ function Words({ text }: { text: string }) {
 function TextBody({ message }: { message: MessageView }) {
   const [quoted, setQuoted] = useState(false);
   const { text, quoteStart } = message;
-  if (quoteStart === null || quoteStart === 0) return <Words text={text} />;
+  const off = message.marks.suspicious;
+  if (quoteStart === null || quoteStart === 0) return <Words text={text} off={off} />;
   return (
     <>
-      <Words text={text.slice(0, quoteStart).trimEnd()} />
+      <Words text={text.slice(0, quoteStart).trimEnd()} off={off} />
       <button
         type="button"
         aria-expanded={quoted}
@@ -57,25 +66,44 @@ function TextBody({ message }: { message: MessageView }) {
       </button>
       {quoted && (
         <div className="mt-2 border-l-2 border-line pl-3 text-text-muted">
-          <Words text={text.slice(quoteStart)} />
+          <Words text={text.slice(quoteStart)} off={off} />
         </div>
       )}
     </>
   );
 }
 
-function HtmlBody({ html, attachments }: { html: string; attachments: Attachment[] }) {
+/** Where a link goes is for the app to say, outside anything the sender draws. */
+function Elsewhere({ links }: { links: Cleaned['elsewhere'] }) {
+  if (links.length === 0) return null;
+  return (
+    <ul
+      aria-label="Links that go elsewhere"
+      className="mb-3 rounded-md bg-warn-soft p-3 text-small"
+    >
+      {links.map(({ shown, real }) => (
+        <li key={`${shown} ${real}`} className="break-all">
+          A link here says <strong>{shown}</strong> but goes to{' '}
+          <strong className="text-warn">{real}</strong>.
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function HtmlBody({ message, html }: { message: MessageView; html: string }) {
+  const { attachments, picturesTooLarge } = message;
   const cleaned = useMemo(() => {
-    const parts = new Map(
-      attachments.flatMap((a) => (a.contentId ? [[a.contentId, a.id] as const] : [])),
-    );
+    // Only those counted as shown: the server's limit is over exactly these.
+    const shown = picturesTooLarge ? [] : attachments.filter((a) => a.inline);
+    const parts = new Map(shown.map((a) => [a.contentId, a.id]));
     return sanitizeMailHtml(html, {
       cidUrl: (cid) => {
         const id = parts.get(cid);
         return id ? `/api/attachments/${id}` : null;
       },
     });
-  }, [html, attachments]);
+  }, [html, attachments, picturesTooLarge]);
   return (
     <>
       {cleaned.blockedRemote > 0 && (
@@ -83,8 +111,43 @@ function HtmlBody({ html, attachments }: { html: string; attachments: Attachment
           Pictures from elsewhere are not shown, so that the sender cannot see you reading.
         </p>
       )}
+      {picturesTooLarge && (
+        <p className="mb-2 text-small text-text-muted">
+          The pictures in this message are too large to show here.{' '}
+          <a
+            href={`/api/messages/${message.id}/raw`}
+            download
+            className="font-semibold text-accent underline"
+          >
+            Download the original
+          </a>
+        </p>
+      )}
+      <Elsewhere links={cleaned.elsewhere} />
       <MessageFrame html={cleaned.html} />
     </>
+  );
+}
+
+/** Where the links of a mail that may be a trick went, now that none of them goes anywhere. */
+function LinksOff({ linksOff }: { linksOff: MessageView['linksOff'] }) {
+  if (!linksOff || linksOff.links.length === 0) return null;
+  return (
+    <section
+      aria-label="Links switched off"
+      className="mb-4 rounded-md border border-line p-3 text-small"
+    >
+      <p className="mb-1 font-semibold">Links are switched off. They led to:</p>
+      <ul className="text-text-muted">
+        {linksOff.links.map(({ text, target }) => (
+          <li key={target} className="break-all">
+            {text && text !== target ? `“${text}”: ` : ''}
+            <span className="text-text">{target}</span>
+          </li>
+        ))}
+      </ul>
+      {linksOff.more > 0 && <p className="text-text-muted">and {linksOff.more} more</p>}
+    </section>
   );
 }
 
@@ -123,6 +186,10 @@ function Files({ files }: { files: Attachment[] }) {
 function Warnings({ message }: { message: MessageView }) {
   const { marks, from } = message;
   if (!marks.suspicious && !marks.unverified) return null;
+  const address = from.address ?? 'nobody';
+  const said = from.claimed
+    ? `It calls itself “${from.claimed}”, but it was sent from ${address}.`
+    : `It says it is from ${address}, and nothing shows that it is.`;
   return (
     <div role="note" className="mb-4 flex gap-3 rounded-md bg-warn-soft p-4 text-small">
       <TriangleAlert className="size-5 shrink-0 text-warn" aria-hidden="true" />
@@ -130,10 +197,10 @@ function Warnings({ message }: { message: MessageView }) {
         <p className="font-semibold text-warn">
           {marks.suspicious ? 'This message may be a trick.' : 'This sender could not be verified.'}
         </p>
-        <p>
-          {marks.suspicious
-            ? `It calls itself “${personName(from)}”, but it was sent from ${from.address}. Do not type a password anywhere it sends you.`
-            : `It says it is from ${from.address ?? 'nobody'}, and nothing shows that it is.`}
+        <p className="break-words">
+          {said}
+          {marks.unusualAddress && ' The address has letters that pass for others.'}
+          {marks.suspicious && ' Do not type a password anywhere it sends you.'}
         </p>
       </div>
     </div>
@@ -157,18 +224,22 @@ function Body({ message }: { message: MessageView }) {
   return message.html === null ? (
     <TextBody message={message} />
   ) : (
-    <HtmlBody html={message.html} attachments={message.attachments} />
+    <HtmlBody message={message} html={message.html} />
   );
 }
 
 export function Message({ summary, first }: { summary: Summary; first: boolean }) {
   const [open, setOpen] = useState(first || !summary.seen);
+  // The body of a mail that may be a trick comes without its targets: asked for anew as
+  // soon as that judgement changes, never shown from what was kept.
   const message = useQuery({
-    queryKey: ['message', summary.id],
+    queryKey: ['message', summary.id, summary.marks.suspicious],
     queryFn: () => fetchMessage(summary.id),
     enabled: open,
   });
   const name = summary.marks.you ? 'You' : personName(summary.from);
+  // Of a sender that may be a trick all is shown: cut short, the telling end would be lost.
+  const fit = summary.marks.suspicious ? 'break-all' : 'truncate';
   const to = summary.to.map(personName).join(', ');
 
   if (!open) {
@@ -181,7 +252,7 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
           className="flex w-full items-center gap-3 py-2 text-left hover:bg-bg-hover"
         >
           <Avatar name={name} warn={summary.marks.suspicious} />
-          <span className="w-32 shrink-0 truncate font-semibold">{name}</span>
+          <span className={`w-32 shrink-0 font-semibold ${fit}`}>{name}</span>
           <span className="min-w-0 flex-1 truncate text-small text-text-muted">
             {summary.preview}
           </span>
@@ -195,7 +266,7 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
       <header className="mb-3 flex items-start gap-3">
         <Avatar name={name} warn={summary.marks.suspicious} />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold">
+          <p className={`font-semibold ${fit}`}>
             {name}
             {summary.marks.newInThread && (
               <span className="ml-2 rounded-sm bg-warn-soft px-1 text-caption font-normal text-warn">
@@ -225,6 +296,7 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
       {message.data && (
         <>
           <Warnings message={message.data} />
+          <LinksOff linksOff={message.data.linksOff} />
           <Body message={message.data} />
           <Files files={message.data.attachments.filter((a) => !a.inline)} />
         </>

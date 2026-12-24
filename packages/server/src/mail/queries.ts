@@ -8,11 +8,21 @@ import type {
   Summary,
   ThreadView,
 } from '@jodmai/core/api';
-import { impersonationSigns } from '@jodmai/core/sender';
+import { hasFailed, impersonationSigns } from '@jodmai/core/sender';
 import type { Verdict } from '@jodmai/core/types';
 import { type RawBuilder, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import type { Derived, ParticipantRole } from '../db/schema.ts';
+import { ownerAddresses } from '../ingest/derived.ts';
+
+/** Messages of a conversation given at once; the rest come when asked for. */
+const PAGE = 20;
+/** Recipients named of each message in a conversation, and of one message alone. */
+const LISTED = 10;
+const LISTED_ALONE = 100;
+/** Pictures a message may carry and still have them shown. */
+const MOST_PICTURES = 100;
+const MOST_PICTURE_BYTES = 20 * 1024 * 1024;
 
 /** An id no row has, for a label the owner does not have yet. */
 const NONE = '00000000-0000-0000-0000-000000000000';
@@ -65,6 +75,12 @@ type Row = {
   received_at: Date;
   seen: boolean;
   starred: boolean;
+  imported: boolean;
+  spf: Verdict;
+  dkim: Verdict;
+  dmarc: Verdict;
+  spf_domain: string | null;
+  dkim_domains: string[];
   attachments: number;
   in_folder: boolean;
   away: boolean;
@@ -72,30 +88,116 @@ type Row = {
 
 const columns = sql`m.id, m.thread_id, m.from_addr, m.from_name, m.from_key, m.mine,
   m.verified, m.newcomer, m.derived, m.subject, m.preview, m.received_at, m.seen, m.starred,
+  m.imported, m.spf, m.dkim, m.dmarc, m.spf_domain, m.dkim_domains,
   (select count(*)::int from attachments a where a.message_id = m.id and not a.inline)
     as attachments`;
 
-function marks(row: Row): Marks {
-  const you = row.mine && row.verified;
-  const from = row.from_addr
-    ? { address: row.from_addr, ...(row.from_name && { name: row.from_name }) }
-    : null;
-  const signs = you ? [] : impersonationSigns({ from });
-  const unusualAddress = signs.includes('lookalike_domain');
+/** A name as it reads: the marks nobody sees do not tell two names apart. */
+const folded = (name: string) =>
+  name
+    .normalize('NFKC')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+/**
+ * Who the owner knows: whose address he has written to or says he knows, and whose names
+ * nobody else may wear. Asked anew each time, so that what he learns counts at once.
+ */
+async function acquaintances(db: Db, ownerId: string) {
+  const rows = await db
+    .selectFrom('people as p')
+    .innerJoin('person_addresses as a', 'a.person_id', 'p.id')
+    .select(['p.name', 'p.accepted', 'a.address_key'])
+    .where('p.owner_id', '=', ownerId)
+    .where((eb) => eb.or([eb('p.known', '=', true), eb('p.accepted', '=', true)]))
+    .execute();
+  const owner = await db
+    .selectFrom('users')
+    .select('name')
+    .where('id', '=', ownerId)
+    .executeTakeFirst();
+  const mine = await ownerAddresses(db, ownerId);
+  const names = new Map<string, Set<string>>();
+  const known = new Set<string>();
+  const accepted = new Set<string>();
+  for (const row of rows) {
+    known.add(row.address_key);
+    if (row.accepted) accepted.add(row.address_key);
+    const name = folded(row.name);
+    if (name.length < 2) continue;
+    const theirs = names.get(name) ?? new Set();
+    names.set(name, theirs.add(row.address_key));
+  }
+  const own = folded(owner?.name ?? '');
   return {
-    you,
-    unverified: !row.verified,
-    // An unusual address is only unusual, until the check fails as well.
-    suspicious: signs.includes('name_address_mismatch') || (unusualAddress && !row.verified),
-    unusualAddress,
-    newInThread: row.newcomer,
-    attention: row.derived === 'attention',
+    /** He has written to it, or said he knows it. */
+    knows: (key: string) => known.has(key),
+    /** He has said he knows it. */
+    accepts: (key: string) => accepted.has(key),
+    /** The name is his own, or that of somebody he knows at another address. */
+    borrowed(name: string, key: string) {
+      const read = folded(name);
+      if (own.length > 1 && read === own && !mine(key)) return true;
+      const theirs = names.get(read);
+      return theirs !== undefined && !theirs.has(key);
+    },
   };
 }
 
-const sender = (row: Row): Person => ({ name: row.from_name, address: row.from_addr });
+type Acquaintances = Awaited<ReturnType<typeof acquaintances>>;
+
+/** What a message's sender is to the owner: its marks, and the name it may go by. */
+function judge(row: Row, owner: Acquaintances): { from: Person; marks: Marks } {
+  const you = row.mine && row.verified;
+  const address = row.from_addr;
+  const name = row.from_name;
+  const key = row.from_key ?? '';
+  const signs =
+    you || !address ? [] : impersonationSigns({ from: { address, ...(name && { name }) } });
+  // A sender who passed the check: his word about an address he knows counts for its name.
+  const accepted = row.verified && owner.accepts(key);
+  const claims =
+    !you &&
+    name !== null &&
+    !accepted &&
+    (signs.includes('name_address_mismatch') ||
+      (!(row.verified && owner.knows(key)) && owner.borrowed(name, key)));
+  // A check that failed is not put right by knowing the address it claims.
+  const failed =
+    !you &&
+    !row.imported &&
+    address !== null &&
+    hasFailed(
+      {
+        spf: row.spf,
+        dkim: row.dkim,
+        dmarc: row.dmarc,
+        ...(row.spf_domain && { spfDomain: row.spf_domain }),
+        dkimDomains: row.dkim_domains,
+      },
+      address,
+    );
+  const unusualAddress = signs.includes('lookalike_domain');
+  return {
+    from: claims ? { name: null, address, claimed: name } : { name, address },
+    marks: {
+      you,
+      unverified: !row.verified,
+      // An unusual address is only unusual, until the check fails as well.
+      suspicious: claims || failed || (unusualAddress && !row.verified && !accepted),
+      unusualAddress,
+      newInThread: row.newcomer,
+      attention: row.derived === 'attention',
+    },
+  };
+}
 
 export type Cursor = { at: string; id: string };
+
+/** A cursor is opaque to the page: where the page before it ended. */
+export const writeCursor = ({ at, id }: Cursor) => Buffer.from(`${at}|${id}`).toString('base64url');
 
 export async function listThreads(
   db: Db,
@@ -123,6 +225,7 @@ export async function listThreads(
       where m.owner_id = ${ownerId} and m.thread_id = any(${page.map((t) => t.id)}::uuid[])
       order by m.received_at, m.id
   `.execute(db);
+  const owner = await acquaintances(db, ownerId);
   const byThread = Map.groupBy(rows, (row) => row.thread_id);
   const apart = folder === 'junk' || folder === 'trash';
 
@@ -137,7 +240,7 @@ export async function listThreads(
       const row = shown[i] as Row;
       const you = row.mine && row.verified;
       const key = you ? '' : (row.from_key ?? row.id);
-      if (!people.has(key)) people.set(key, { ...sender(row), you });
+      if (!people.has(key)) people.set(key, { ...judge(row, owner).from, you });
     }
     return [
       {
@@ -150,7 +253,7 @@ export async function listThreads(
         starred: shown.some((row) => row.starred),
         count: shown.length,
         attachments: shown.reduce((sum, row) => sum + row.attachments, 0),
-        marks: marks(latest),
+        marks: judge(latest, owner).marks,
       },
     ];
   });
@@ -178,63 +281,109 @@ export async function unreadCounts(db: Db, ownerId: string) {
   return { inbox: await count('inbox'), updates: await count('updates') };
 }
 
-async function participants(db: Db, ownerId: string, messageIds: string[]) {
-  const rows =
-    messageIds.length === 0
-      ? []
-      : await db
-          .selectFrom('message_participants')
-          .select(['message_id', 'role', 'name', 'address'])
-          .where('owner_id', '=', ownerId)
-          .where('message_id', 'in', messageIds)
-          .orderBy('position')
-          .execute();
-  return (messageId: string, role: ParticipantRole): Person[] =>
-    rows
-      .filter((row) => row.message_id === messageId && row.role === role)
-      .map(({ name, address }) => ({ name, address }));
+/** Who each message went to: so many of them named, the rest counted. */
+async function recipients(db: Db, ownerId: string, messageIds: string[], most: number) {
+  const { rows } = await sql<{
+    message_id: string;
+    role: ParticipantRole;
+    name: string | null;
+    address: string;
+    total: number;
+  }>`
+    select message_id, role, name, address, total from (
+      select message_id, role, name, address, position,
+          count(*) over (partition by message_id, role)::int as total,
+          row_number() over (partition by message_id, role order by position) as nth
+        from message_participants
+        where owner_id = ${ownerId} and message_id = any(${messageIds}::uuid[]) and role <> 'from'
+    ) p where nth <= ${most} order by message_id, position
+  `.execute(db);
+  const byMessage = Map.groupBy(rows, (row) => row.message_id);
+  return (messageId: string) => {
+    const lists: Record<ParticipantRole, Person[]> = {
+      from: [],
+      to: [],
+      cc: [],
+      bcc: [],
+      'reply-to': [],
+    };
+    const totals = new Map<ParticipantRole, number>();
+    for (const { role, name, address, total } of byMessage.get(messageId) ?? []) {
+      lists[role].push({ name, address });
+      totals.set(role, total);
+    }
+    let unlisted = 0;
+    for (const [role, total] of totals) unlisted += total - lists[role].length;
+    return { to: lists.to, cc: lists.cc, bcc: lists.bcc, replyTo: lists['reply-to'], unlisted };
+  };
 }
 
-const summary = (row: Row, of: Awaited<ReturnType<typeof participants>>): Summary => ({
-  id: row.id,
-  from: sender(row),
-  to: of(row.id, 'to'),
-  cc: of(row.id, 'cc'),
-  at: row.received_at.toISOString(),
-  preview: row.preview,
-  seen: row.seen,
-  starred: row.starred,
-  attachments: row.attachments,
-  marks: marks(row),
-});
+function summary(
+  row: Row,
+  owner: Acquaintances,
+  { to, cc, unlisted }: { to: Person[]; cc: Person[]; unlisted: number },
+): Summary {
+  return {
+    id: row.id,
+    ...judge(row, owner),
+    to,
+    cc,
+    unlisted,
+    at: row.received_at.toISOString(),
+    preview: row.preview,
+    seen: row.seen,
+    starred: row.starred,
+    attachments: row.attachments,
+  };
+}
 
-/** A conversation; what is in junk or the bin shows only when read from there. */
+/**
+ * A page of a conversation, the newest first; what is in junk or the bin shows only when
+ * read from there.
+ */
 export async function threadView(
   db: Db,
   ownerId: string,
   threadId: string,
   folder: Folder,
+  before: Cursor | null,
 ): Promise<ThreadView | null> {
   const { shows, away } = await folders(db, ownerId);
-  const { rows } = await sql<Row>`
-    select ${columns}, ${shows[folder]} as in_folder, ${away} as away from messages m
-      where m.owner_id = ${ownerId} and m.thread_id = ${threadId}
-      order by m.received_at, m.id
+  const here = folder === 'junk' || folder === 'trash' ? shows[folder] : sql`not ${away}`;
+  const mine = sql`m.owner_id = ${ownerId} and m.thread_id = ${threadId}`;
+  // Where nothing of it belongs to this folder, the whole conversation is shown.
+  const { rows: found } = await sql<{ here: boolean }>`
+    select exists (select 1 from messages m where ${mine} and ${here}) as here
   `.execute(db);
-  const apart = folder === 'junk' || folder === 'trash';
-  const kept = rows.filter((row) => (apart ? row.in_folder : !row.away));
-  const shown = kept.length > 0 ? kept : rows;
-  const latest = shown.at(-1);
-  if (!latest) return null;
-  const of = await participants(
+  const older = before
+    ? sql`and (m.received_at, m.id) < (${before.at}::timestamptz, ${before.id}::uuid)`
+    : sql``;
+  const { rows } = await sql<Row & { at: string }>`
+    select ${columns}, m.received_at::text as at from messages m
+      where ${mine} ${found[0]?.here ? sql`and ${here}` : sql``} ${older}
+      order by m.received_at desc, m.id desc
+      limit ${PAGE + 1}
+  `.execute(db);
+  const newest = rows[0];
+  if (!newest) return null;
+  const page = rows.slice(0, PAGE).reverse();
+  const owner = await acquaintances(db, ownerId);
+  const of = await recipients(
     db,
     ownerId,
-    shown.map((row) => row.id),
+    page.map((row) => row.id),
+    LISTED,
   );
-  return { id: threadId, subject: latest.subject, messages: shown.map((row) => summary(row, of)) };
+  const oldest = page[0] as (typeof page)[number];
+  return {
+    id: threadId,
+    subject: newest.subject,
+    messages: page.map((row) => summary(row, owner, of(row.id))),
+    earlier: rows.length > PAGE ? writeCursor({ at: oldest.at, id: oldest.id }) : null,
+  };
 }
 
-/** A message as stored; its HTML is read from the original by the caller. */
+/** A message as stored. */
 export async function storedMessage(db: Db, ownerId: string, id: string) {
   const { rows } = await sql<
     Row & {
@@ -245,19 +394,19 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
       quote_start: number | null;
       signature_start: number | null;
       has_html: boolean;
+      html: string | null;
+      too_complex: boolean;
       unreadable: boolean;
-      spf: Verdict;
-      dkim: Verdict;
-      dmarc: Verdict;
     }
   >`
     select ${columns}, m.blob, m.sent_at, m.date_text, m.body_text, m.quote_start, m.signature_start,
-        m.has_html, m.unreadable, m.spf, m.dkim, m.dmarc
+        m.has_html, m.html, m.too_complex, m.unreadable
       from messages m where m.owner_id = ${ownerId} and m.id = ${id}
   `.execute(db);
   const row = rows[0];
   if (!row) return null;
-  const of = await participants(db, ownerId, [id]);
+  const of = await recipients(db, ownerId, [id], LISTED_ALONE);
+  const owner = await acquaintances(db, ownerId);
   const attachments = await db
     .selectFrom('attachments')
     .select(['id', 'filename', 'content_type', 'size', 'content_id', 'inline'])
@@ -265,13 +414,16 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
     .where('message_id', '=', id)
     .orderBy(sql`string_to_array(part_id, '.')::int[]`)
     .execute();
-  const { attachments: _, ...rest } = summary(row, of);
-  const view: Omit<MessageView, 'html' | 'tooComplex'> = {
+  const { to, cc, bcc, replyTo, unlisted } = of(id);
+  const { attachments: _, ...rest } = summary(row, owner, { to, cc, unlisted });
+  // Those the HTML shows: the page loads them by itself. A file only attached is asked for.
+  const pictures = attachments.filter((a) => a.inline);
+  const view: Omit<MessageView, 'html' | 'linksOff' | 'tooComplex'> = {
     ...rest,
     threadId: row.thread_id,
     subject: row.subject,
-    bcc: of(id, 'bcc'),
-    replyTo: of(id, 'reply-to'),
+    bcc,
+    replyTo,
     sentAt: row.sent_at?.toISOString() ?? null,
     sentText: row.date_text,
     text: row.body_text,
@@ -285,7 +437,17 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
       contentId: a.content_id,
       inline: a.inline,
     })),
+    picturesTooLarge: tooManyPictures(pictures.length, sum(pictures)),
     auth: { spf: row.spf, dkim: row.dkim, dmarc: row.dmarc, verified: row.verified },
   };
-  return { view, blob: row.blob, hasHtml: row.has_html && !row.unreadable };
+  return {
+    view,
+    blob: row.blob,
+    html: row.unreadable ? null : row.html,
+    tooComplex: row.too_complex,
+  };
 }
+
+const sum = (parts: { size: number }[]) => parts.reduce((total, part) => total + part.size, 0);
+export const tooManyPictures = (count: number, bytes: number) =>
+  count > MOST_PICTURES || bytes > MOST_PICTURE_BYTES;

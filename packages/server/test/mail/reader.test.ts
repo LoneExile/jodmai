@@ -26,10 +26,21 @@ describe('reading mail in a thread of its own', () => {
     const { parse, headers, part } = open();
     expect(await parse(mail)).toEqual(await parseMail(mail));
     expect((await headers(mail)).subject).toBe('Thai file names');
-    const found = await part(mail, '2');
+    let loads = 0;
+    const load = async () => {
+      loads++;
+      return mail;
+    };
+    const found = await part('a', load, '2');
     expect(found).toMatchObject({ filename: 'รูปถ่าย.jpg', contentType: 'image/jpeg' });
     expect(found?.bytes.length).toBeGreaterThan(0);
-    expect(await part(mail, '9')).toBeNull();
+    // The mail just read is not loaded again, whichever of its parts is asked for.
+    expect((await part('a', load, '2'))?.bytes).toEqual(found?.bytes);
+    expect(await part('a', load, '9')).toBeNull();
+    expect(loads).toBe(1);
+    expect(await part('b', async () => corpus('plain.eml'), '1')).toBeNull();
+    expect((await part('a', load, '2'))?.filename).toBe('รูปถ่าย.jpg');
+    expect(loads).toBe(2);
     const trusted = await parse(corpus('two-authentication-results.eml'), 'mx.cloudflare.net');
     expect(trusted.authResults.dmarc).toBe('pass');
   });

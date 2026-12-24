@@ -38,7 +38,10 @@ function Row({ item, open, onOpen }: { item: Listed; open: boolean; onOpen: () =
         <Avatar name={first} warn={marks.suspicious} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
-            <span className={`min-w-0 flex-1 truncate ${item.unread ? 'font-semibold' : ''}`}>
+            {/* A sender that may be a trick is never cut short: the telling end would go. */}
+            <span
+              className={`min-w-0 flex-1 ${marks.suspicious ? 'break-all' : 'truncate'} ${item.unread ? 'font-semibold' : ''}`}
+            >
               {people.join(', ')}
               {item.count > 1 && <span className="text-text-muted"> {item.count}</span>}
             </span>

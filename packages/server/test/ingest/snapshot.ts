@@ -30,7 +30,7 @@ export async function snapshot({ db, blobs }: IndexDeps & { blobs: BlobStore }) 
   }>`
     select m.thread_id, m.blob, m.subject, m.direction, m.seen, m.starred,
         m.derived, m.unreadable, m.index_version, m.from_addr, m.from_name, m.sent_at,
-        m.message_id, m.refs, m.topic, m.verified,
+        m.message_id, m.refs, m.topic, m.verified, m.html, m.too_complex,
         m.body_text, m.newcomer, m.received_at,
         (select string_agg(coalesce(l.system, l.name), ',' order by coalesce(l.system, l.name))
           from message_labels ml join labels l on l.id = ml.label_id

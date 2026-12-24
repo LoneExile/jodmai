@@ -1,8 +1,8 @@
 import type { MessageView } from '@jodmai/core/api';
-import { tooComplexToShow } from '@jodmai/core/html-text';
 import { type Context, Hono } from 'hono';
+import { sql } from 'kysely';
 import type { Deps } from '../../deps.ts';
-import { storedMessage } from '../../mail/queries.ts';
+import { storedMessage, tooManyPictures } from '../../mail/queries.ts';
 import type { Env } from '../env.ts';
 import { isId } from '../params.ts';
 
@@ -24,20 +24,23 @@ function download(c: Context, type: string, disposition: string, bytes: Uint8Arr
 
 const missing = (c: Context) => c.json({ error: 'not found' }, 404);
 
+/** Longer than this, a mail that may be a trick is shown as its words alone. */
+const MOST_DEFUSED = 500_000;
+
 export function messageRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
   const routes = new Hono<Env>();
 
-  /** The HTML of a message, or that it is more than can be shown. */
-  async function html(blob: string): Promise<Pick<MessageView, 'html' | 'tooComplex'>> {
-    try {
-      const mail = await reader.parse(await blobs.get(blob));
-      if (mail.html === null || !tooComplexToShow(mail.html)) {
-        return { html: mail.html, tooComplex: false };
+  /** The HTML with its links taken out; none of it when that cannot be done. */
+  async function defused(html: string): Promise<Pick<MessageView, 'html' | 'linksOff'>> {
+    if (html.length <= MOST_DEFUSED) {
+      try {
+        const { html: without, links, more } = await reader.defuse(html);
+        return { html: without, linksOff: { links, more } };
+      } catch (error) {
+        log.error(`a message could not be made safe to show: ${(error as Error).name}`);
       }
-    } catch (error) {
-      log.error(`a stored message could not be read: ${(error as Error).name}`);
     }
-    return { html: null, tooComplex: true };
+    return { html: null, linksOff: null };
   }
 
   const found = (c: Context<Env>) => {
@@ -48,8 +51,10 @@ export function messageRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
   routes.get('/messages/:id', async (c) => {
     const message = await found(c);
     if (!message) return missing(c);
-    const body = message.hasHtml ? await html(message.blob) : { html: null, tooComplex: false };
-    return c.json({ ...message.view, ...body } satisfies MessageView);
+    const { view, html, tooComplex } = message;
+    const body =
+      view.marks.suspicious && html !== null ? await defused(html) : { html, linksOff: null };
+    return c.json({ ...view, ...body, tooComplex } satisfies MessageView);
   });
 
   routes.get('/messages/:id/raw', async (c) => {
@@ -61,17 +66,32 @@ export function messageRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
 
   routes.get('/attachments/:id', async (c) => {
     const id = c.req.param('id');
-    const stored = isId(id)
-      ? await db
-          .selectFrom('attachments as a')
-          .innerJoin('messages as m', 'm.id', 'a.message_id')
-          .select(['a.part_id', 'a.filename', 'm.blob'])
-          .where('a.id', '=', id)
-          .where('a.owner_id', '=', c.get('user').id)
-          .executeTakeFirst()
-      : undefined;
-    const part = stored && (await reader.part(await blobs.get(stored.blob), stored.part_id));
-    if (!stored || !part) return missing(c);
+    if (!isId(id)) return missing(c);
+    const { rows } = await sql<{
+      part_id: string;
+      filename: string;
+      blob: string;
+      picture: boolean;
+      pictures: number;
+      bytes: number;
+    }>`
+      select a.part_id, a.filename, m.blob, a.inline as picture,
+          p.pictures, p.bytes
+        from attachments a join messages m on m.id = a.message_id
+        cross join lateral (
+          select count(*)::int as pictures, coalesce(sum(size), 0)::float8 as bytes
+            from attachments o
+            where o.message_id = a.message_id and o.inline
+        ) p
+        where a.id = ${id} and a.owner_id = ${c.get('user').id}
+    `.execute(db);
+    const stored = rows[0];
+    if (!stored) return missing(c);
+    if (stored.picture && tooManyPictures(stored.pictures, stored.bytes)) {
+      return c.json({ error: 'too large to show here' }, 413);
+    }
+    const part = await reader.part(stored.blob, () => blobs.get(stored.blob), stored.part_id);
+    if (!part) return missing(c);
     const ascii = stored.filename.replace(/[^ -~]|["\\]/g, '_');
     return download(
       c,
