@@ -574,6 +574,19 @@ describe('purge', () => {
     expect(two?.thread).toBe(one?.thread);
   });
 
+  it('gives nothing new to a claim of the id that was made before the purge', async () => {
+    const first = await arrive(mail('plans'), CHECKED);
+    const claim = await arrive(mail('plans', [], sly), CHECKED);
+    await doing('trash', { messageIds: [first] });
+    await doing('purge', { messageIds: [first] });
+    const followUp = await arrive(
+      mail('Re: plans once more', ['In-Reply-To: <plans@example.com>', `Cc: ${sly}`]),
+      CHECKED,
+    );
+    const [one, two] = await placed(claim, followUp);
+    expect(two?.thread).not.toBe(one?.thread);
+  });
+
   it('leaves a friend unmarked when a stranger copies the id of what was purged', async () => {
     const first = await arrive(mail('plans'), CHECKED);
     const toAll = await arrive(

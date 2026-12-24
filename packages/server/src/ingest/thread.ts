@@ -33,6 +33,8 @@ type Node = ThreadMail & {
   newcomer: boolean;
   open: boolean;
   severed: boolean;
+  /** The change that brought it: what was there when something else happened. */
+  createdSeq: number;
 };
 
 type Context = {
@@ -115,6 +117,7 @@ async function nodes({ trx, isOwner }: Context, rows: Row[]): Promise<Node[]> {
       newcomer: row.newcomer,
       open: row.open,
       severed: row.severed,
+      createdSeq: row.created_seq,
     };
   });
 }
@@ -204,10 +207,15 @@ async function claimsBy(
 }
 
 /**
- * The id of mail removed for good is not up for grabs: of the mails that came after the
- * removal, only its own sender's, passing the check, may claim it.
+ * The id of mail removed for good is not up for grabs. Its own sender, passing the check, may
+ * claim it again; another's claim counts only between two mails that were already here.
  */
-async function unremoved({ trx, ownerId }: Context, id: string, claims: Row[]): Promise<Row[]> {
+async function unremoved(
+  { trx, ownerId }: Context,
+  id: string,
+  claims: Row[],
+  citing: Node,
+): Promise<Row[]> {
   if (claims.length === 0) return claims;
   const removed = await trx
     .selectFrom('removed_ids')
@@ -219,7 +227,7 @@ async function unremoved({ trx, ownerId }: Context, id: string, claims: Row[]): 
   const since = Math.min(...removed.map((one) => one.removed_seq));
   return claims.filter(
     (claim) =>
-      claim.created_seq <= since ||
+      (claim.created_seq <= since && citing.createdSeq <= since) ||
       (claim.verified && removed.some((one) => one.from_key === claim.from_key)),
   );
 }
@@ -260,7 +268,7 @@ async function claimants(
     rows.push(...(await unsigned.execute()));
   }
   const unique = [...new Map(rows.map((row) => [row.id, row])).values()];
-  return (await nodes(context, await unremoved(context, id, unique)))
+  return (await nodes(context, await unremoved(context, id, unique, mail)))
     .filter((other) => receivedBefore(other, mail) === before)
     .sort(byReceipt);
 }
