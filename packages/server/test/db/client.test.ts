@@ -1,3 +1,4 @@
+import { createServer, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
@@ -24,6 +25,25 @@ describe('a connection the database drops', () => {
       await db.destroy();
       await other.destroy();
       await database.drop();
+    }
+  });
+});
+
+describe('a database that does not answer', () => {
+  it('fails the query after a while instead of holding it for ever', async () => {
+    // Takes the connection and then says nothing, unlike a port that refuses it.
+    const held: Socket[] = [];
+    const silent = createServer((socket) => held.push(socket));
+    await new Promise<void>((listening) => silent.listen(0, '127.0.0.1', listening));
+    const address = silent.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const db = createDb(`postgres://nobody@127.0.0.1:${port}/none`, 200);
+    try {
+      await expect(sql`select 1`.execute(db)).rejects.toThrow(/timeout/i);
+    } finally {
+      await db.destroy();
+      for (const socket of held) socket.destroy();
+      silent.close();
     }
   });
 });

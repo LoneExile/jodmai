@@ -52,16 +52,29 @@ folder called Sent holds mail you wrote. Importing is safe to repeat and to resu
 twice. At the end it says what became of every message it found. Files and folders whose names start
 with a dot are left out.
 
+The container reads your mail as user 1000. Files that only another user may read are reported as
+not readable (`EACCES`): copy the mail somewhere, run `chmod -R a+rX` on the copy and import that.
+
 `docker compose exec app jodmai` lists the other commands: a one-time link if you lose your passkey,
 signing out every device, and rebuilding what is read out of the stored mail.
 
-## Back up
+## Back up and restore
 
-Both volumes hold your mail: the database, and the original messages.
+Both volumes hold your mail: the database, and the original messages. Keep `.env` with the two
+files this writes:
 
 ```sh
-docker compose exec db pg_dump -U jodmai jodmai > jodmai.sql
-docker compose cp app:/data ./jodmai-data
+docker compose exec -T db pg_dump -U jodmai jodmai > jodmai.sql
+docker compose exec -T app tar -C /data -cf - . > jodmai-data.tar
+```
+
+To restore, with the same `.env` and empty volumes:
+
+```sh
+docker compose up -d --wait db
+docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U jodmai jodmai < jodmai.sql
+docker compose run --rm -T --no-deps app tar -C /data -xf - < jodmai-data.tar
+docker compose up -d --wait
 ```
 
 ## What it does with a mail
@@ -73,6 +86,7 @@ keeps its words but its links are switched off and listed, so you can see where 
 ## Known limits
 
 - It reads mail only: no receiving and no sending yet. One account.
+- The compose file keeps messages on a disk volume. Keeping them in S3 is not wired in or tried yet.
 - A conversation holds 200 messages; later ones start a new one.
 - A reply that names no earlier message is joined by its subject. After a large import of old mail
   such a reply can stay in a conversation of its own, and yours to somebody new may not join theirs.

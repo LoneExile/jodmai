@@ -17,8 +17,9 @@ export default defineConfig({
             'packages/*/test/**/*.complexity.test.ts',
             'packages/core/test/complexity.test.ts',
           ],
-          // Timings: after the others, with the machine to itself.
+          // Timings: after the others, one file at a time, with the machine to itself.
           sequence: { groupOrder: 1 },
+          fileParallelism: false,
           globalSetup: 'packages/server/test/global-setup.ts',
         },
       },

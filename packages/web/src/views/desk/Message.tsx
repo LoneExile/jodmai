@@ -304,15 +304,18 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
       <header className="mb-3 flex items-start gap-3">
         <Avatar name={name} warn={summary.marks.suspicious} />
         <div className="min-w-0 flex-1">
-          <p className={`font-semibold ${address ? 'break-all' : 'break-words'}`}>
-            {name}
+          {/* An address that does not fit beside the name takes its own line, whole. */}
+          <p
+            className={`flex flex-wrap items-baseline gap-x-2 font-semibold ${address ? 'break-all' : 'break-words'}`}
+          >
+            <span className="min-w-0">{name}</span>
             {beside && beside !== name && (
-              <span className="ml-2 text-small font-normal break-all text-text-muted">
+              <span className="min-w-0 text-small font-normal [overflow-wrap:anywhere] text-text-muted">
                 {beside}
               </span>
             )}
             {summary.marks.newInThread && (
-              <span className="ml-2 rounded-sm bg-warn-soft px-1 text-caption font-normal text-warn">
+              <span className="rounded-sm bg-warn-soft px-1 text-caption font-normal text-warn">
                 new in this conversation
               </span>
             )}
