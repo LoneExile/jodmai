@@ -83,7 +83,11 @@ describe('the files of mail as programs write it', () => {
           cid: 'form@bundle',
           disposition: 'inline',
         }),
-        file('text/rtf', 'notes', { name: 'notes.rtf', cid: 'notes@bundle', disposition: 'inline' }),
+        file('text/rtf', 'notes', {
+          name: 'notes.rtf',
+          cid: 'notes@bundle',
+          disposition: 'inline',
+        }),
         file('application/octet-stream', 'sheet', { name: 'sheet.ods', cid: 'sheet@bundle' }),
       ),
     );
