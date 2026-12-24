@@ -30,15 +30,22 @@ const ALERTED = 'state/alerted';
 
 export default {
   async email(message, env, ctx) {
-    // The bucket has to know the length before the first byte.
-    const raw = message.raw.pipeThrough(new FixedLengthStream(message.rawSize));
-    await env.BUCKET.put(`${PREFIX.inbound}${Date.now()}-${crypto.randomUUID()}.eml`, raw, {
-      customMetadata: {
-        from: writtenAddress(message.from),
-        to: writtenAddress(message.to),
-        v: WORKER_VERSION,
-      },
-    });
+    const key = `${PREFIX.inbound}${Date.now()}-${crypto.randomUUID()}.eml`;
+    try {
+      // The bucket has to know the length before the first byte.
+      const raw = message.raw.pipeThrough(new FixedLengthStream(message.rawSize));
+      await env.BUCKET.put(key, raw, {
+        customMetadata: {
+          from: writtenAddress(message.from),
+          to: writtenAddress(message.to),
+          v: WORKER_VERSION,
+        },
+      });
+    } catch (error) {
+      // A stream that ran past its length leaves what fitted: the app must not take that for a mail.
+      await env.BUCKET.delete(key).catch(() => {});
+      throw error;
+    }
     // The mail is safe now. Telling the app only saves it the wait for its next look.
     ctx.waitUntil(poke(env));
   },
@@ -63,7 +70,11 @@ export default {
     if (!ALERT || !ALERT_TO || !ALERT_FROM) return;
     // Keys begin with the time of arrival, so the first listed has waited longest.
     const [oldest] = (await env.BUCKET.list({ prefix: PREFIX.inbound, limit: 1 })).objects;
-    if (!oldest || scheduledTime - oldest.uploaded.getTime() < STALE_MS) return;
+    if (!oldest || scheduledTime - oldest.uploaded.getTime() < STALE_MS) {
+      // Nothing is overdue, so the next wait is a new one, to be told of at once.
+      await env.BUCKET.delete(ALERTED);
+      return;
+    }
     const last = await env.BUCKET.head(ALERTED);
     if (last && scheduledTime - last.uploaded.getTime() < QUIET_MS) return;
     const text = notice(ALERT_FROM, ALERT_TO, oldest.uploaded, new Date(scheduledTime));

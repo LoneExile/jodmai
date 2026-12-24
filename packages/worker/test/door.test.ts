@@ -48,13 +48,14 @@ function arriving({
   from = 'ann@example.com',
   to = 'me@example.org',
   size = RAW.length,
+  raw = new Response(RAW).body as ReadableStream<Uint8Array>,
 }: {
   from?: string;
   to?: string;
   size?: number;
+  raw?: ReadableStream<Uint8Array>;
 } = {}) {
   const setReject = vi.fn();
-  const raw = new Response(RAW).body as ReadableStream<Uint8Array>;
   const message = {
     from,
     to,
@@ -74,11 +75,19 @@ async function deliver(message: ForwardableEmailMessage, bindings: Env = env) {
 
 const kept = async (prefix = 'inbound/') => (await env.BUCKET.list({ prefix })).objects;
 
-/** The bucket, but for writing, which fails. */
-const unwritable = {
-  ...env,
-  BUCKET: { put: () => Promise.reject(new Error('the bucket is away')) },
-} as unknown as Env;
+/** A bucket that cannot be written to. */
+const away = () => Promise.reject(new Error('the bucket is away'));
+const unwritable = { ...env, BUCKET: { put: away, delete: away } } as unknown as Env;
+
+/** The mail arriving a few bytes at a time. */
+const PIECE = 7;
+const inPieces = () =>
+  new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let at = 0; at < RAW.length; at += PIECE) controller.enqueue(RAW.slice(at, at + PIECE));
+      controller.close();
+    },
+  });
 
 describe('arriving mail', () => {
   it('is kept byte for byte, whoever it is for, with its envelope beside it', async () => {
@@ -116,8 +125,12 @@ describe('arriving mail', () => {
     expect(setReject).not.toHaveBeenCalled();
   });
 
-  it('keeps nothing of a mail that did not come whole', async () => {
-    await expect(deliver(arriving({ size: RAW.length + 1 }).message)).rejects.toThrow();
+  // A stated size that falls between two pieces is the case that leaves a whole-looking object.
+  it.each([
+    ['ends short of', RAW.length + 1],
+    ['runs past', 3 * PIECE],
+  ])('keeps nothing of a mail that %s its stated size', async (_what, size) => {
+    await expect(deliver(arriving({ size, raw: inPieces() }).message)).rejects.toThrow();
     expect(await kept()).toEqual([]);
   });
 });
@@ -201,6 +214,17 @@ describe('the alert', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]?.[0]).toMatchObject({ from: mail.ALERT_FROM, to: mail.ALERT_TO });
     await look(bindings, 6 * 60 + 1);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('tells of a new wait at once, when the app had taken what waited before', async () => {
+    const { bindings, send } = alerting();
+    await deliver(arriving().message);
+    await look(bindings, 31);
+    await env.BUCKET.delete((await kept()).map((object) => object.key));
+    await look(bindings, 46);
+    await deliver(arriving().message);
+    await look(bindings, 90);
     expect(send).toHaveBeenCalledTimes(2);
   });
 
