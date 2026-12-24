@@ -38,6 +38,8 @@ export type ParsedMail = {
   dateText: string | null;
   text: string;
   html: string | null;
+  /** Opening the HTML as sent would hold up a page. */
+  tooComplex: boolean;
   parts: AttachmentPart[];
   listId: string | null;
   listPost: string | null;

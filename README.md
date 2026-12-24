@@ -110,7 +110,8 @@ and styles that would do the same are ignored.
   under that mail, which is marked as new.
 - A link to a conversation can stop working after older mail is imported; open it from the list.
 - Not every look-alike letter is recognised. The address always stands beside a name you do not know.
-- A very long word or address in a styled mail is not split; that mail scrolls sideways.
+- In a styled mail with very many long unbroken words, those words are not split and the mail
+  scrolls sideways.
 - Tried in Chromium only. A browser may refuse to keep the sign-in cookie on plain
   `http://localhost`; reach Jodmai over HTTPS with such a browser.
 - A mailing list that puts a sender's address into the name is shown by the name before the `@`, "via"

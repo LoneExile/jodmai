@@ -28,6 +28,8 @@ const nested = (depth: number, total: number, inner: string) =>
     Math.floor(total / depth),
     () => `${'<div>'.repeat(depth)}${inner}${'</div>'.repeat(depth)}`,
   );
+/** Nested as deep as is still shown. */
+const DEEP = 110;
 /** Selectors a browser cannot set aside early: every ancestor they name is there. */
 const deep = (rules: number) => times(rules, () => 'html > div div div i { color: red }');
 
@@ -54,7 +56,7 @@ export const HEAVY: Record<string, () => Heavy> = {
       paragraphs(),
     ),
   // Matching: the most selectors times elements that is still shown.
-  'deep-pairs': () => styled(deep(19), nested(500, MANY, '<i>x</i>')),
+  'deep-pairs': () => styled(deep(19), nested(DEEP, MANY, '<i>x</i>')),
   'wide-pairs': () =>
     styled(
       times(4_900, (i) => `*:nth-child(${i + 2}) { color: red }`),
@@ -75,7 +77,8 @@ export const HEAVY: Record<string, () => Heavy> = {
       times(4_900, (i) => `.no${i} p { color: red }`),
       `<div class="${times(250_000, (i) => `c${i} `)}"><p>x</p></div>`,
     ),
-  'long-selector': () => styled(`${'div '.repeat(40_000)}a { color: red }`, nested(500, MANY, 'x')),
+  'long-selector': () =>
+    styled(`${'div '.repeat(40_000)}a { color: red }`, nested(DEEP, MANY, 'x')),
   // Too much style.
   'many-rules': () =>
     styled(
@@ -125,24 +128,24 @@ export const HEAVY: Record<string, () => Heavy> = {
   // Layout.
   'nested-tables': () =>
     html(
-      times(60, () => {
-        const open = '<table width="100%"><tr><td>'.repeat(100);
-        return `${open}text ${thai}${'</td></tr></table>'.repeat(100)}`;
+      times(200, () => {
+        const open = '<table width="100%"><tr><td>'.repeat(28);
+        return `${open}text ${thai}${'</td></tr></table>'.repeat(28)}`;
       }),
     ),
   'nested-flex': () =>
     html(
-      times(50, () => {
-        const open = '<div style="display:flex"><span>a</span>'.repeat(280);
-        return `${open}x${'</div>'.repeat(280)}`;
+      times(120, () => {
+        const open = '<div style="display:flex"><span>a</span>'.repeat(DEEP);
+        return `${open}x${'</div>'.repeat(DEEP)}`;
       }),
     ),
   'nested-grid': () =>
     html(
-      times(50, () => {
+      times(120, () => {
         const style = 'display:grid;grid-template-columns:min-content auto';
-        const open = `<div style="${style}"><span>a</span>`.repeat(280);
-        return `${open}x${'</div>'.repeat(280)}`;
+        const open = `<div style="${style}"><span>a</span>`.repeat(DEEP);
+        return `${open}x${'</div>'.repeat(DEEP)}`;
       }),
     ),
   'wide-table': () =>
@@ -201,6 +204,51 @@ export const HEAVY: Record<string, () => Heavy> = {
     html(`<div style="writing-mode:vertical-rl;height:50px">${chars(thai, TEXT)}</div>`),
   balanced: () => html(`<div style="text-wrap:balance">${chars('word ', TEXT)}</div>`),
   'spaced-letters': () => html(`<p style="letter-spacing:1000px">${chars(thai, TEXT)}</p>`),
+  // Elements the browser makes that no tag asked for.
+  'reopened-formatting': () => {
+    const open = times(300, (i) => `<b id=${i}>`);
+    return html(`<p>${open}</p>${paragraphs(3_000)}`);
+  },
+  'end-tag-p': () => html(`a${'</p>'.repeat(495_000)}`),
+  'end-tag-br': () => html(`a${'</br>'.repeat(390_000)}`),
+  ruby: () => html('<ruby>'.repeat(250)),
+  'ruby-shallow': () => html(`${'<ruby>a<rt>b</rt>'.repeat(100)}${'</ruby>'.repeat(100)}`),
+  'ruby-styled': () => html(`${'<b style="display:ruby">a'.repeat(100)}${'</b>'.repeat(100)}`),
+  // Space that is shown as written.
+  'pre-lines': () => html(`<pre>${'\n'.repeat(1_900_000)}</pre>`),
+  'pre-lines-shown': () => html(`<pre>${'\n'.repeat(TEXT)}</pre>`),
+  'break-spaces': () =>
+    html(`<div style="white-space:break-spaces;width:1px">${' '.repeat(200_000)}x</div>`),
+  'kept-spaces': () =>
+    html(`<div style="white-space:pre-wrap;width:1px">${'a \n'.repeat(26_000)}</div>`),
+  // Selectors that ask much of each element.
+  'class-storm': () =>
+    styled(
+      times(4_900, (i) => `.no${i} p { color: red }`),
+      `<div class="${times(10_000, (i) => `c${i} `)}">${paragraphs(2_000)}</div>`,
+    ),
+  'classes-at-limit': () => {
+    const open = times(DEEP - 5, (i) => `<div class="${times(45, (j) => `c${i}x${j} `)}">`);
+    const tree = `${open}${paragraphs(2_000)}${'</div>'.repeat(DEEP - 5)}`;
+    return styled(
+      times(25, (i) => `.no${i} p { color: red }`),
+      tree,
+    );
+  },
+  'deep-child': () =>
+    styled(
+      times(340, () => 'div > body * { color: red }'),
+      nested(DEEP, MANY, '<i>x</i>'),
+    ),
+  'nth-of': () =>
+    styled(
+      times(300, (i) => `p:nth-last-child(${i + 2} of .x) { color: red }`),
+      '<p class="x">x</p>'.repeat(MANY),
+    ),
+  // As many long runs as are still broken anywhere, in a narrow column.
+  'anywhere-dots': () => narrow(`${'a.'.repeat(100)} `.repeat(24) + chars('wo rd ', 60_000)),
+  'anywhere-joined': () => narrow(`${'a\u00a0'.repeat(100)} `.repeat(24) + chars('wo rd ', 60_000)),
+  'anywhere-short': () => narrow(chars(`${'a.'.repeat(6)} `, TEXT)),
   // Text past the limits, in HTML and as a plain message.
   'huge-thai-html': () => html(`<p>${fill(thai, 4.9 * MB)}</p>`),
   'huge-mixed-html': () => html(`<p>${fill(mixed, 4.9 * MB)}</p>`),

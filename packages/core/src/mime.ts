@@ -10,7 +10,7 @@ import { pictureLookup } from './api.ts';
 import { authVerdicts } from './auth-results.ts';
 import { mergeEncodedWords } from './encoded-words.ts';
 import { htmlToText } from './html-text.ts';
-import { pictureSources } from './pictures.ts';
+import { readShown } from './shown.ts';
 import type { Addr, AttachmentPart, ParsedMail } from './types.ts';
 
 export class UnreadableMail extends Error {
@@ -322,9 +322,10 @@ async function parse(raw: Uint8Array, trusted: string | undefined): Promise<Pars
 
   const listId = header('list-id');
   const parts = await Promise.all(email.attachments.map((a, i) => part(a, i, nodeOf(a.content))));
-  const shown = pictureLookup(parts);
-  for (const source of pictureSources(html)) {
-    const found = shown(source);
+  const named = pictureLookup(parts);
+  const shown = readShown(html);
+  for (const source of shown.pictures) {
+    const found = named(source);
     if (found) found.placed = true;
   }
   return {
@@ -344,6 +345,7 @@ async function parse(raw: Uint8Array, trusted: string | undefined): Promise<Pars
         .slice(0, 100) || null,
     text: body(text).slice(0, MAX_TEXT).toWellFormed(),
     html,
+    tooComplex: shown.tooComplex,
     parts,
     listId: listId ? visible(/<([^<>]*)>/.exec(listId)?.[1] ?? listId) || null : null,
     listPost: visible(header('list-post') ?? '') || null,

@@ -4,7 +4,7 @@
  */
 import { addressKey, parseAddress } from '@jodmai/core/address';
 import { defuse } from '@jodmai/core/defuse';
-import { htmlToText, tooComplexToShow } from '@jodmai/core/html-text';
+import { htmlToText } from '@jodmai/core/html-text';
 import { unspacedBreaker } from '@jodmai/core/line-breaks';
 import { splitMbox } from '@jodmai/core/mbox';
 import { parseMail, readParts } from '@jodmai/core/mime';
@@ -16,6 +16,7 @@ import {
   nameKeys,
   senderCategory,
 } from '@jodmai/core/sender';
+import { readShown } from '@jodmai/core/shown';
 import { normalizeSubject } from '@jodmai/core/subject';
 import { adopts, answeredAmong, membersOf, newcomers, type ThreadMail } from '@jodmai/core/thread';
 import { describe, expect, it } from 'vitest';
@@ -134,13 +135,13 @@ const ENTRIES: Record<string, Entry> = {
   'the lines between boundaries': body(mixed, '--m\r\n\r\n', '\r\n--m--\r\n'),
   'a multipart that never opens': body(mixed),
   htmlToText: { build: (filler) => `a${filler}z`, run: (html: string) => htmlToText(html) },
-  tooComplexToShow: {
+  readShown: {
     build: (filler) => `a${filler}z`,
-    run: (html: string) => tooComplexToShow(html),
+    run: (html: string) => readShown(html),
   },
-  'tooComplexToShow of attributes': {
+  'readShown of attributes': {
     build: (filler) => `<p ${filler}>x</p>`,
-    run: (html: string) => tooComplexToShow(html),
+    run: (html: string) => readShown(html),
   },
   unspacedBreaker: {
     build: (filler) => `a${filler}z`,

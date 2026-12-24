@@ -34,6 +34,7 @@ const NOTHING: ParsedMail = {
   dateText: null,
   text: '',
   html: null,
+  tooComplex: false,
   parts: [],
   listId: null,
   listPost: null,

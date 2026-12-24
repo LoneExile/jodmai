@@ -224,46 +224,20 @@ class Lines {
   }
 }
 
-/**
- * What opening a body may cost the tab it is read in. A browser's time grows faster than the
- * size of what it is given (long runs of text, elements with very many attributes), so past
- * any of these a body is shown as its text. `test/e2e/weight.spec.ts` holds them to a second.
- */
-const MAX_MARKUP = 2_000_000;
-/** Elements and comments: what the page has to walk. */
-const MAX_NODES = 30_000;
-const MAX_SHOWN_TEXT = 80_000;
 const MAX_ATTRIBUTES = 100;
 const MAX_ALL_ATTRIBUTES = 150_000;
-/** A picture written into the mail weighs nothing to lay out. */
-const DATA_PAYLOAD = /data:[^"'\s>)]*/gi;
-const RUN_OF_SPACE = /[ \t\r\n\f]{2,}/g;
 
-export function tooComplexToShow(html: string): boolean {
-  let markup = html.length;
-  for (const [payload] of html.matchAll(DATA_PAYLOAD)) markup -= payload.length;
-  if (markup > MAX_MARKUP) return true;
-  const skip = skipper(html);
-  let nodes = 0;
-  let attributes = 0;
-  let text = 0;
-  for (let from = 0; ; ) {
-    const at = html.indexOf('<', from);
-    const run = html.slice(from, at < 0 ? html.length : at);
-    text += run.length;
-    for (const [space] of run.matchAll(RUN_OF_SPACE)) text -= space.length - 1;
-    if (text > MAX_SHOWN_TEXT) return true;
-    if (at < 0) return false;
-    const tag = readTag(html, at);
-    from = tag?.end ?? at + 1;
-    if (!tag) text++;
-    if (!tag || tag.closing) continue;
-    attributes += tag.attributes;
-    if (++nodes > MAX_NODES || tag.attributes > MAX_ATTRIBUTES) return true;
-    if (attributes > MAX_ALL_ATTRIBUTES) return true;
-    // Style sheets and scripts are not laid out; the reader's page budgets styles itself.
-    if (tag.name === 'style' || tag.name === 'script') from = skip(tag.name, from);
+/** Whether elements have more attributes than any mail program writes, one of them or all. */
+export function tooManyAttributes(html: string): boolean {
+  let all = 0;
+  for (let from = html.indexOf('<'); from >= 0; from = html.indexOf('<', from)) {
+    const tag = readTag(html, from);
+    from = tag?.end ?? from + 1;
+    if (!tag) continue;
+    all += tag.attributes;
+    if (tag.attributes > MAX_ATTRIBUTES || all > MAX_ALL_ATTRIBUTES) return true;
   }
+  return false;
 }
 
 /** Quoted blocks become `> ` lines. */

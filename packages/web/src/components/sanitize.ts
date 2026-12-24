@@ -7,6 +7,12 @@ import DOMPurify from 'dompurify';
 
 /** Elements that act, send, embed or move the reader, none of which a letter needs. */
 const DROPPED = [
+  // Nested, a browser takes for ever to lay them out; their words stay.
+  'rb',
+  'rp',
+  'rt',
+  'rtc',
+  'ruby',
   'applet',
   'audio',
   'base',
@@ -64,14 +70,27 @@ const SHOWN_ADDRESS =
  */
 const MOST_CSS = 200_000;
 const MOST_SELECTORS = 5_000;
-/** Selectors times elements: what matching them costs. */
-const MOST_PAIRS = 10_000_000;
+/** Selectors times what each element asks of one: itself, its ancestors and their classes. */
+const MOST_WORK = 300_000_000;
+/** Text whose every space and line the styles may keep. */
+const MOST_KEPT_TEXT = 80_000;
+/**
+ * Breaking inside words costs each line its whole run: a body affords it while the squares of
+ * its runs stay below this, and otherwise scrolls sideways where a word is too long.
+ */
+const MOST_SQUARES = 1_000_000;
+/**
+ * The runs that cost: any run without a space, and of Thai and its like, broken by dictionary,
+ * only one longer than their phrases are.
+ */
+const RUNS =
+  /[^\t\n\f\r \u200b\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]+|[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]{101,}/g;
 /** Selectors that read through attribute values. */
 const MOST_READING = 100;
 /** Longer than any honest declaration, and generated text or list marks multiply it. */
 const MOST_VALUE = 1_000;
 /** Each of these searches the elements around the one it is tried on, for every element. */
-const SEARCHES = /:has\(|\s~\s/;
+const SEARCHES = /:has\(|\s~\s|:nth-[a-z-]+\([^)]*\sof\s/;
 /** Each of these can make a browser take seconds over a page it otherwise shows at once. */
 const SLOW = new Set([
   // Breaking inside words makes a narrow page pay, line after line, for the whole run.
@@ -149,11 +168,14 @@ function links(root: Element): Cleaned['elsewhere'] {
   return [...found.values()];
 }
 
+/** What a mail's styles ask of the browser, added up as they are cleaned. */
+type Spent = { selectors: number; reading: number; blocked: number; keepsSpace: boolean };
+
 /**
  * The declarations of a style that fetch nothing. They are read from the browser's own
  * understanding of them, so that no way of spelling a word hides it.
  */
-function quiet(style: CSSStyleDeclaration, blocked: () => void): string {
+function quiet(style: CSSStyleDeclaration, spent: Spent): string {
   const kept: string[] = [];
   for (const property of style) {
     const value = style.getPropertyValue(property);
@@ -161,8 +183,13 @@ function quiet(style: CSSStyleDeclaration, blocked: () => void): string {
     if (property.startsWith('--') || !value) continue;
     // Generated text is repeated on every element a rule reaches.
     if (property === 'content' || value.length > MOST_VALUE || SLOW.has(property)) continue;
+    if (property === 'display' && value.includes('ruby')) continue;
+    if (property.startsWith('white-space')) {
+      if (value.includes('break-spaces')) continue;
+      if (/pre|preserve/.test(value)) spent.keepsSpace = true;
+    }
     if (FETCHES.test(value)) {
-      if (REMOTE_IN_CSS.test(value)) blocked();
+      if (REMOTE_IN_CSS.test(value)) spent.blocked++;
       continue;
     }
     const important = style.getPropertyPriority(property) ? ' !important' : '';
@@ -170,8 +197,6 @@ function quiet(style: CSSStyleDeclaration, blocked: () => void): string {
   }
   return kept.join(' ');
 }
-
-type Spent = { selectors: number; reading: number; blocked: () => void };
 
 /** A style sheet's rules again, without @import, @font-face and whatever else is not one of these. */
 function rules(list: CSSRuleList, spent: Spent): string {
@@ -183,7 +208,7 @@ function rules(list: CSSRuleList, spent: Spent): string {
       spent.selectors += count;
       if (/[*~]=/.test(selector)) spent.reading += count;
       const nested = rules(rule.cssRules, spent);
-      return `${selector} { ${quiet(rule.style, spent.blocked)} ${nested} }`;
+      return `${selector} { ${quiet(rule.style, spent)} ${nested} }`;
     }
     if (rule instanceof CSSMediaRule) {
       return `@media ${rule.media.mediaText} { ${rules(rule.cssRules, spent)} }`;
@@ -195,16 +220,28 @@ function rules(list: CSSRuleList, spent: Spent): string {
   }).join('\n');
 }
 
+/** What matching one selector against every element asks: each may walk all above it. */
+function weight(root: Element): number {
+  const above = new Map<Element | null, number>();
+  let total = 0;
+  // In document order, so a parent is weighed before its children.
+  for (const element of root.getElementsByTagName('*')) {
+    const carried = above.get(element.parentElement) ?? 0;
+    total += 1 + carried;
+    above.set(element, carried + 1 + element.classList.length);
+  }
+  return total;
+}
+
 /**
  * Cleans the styles and gathers every sheet into one: a browser takes many small ones far
- * longer than their sum. Says when matching them would cost too much.
+ * longer than their sum. Says when showing them would cost too much.
  */
 function styles(root: Element): { sheet: string; blocked: number; tooCostly: boolean } {
   const elements = [...root.querySelectorAll('style')];
   const length = elements.reduce((sum, element) => sum + (element.textContent?.length ?? 0), 0);
   if (length > MOST_CSS) return { sheet: '', blocked: 0, tooCostly: true };
-  let blocked = 0;
-  const spent: Spent = { selectors: 0, reading: 0, blocked: () => blocked++ };
+  const spent: Spent = { selectors: 0, reading: 0, blocked: 0, keepsSpace: false };
   const sheets = elements.map((element) => {
     const written = element.textContent ?? '';
     const type = element.getAttribute('type');
@@ -214,21 +251,26 @@ function styles(root: Element): { sheet: string; blocked: number; tooCostly: boo
     // Ignores @import, and fetches nothing: the sheet is never applied to a page.
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(written);
-    blocked += written.match(/@import/gi)?.length ?? 0;
+    spent.blocked += written.match(/@import/gi)?.length ?? 0;
     const kept = rules(sheet.cssRules, spent);
     if (!media) return kept;
     // As the browser reads it, so the attribute cannot write rules of its own.
     return `@media ${new CSSStyleSheet({ media }).media.mediaText} { ${kept} }`;
   });
   for (const element of root.querySelectorAll<HTMLElement>('[style]')) {
-    element.setAttribute('style', quiet(element.style, spent.blocked));
+    element.setAttribute('style', quiet(element.style, spent));
   }
   const tooCostly =
     spent.selectors > MOST_SELECTORS ||
     spent.reading > MOST_READING ||
-    spent.selectors * root.getElementsByTagName('*').length > MOST_PAIRS;
+    (spent.selectors > 0 && spent.selectors * weight(root) > MOST_WORK) ||
+    (spent.keepsSpace && (root.textContent?.length ?? 0) > MOST_KEPT_TEXT);
   // "<" would end the element when the page is written out again.
-  return { sheet: sheets.join('\n').replaceAll('<', '\\3c '), blocked, tooCostly };
+  return {
+    sheet: sheets.join('\n').replaceAll('<', '\\3c '),
+    blocked: spent.blocked,
+    tooCostly,
+  };
 }
 
 /** Only pictures the message carries are shown; returns how many elsewhere were not. */
@@ -249,14 +291,20 @@ function pictures(root: Element, cidUrl: (source: string) => string | null): num
   return blocked;
 }
 
-/** Long unspaced runs get their breaks, through whatever elements they run. */
-function breakRuns(body: Element): void {
+/**
+ * Long unspaced runs get their breaks, through whatever elements they run. Says whether the
+ * body can afford to have the rest of its long words broken wherever a line ends.
+ */
+function breakRuns(body: Element): boolean {
   const broken = unspacedBreaker();
   const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
     const written = broken(node.data);
     if (written !== node.data) node.data = written;
   }
+  let squares = 0;
+  for (const [run] of (body.textContent ?? '').matchAll(RUNS)) squares += run.length ** 2;
+  return squares <= MOST_SQUARES;
 }
 
 export function sanitizeMailHtml(
@@ -275,8 +323,9 @@ export function sanitizeMailHtml(
   if (tooCostly) return { html: '', tooCostly, blockedRemote: 0, elsewhere: [] };
   const other = links(root);
   const blockedRemote = pictures(root, cidUrl) + blocked;
-  const head = sheet ? `<style>${sheet}</style>` : '';
   const body = root.querySelector('body');
-  if (body) breakRuns(body);
+  // So that a long address in a narrow column does not widen the whole mail.
+  const anywhere = body && breakRuns(body) ? 'body { overflow-wrap: anywhere; }\n' : '';
+  const head = `<style>${anywhere}${sheet}</style>`;
   return { html: `${head}${body?.outerHTML ?? ''}`, tooCostly, blockedRemote, elsewhere: other };
 }

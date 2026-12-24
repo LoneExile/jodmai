@@ -1,4 +1,4 @@
-import { htmlToText, tooComplexToShow } from '@jodmai/core/html-text';
+import { htmlToText } from '@jodmai/core/html-text';
 import { describe, expect, it } from 'vitest';
 
 describe('htmlToText', () => {
@@ -17,42 +17,6 @@ describe('htmlToText', () => {
   it('does not wrap long lines', () => {
     const line = 'word '.repeat(60).trim();
     expect(htmlToText(`<p>${line}</p>`)).toBe(line);
-  });
-});
-
-describe('tooComplexToShow', () => {
-  it('lets a long newsletter through and stops what would hang a page', () => {
-    expect(tooComplexToShow('<tr><td>cell</td></tr>'.repeat(5000))).toBe(false);
-    expect(tooComplexToShow(`<img src="data:image/png;base64,${'A'.repeat(3_000_000)}">`)).toBe(
-      false,
-    );
-    expect(tooComplexToShow('<b>'.repeat(30_001))).toBe(true);
-    expect(tooComplexToShow(' '.repeat(5_000_001))).toBe(true);
-  });
-
-  it('counts the text a browser would break into lines, not style sheets or indentation', () => {
-    expect(tooComplexToShow(`<p>${'ก'.repeat(79_000)}</p>`)).toBe(false);
-    expect(tooComplexToShow(`<p>${'ก'.repeat(81_000)}</p>`)).toBe(true);
-    expect(tooComplexToShow(`<style>${'p{color:red}'.repeat(10_000)}</style><p>x</p>`)).toBe(false);
-    expect(tooComplexToShow(`<p>x</p>${'        \t\t      '.repeat(10_000)}<p>y</p>`)).toBe(false);
-  });
-
-  it('stops an element with more attributes than any mail program writes', () => {
-    const attributes = (count: number) =>
-      `<p ${Array.from({ length: count }, (_, i) => `a${i}`).join(' ')}>x</p>`;
-    expect(tooComplexToShow(attributes(100))).toBe(false);
-    expect(tooComplexToShow(attributes(101))).toBe(true);
-    // A value is not another attribute, however it is written.
-    const written = `<td ${'width="1 2 3" height=4 nowrap '.repeat(30)}>x</td>`;
-    expect(tooComplexToShow(written)).toBe(false);
-    // Nor do many elements with many between them go by.
-    expect(tooComplexToShow(attributes(90).repeat(1_000))).toBe(false);
-    expect(tooComplexToShow(attributes(90).repeat(2_000))).toBe(true);
-  });
-
-  it('counts comments among what the page has to walk', () => {
-    expect(tooComplexToShow('<!---->'.repeat(30_001))).toBe(true);
-    expect(tooComplexToShow(`<p>x</p>${'<!--[if x]>x<![endif]-->'.repeat(200)}`)).toBe(false);
   });
 });
 
