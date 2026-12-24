@@ -23,6 +23,9 @@ docker compose run --rm -v "$PWD/test/corpus/demo:/demo:ro" app sh -c 'jodmai ad
 
 Reload the page. To throw it all away: `docker compose down --volumes && rm .env`.
 
+If port 3000 is taken on your machine, add `JODMAI_PORT=3399` and `APP_URL=http://localhost:3399`
+to `.env` before starting, and open that address.
+
 ## Install
 
 1. Copy `.env.example` to `.env` and fill in `APP_KEY` and `POSTGRES_PASSWORD`; each line there says how.
