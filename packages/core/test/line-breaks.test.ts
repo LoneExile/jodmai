@@ -11,8 +11,8 @@ describe('unspacedBreaker', () => {
   });
 
   it('marks places to break in a longer run', () => {
-    // An address, letters between dots, and letters held together by no-break spaces.
-    for (const letters of ['https://example.com/a1b2', 'a.', 'a\u00a0']) {
+    // An address, and letters between dots.
+    for (const letters of ['https://example.com/a1b2', 'a.']) {
       const run = letters.repeat(5).slice(0, 10).repeat(7);
       const written = unspacedBreaker()(run);
       expect(pieces(written)).toEqual([30, 30, 10]);
@@ -23,6 +23,22 @@ describe('unspacedBreaker', () => {
   it('breaks Thai, Lao, Burmese and Khmer only in runs far longer than their phrases', () => {
     for (const letter of ['ก', 'ກ', 'က', 'ក']) {
       expect(pieces(unspacedBreaker()(letter.repeat(500)))).toEqual([200, 200, 100]);
+    }
+  });
+
+  it('breaks words held together by no-break spaces between them, never inside one', () => {
+    for (const space of ['\u00a0', '\u202f']) {
+      const text = 'Please check that the invoice we have sent you is correct.'.replaceAll(
+        ' ',
+        space,
+      );
+      const written = unspacedBreaker()(text).split(BREAK);
+      expect(written.join('')).toBe(text);
+      expect(written.length).toBeGreaterThan(1);
+      for (const [i, piece] of written.entries()) {
+        expect(piece.length).toBeLessThanOrEqual(30);
+        if (i < written.length - 1) expect(piece.endsWith(space)).toBe(true);
+      }
     }
   });
 

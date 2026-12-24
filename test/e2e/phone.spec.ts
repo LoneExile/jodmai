@@ -40,9 +40,17 @@ const faults = ([name, smallest]: readonly [string, number]) => {
     if (beyond > 1) found.push(`${where} scrolls ${beyond}px sideways`);
     const view = page.defaultView as Window;
     for (const element of page.querySelectorAll('*')) {
-      const { overflowX } = view.getComputedStyle(element);
+      const { overflowX, overflowY } = view.getComputedStyle(element);
       if (/auto|scroll/.test(overflowX) && element.scrollWidth > element.clientWidth + 1) {
         found.push(`${where} <${element.localName}> scrolls sideways`);
+      }
+      if (
+        where === 'mail' &&
+        /hidden|clip/.test(overflowY) &&
+        element.clientHeight >= 8 &&
+        element.scrollHeight > element.clientHeight + 1
+      ) {
+        found.push(`${where} <${element.localName}> cuts words off at its foot`);
       }
     }
     // Words past the edge are cut off where nothing scrolls to them.

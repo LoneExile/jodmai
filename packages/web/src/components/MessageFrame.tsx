@@ -8,6 +8,8 @@ const TALLEST = 100_000;
 const LET_GO = ['jm-fit', 'jm-wrap'];
 /** Each step lays the whole mail out again: past this many elements it stays as it is. */
 const MOST_REFITTED = 10_000;
+/** A box lower than a line of text hides on purpose, as preview lines are hidden. */
+const SHORTEST_BOX = 8;
 /** A wide mail is not drawn smaller than this; past it, it scrolls sideways. */
 const SMALLEST = 0.4;
 /** How long after it is painted a mail that has not taken the tab down is taken to be well. */
@@ -25,6 +27,15 @@ export function MessageFrame({ html, onShown }: { html: string; onShown: () => v
     const asSent = body.style.zoom;
     const refitted = document.getElementsByTagName('*').length <= MOST_REFITTED;
     const wide = () => page.scrollWidth > page.clientWidth + 1;
+    /** The boxes that hide part of what they hold; one of no height hides it all on purpose. */
+    const hidden = (box: HTMLElement) => box.scrollHeight - box.clientHeight;
+    const cropped = () =>
+      Array.from(body.querySelectorAll<HTMLElement>('*')).filter(
+        (box) =>
+          box.clientHeight >= SHORTEST_BOX &&
+          hidden(box) > 1 &&
+          /hidden|clip/.test(document.defaultView?.getComputedStyle(box).overflowY ?? ''),
+      );
     let width = 0;
     let fits = 0;
     const fit = () => {
@@ -36,10 +47,21 @@ export function MessageFrame({ html, onShown }: { html: string; onShown: () => v
       }
       // A layout wider than the screen lets go of one thing after another (see `frame.ts`);
       // if that is not enough, the whole of it is drawn smaller.
-      for (const step of LET_GO) if (refitted && wide()) page.classList.add(step);
       if (refitted && wide()) {
-        const zoom = Number(body.style.zoom) || 1;
-        body.style.zoom = String(Math.max(SMALLEST, (zoom * page.clientWidth) / page.scrollWidth));
+        const asMeant = new Map(cropped().map((box) => [box, hidden(box)]));
+        for (const step of LET_GO) if (wide()) page.classList.add(step);
+        if (wide()) {
+          const zoom = Number(body.style.zoom) || 1;
+          body.style.zoom = String(
+            Math.max(SMALLEST, (zoom * page.clientWidth) / page.scrollWidth),
+          );
+        }
+        // Narrower, a box of fixed height may have lost words it held: it grows instead.
+        for (const box of cropped()) {
+          if (hidden(box) <= (asMeant.get(box) ?? 0) + 1) continue;
+          box.style.setProperty('height', 'auto', 'important');
+          box.style.setProperty('max-height', 'none', 'important');
+        }
       }
       // Room for the bar that scrolls what is still too wide.
       const bar = wide() ? 16 : 0;

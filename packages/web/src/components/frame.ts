@@ -36,8 +36,11 @@ const BASE = `
     .jm-wrap body * { text-wrap-mode: wrap !important; }
     .jm-fit body { overflow-wrap: break-word !important; }
     /* Not \`max-width: 100%\` on everything: nested grids take Chromium down with it. */
-    .jm-fit body * { min-width: 0 !important; }
-    .jm-fit body :not(img, table) { width: auto !important; }
+    .jm-fit body, .jm-fit body * { min-width: 0 !important; }
+    .jm-fit body, .jm-fit body :not(img, table) { width: auto !important; }
+    /* Each level of a long quoted chain takes as little as still sets it apart. */
+    .jm-fit body blockquote { margin-left: 0 !important; margin-right: 0 !important;
+      padding-left: 6px !important; }
     .jm-fit body table { width: 100% !important; }
     .jm-fit body img { max-width: 100% !important; }
     .jm-fit body :is(td, th) { padding-left: 4px !important; padding-right: 4px !important; }

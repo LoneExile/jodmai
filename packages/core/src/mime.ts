@@ -297,14 +297,13 @@ async function parse(raw: Uint8Array, trusted: string | undefined): Promise<Pars
   const header = (name: string): string | undefined => values(name)[0];
 
   const html = own('html') ? body(email.html ?? '') : null;
+  const shown = readShown(html);
+  // A body too much to show is read as its words, which must then be those of the HTML: a
+  // plain part may be shorter, or only say to view the message elsewhere.
   let text =
-    html === null || (own('plain') && email.text?.trim()) ? (email.text ?? '') : htmlToText(html);
-  // A body too much to show is read as its words, which must then all be there: a plain part
-  // with only a fraction of what the HTML says ("view this in a browser") stands in for it.
-  if (html !== null && html.length > 3 * text.length + 500) {
-    const full = htmlToText(html);
-    if (full.length > 3 * text.length + 500) text = full;
-  }
+    html === null || (!shown.tooComplex && own('plain') && email.text?.trim())
+      ? (email.text ?? '')
+      : htmlToText(html) || (email.text ?? '');
   if (!text && html === null && email.attachments.length === 0) {
     text = lostBody(raw, header('content-type') ?? '');
   }
@@ -329,7 +328,6 @@ async function parse(raw: Uint8Array, trusted: string | undefined): Promise<Pars
   const listId = header('list-id');
   const parts = await Promise.all(email.attachments.map((a, i) => part(a, i, nodeOf(a.content))));
   const named = pictureLookup(parts);
-  const shown = readShown(html);
   for (const source of shown.pictures) {
     const found = named(source);
     if (found) found.placed = true;

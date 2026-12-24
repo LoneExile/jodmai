@@ -147,6 +147,11 @@ const html: Record<string, string> = {
   floats: `<div style="width:640px"><div style="float:left;width:320px">${WORDS}</div><div style="float:left;width:320px">${WORDS}</div></div><br style="clear:both">`,
   'offset-box': `<div style="position:relative;left:0;width:580px"><p>${WORDS}</p></div>`,
   'column-widths': `<table width="600"><colgroup><col width="400"><col width="200"></colgroup>${row('Plan', 'Monthly')}${row('Storage, 200 GB', '฿99')}</table>`,
+  // One line at the sender's width, which fitting turns into several.
+  'fixed-height-box': `<div style="width:600px;height:24px;overflow:hidden">${WORDS}</div>`,
+  'nbsp-sentence': `<p>${'Please check that the invoice we have sent you is correct. '.repeat(3).replaceAll(' ', '&nbsp;')}</p>`,
+  'body-min-width': styled('body{min-width:640px}', `<p>${WORDS}</p>`),
+  'deep-replies': `${'<blockquote>'.repeat(30)}<p>${WORDS}</p>${'</blockquote>'.repeat(30)}`,
   'short-note': '<p>See you at seven.</p>',
 };
 

@@ -30,8 +30,9 @@ const LETTER = `<p>${'A whole sentence of the letter. '.repeat(40)}</p><p>${LAST
 const OVER = {
   // More elements than a page is given, which the server sees.
   'over budget: elements.': `${'<b></b>'.repeat(31_000)}${LETTER}`,
-  // More style than a page is given, which only the page sees.
-  'over budget: styles.': `<style>${'p{color:red}\n'.repeat(20_000)}</style>${LETTER}`,
+  // More style than a page is given, which only the page sees: a short letter, whose words
+  // are those of the HTML and not of the plain part standing in for it.
+  'over budget: styles.': `<style>${'p{color:red}\n'.repeat(20_000)}</style><p>${LAST}</p>`,
   // Rules and functions nested so deep that the browser would crash reading them.
   'over budget: nesting.': `<style>${'a{'.repeat(60_000)}</style>${LETTER}`,
   'over budget: functions.': `<div style="width:calc${'('.repeat(60_000)}">x</div>${LETTER}`,

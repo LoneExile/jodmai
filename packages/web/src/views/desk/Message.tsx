@@ -1,4 +1,5 @@
 import { type Attachment, type MessageView, pictureLookup, type Summary } from '@jodmai/core/api';
+import { htmlToText } from '@jodmai/core/html-text';
 import { BREAK, unspacedBreaker } from '@jodmai/core/line-breaks';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileText, ImageIcon, TriangleAlert } from 'lucide-react';
@@ -328,12 +329,17 @@ function Body({
 
 /** A mail read as its words because it could not be, or must not be, built as sent. */
 function AsWords({ message, children }: { message: MessageView; children: ReactNode }) {
+  // The words of what would have been shown: a plain part may be shorter, or only stand in.
+  const words = useMemo(
+    () => (message.html === null ? '' : htmlToText(message.html)),
+    [message.html],
+  );
   return (
     <>
       <p className="mb-3 rounded-md bg-bg-subtle p-3 text-small text-text-muted">
         {children} <Original message={message} />
       </p>
-      <TextBody message={message} />
+      <TextBody message={words ? { ...message, text: words, quoteStart: null } : message} />
     </>
   );
 }
