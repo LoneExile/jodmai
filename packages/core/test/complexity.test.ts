@@ -4,7 +4,8 @@
  */
 import { addressKey, parseAddress } from '@jodmai/core/address';
 import { defuse } from '@jodmai/core/defuse';
-import { htmlToText } from '@jodmai/core/html-text';
+import { htmlToText, tooComplexToShow } from '@jodmai/core/html-text';
+import { unspacedBreaker } from '@jodmai/core/line-breaks';
 import { splitMbox } from '@jodmai/core/mbox';
 import { parseMail, readParts } from '@jodmai/core/mime';
 import { splitText, visibleText } from '@jodmai/core/quote';
@@ -133,6 +134,18 @@ const ENTRIES: Record<string, Entry> = {
   'the lines between boundaries': body(mixed, '--m\r\n\r\n', '\r\n--m--\r\n'),
   'a multipart that never opens': body(mixed),
   htmlToText: { build: (filler) => `a${filler}z`, run: (html: string) => htmlToText(html) },
+  tooComplexToShow: {
+    build: (filler) => `a${filler}z`,
+    run: (html: string) => tooComplexToShow(html),
+  },
+  'tooComplexToShow of attributes': {
+    build: (filler) => `<p ${filler}>x</p>`,
+    run: (html: string) => tooComplexToShow(html),
+  },
+  unspacedBreaker: {
+    build: (filler) => `a${filler}z`,
+    run: (text: string) => unspacedBreaker()(text),
+  },
   'htmlToText in preformatted text': {
     build: (filler) => `<pre>a${filler}z</pre>`,
     run: (html: string) => htmlToText(html),

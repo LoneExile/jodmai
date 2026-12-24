@@ -1,0 +1,22 @@
+/*
+ * The looped face for Thai mail text, for Thai letters only: without the range a browser looks
+ * for every Latin letter in it first and splits each word between two fonts, which takes
+ * seconds on a narrow page.
+ */
+@font-face {
+  font-family: "IBM Plex Sans Thai Looped";
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0E00-0E7F, U+200C-200D, U+25CC;
+  src: url("../node_modules/@fontsource/ibm-plex-sans-thai-looped/files/ibm-plex-sans-thai-looped-thai-400-normal.woff2")
+    format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Thai Looped";
+  font-weight: 700;
+  font-display: swap;
+  unicode-range: U+0E00-0E7F, U+200C-200D, U+25CC;
+  src: url("../node_modules/@fontsource/ibm-plex-sans-thai-looped/files/ibm-plex-sans-thai-looped-thai-700-normal.woff2")
+    format("woff2");
+}

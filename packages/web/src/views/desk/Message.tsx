@@ -1,4 +1,5 @@
 import { type Attachment, type MessageView, pictureLookup, type Summary } from '@jodmai/core/api';
+import { unspacedBreaker } from '@jodmai/core/line-breaks';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileText, ImageIcon, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -12,24 +13,30 @@ import { fileSize, fullTime, hasThai, shortTime } from './format.ts';
 import { Address, besideName, NotTheirs, personName } from './Sender.tsx';
 
 const WEB_ADDRESS = /(https?:\/\/[^\s<>"'()[\]]+)/g;
+/** As much text, and as many links, as a page lays out without keeping the reader waiting. */
+const MOST_TEXT = 80_000;
+const MOST_LINKS = 200;
 
 /**
  * Plain text, with its web addresses as links that tell the other side nothing. Of a mail
  * that may be a trick they are only words.
  */
 function Words({ text, off }: { text: string; off: boolean }) {
+  const broken = unspacedBreaker();
   return (
     <div
       lang={hasThai(text) ? 'th' : undefined}
-      className="font-mail text-body break-words whitespace-pre-wrap"
+      className="font-mail text-body break-words whitespace-pre-wrap [font-kerning:none]"
     >
       {text.split(WEB_ADDRESS).map((piece, i) =>
-        i % 2 && off ? (
+        i % 2 === 0 || i > 2 * MOST_LINKS ? (
+          broken(piece)
+        ) : off ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one text never move
           <span key={i} className="text-text-muted line-through">
             {piece}
           </span>
-        ) : i % 2 ? (
+        ) : (
           <a
             // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one text never move
             key={i}
@@ -40,19 +47,42 @@ function Words({ text, off }: { text: string; off: boolean }) {
           >
             {piece}
           </a>
-        ) : (
-          piece
         ),
       )}
     </div>
   );
 }
 
+function Original({ message }: { message: MessageView }) {
+  return (
+    <a
+      href={`/api/messages/${message.id}/raw`}
+      download
+      className="font-semibold text-accent underline"
+    >
+      Download the original
+    </a>
+  );
+}
+
 function TextBody({ message }: { message: MessageView }) {
   const [quoted, setQuoted] = useState(false);
-  const { text, quoteStart } = message;
+  const { quoteStart } = message;
+  const text = message.text.slice(0, MOST_TEXT);
   const off = message.marks.suspicious;
-  if (quoteStart === null || quoteStart === 0) return <Words text={text} off={off} />;
+  const rest = message.text.length > MOST_TEXT && (
+    <p className="mt-3 text-small text-text-muted">
+      Only the beginning is shown here. <Original message={message} />
+    </p>
+  );
+  if (quoteStart === null || quoteStart === 0 || quoteStart >= text.length) {
+    return (
+      <>
+        <Words text={text} off={off} />
+        {rest}
+      </>
+    );
+  }
   return (
     <>
       <Words text={text.slice(0, quoteStart).trimEnd()} off={off} />
@@ -69,6 +99,7 @@ function TextBody({ message }: { message: MessageView }) {
           <Words text={text.slice(quoteStart)} off={off} />
         </div>
       )}
+      {rest}
     </>
   );
 }
@@ -91,9 +122,15 @@ function Elsewhere({ links }: { links: Cleaned['elsewhere'] }) {
   );
 }
 
-function HtmlBody({ message, html }: { message: MessageView; html: string }) {
-  const { attachments, picturesTooLarge } = message;
-  const cleaned = useMemo(() => {
+/**
+ * The HTML made fit to be shown, or null when the message has none that is shown: cleaned once
+ * for the body and for the files beside it.
+ */
+function useCleaned(message: MessageView): Cleaned | null {
+  const { attachments, picturesTooLarge, tooComplex } = message;
+  const html = tooComplex || message.marks.attention ? null : message.html;
+  return useMemo(() => {
+    if (html === null) return null;
     const shown = pictureLookup(picturesTooLarge ? [] : attachments);
     return sanitizeMailHtml(html, {
       cidUrl: (source) => {
@@ -102,6 +139,10 @@ function HtmlBody({ message, html }: { message: MessageView; html: string }) {
       },
     });
   }, [html, attachments, picturesTooLarge]);
+}
+
+function HtmlBody({ message, cleaned }: { message: MessageView; cleaned: Cleaned }) {
+  const { picturesTooLarge } = message;
   return (
     <>
       {cleaned.blockedRemote > 0 && (
@@ -178,8 +219,7 @@ function FileCards({ files }: { files: Attachment[] }) {
  * Every file of the message. The pictures the body shows are folded away at the end; the rest
  * are what a list row counts.
  */
-function Files({ message }: { message: MessageView }) {
-  const bodyShown = message.html !== null && !message.tooComplex && !message.marks.attention;
+function Files({ message, bodyShown }: { message: MessageView; bodyShown: boolean }) {
   const apart = (a: Attachment) => a.inBody && bodyShown && !message.picturesTooLarge;
   const files = message.attachments.filter((a) => !apart(a));
   const pictures = message.attachments.filter(apart);
@@ -231,24 +271,43 @@ function Warnings({ message }: { message: MessageView }) {
   );
 }
 
-function Body({ message }: { message: MessageView }) {
-  const raw = `/api/messages/${message.id}/raw`;
-  if (message.marks.attention || message.tooComplex) {
+/** A body that would hold up the page is read as its words. */
+function AsText({ message }: { message: MessageView }) {
+  return (
+    <>
+      <p className="mb-3 rounded-md bg-bg-subtle p-3 text-small text-text-muted">
+        This message is too complex to show as it was sent, so here are its words.{' '}
+        <Original message={message} />
+      </p>
+      <TextBody message={message} />
+    </>
+  );
+}
+
+function Body({ message, cleaned }: { message: MessageView; cleaned: Cleaned | null }) {
+  if (message.marks.attention) {
     return (
       <p className="rounded-md bg-bg-subtle p-4">
-        {message.tooComplex
-          ? 'This message is too complex to show.'
-          : 'This message could not be taken in completely. It will be tried again.'}{' '}
-        <a href={raw} download className="font-semibold text-accent underline">
-          Download the original
-        </a>
+        This message could not be taken in completely. It will be tried again.{' '}
+        <Original message={message} />
       </p>
     );
   }
-  return message.html === null ? (
-    <TextBody message={message} />
+  if (message.tooComplex || cleaned?.tooCostly) return <AsText message={message} />;
+  return cleaned ? (
+    <HtmlBody message={message} cleaned={cleaned} />
   ) : (
-    <HtmlBody message={message} html={message.html} />
+    <TextBody message={message} />
+  );
+}
+
+function Content({ message }: { message: MessageView }) {
+  const cleaned = useCleaned(message);
+  return (
+    <>
+      <Body message={message} cleaned={cleaned} />
+      <Files message={message} bodyShown={cleaned !== null && !cleaned.tooCostly} />
+    </>
   );
 }
 
@@ -342,8 +401,7 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
         <>
           <Warnings message={message.data} />
           <LinksOff linksOff={message.data.linksOff} />
-          <Body message={message.data} />
-          <Files message={message.data} />
+          <Content message={message.data} />
         </>
       )}
     </article>

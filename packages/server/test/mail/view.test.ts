@@ -413,7 +413,7 @@ describe('how much at once', () => {
     // Long, and a name that shows another address: its links are taken out, its pictures not.
     const trick = pictures(2, 10)
       .replace('Sam <sam@somewhere.example>', '"help@bank.example" <sam@somewhere.example>')
-      .replace('<p>Look', `<p>${'words '.repeat(100_000)}`)
+      .replace('<p>Look', `<p>${'words '.repeat(12_000)}`)
       .replace('pictures 2', 'pictures, long');
     for (const [subject, mail, all, others] of [
       ['pictures 3', pictures(3, 10), 3, 0],

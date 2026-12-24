@@ -2,6 +2,7 @@
  * Makes a sender's HTML fit to be shown: the first wall, complete without the frame's
  * policy. Nothing that acts, loads or connects is left in it.
  */
+import { unspacedBreaker } from '@jodmai/core/line-breaks';
 import DOMPurify from 'dompurify';
 
 /** Elements that act, send, embed or move the reader, none of which a letter needs. */
@@ -57,8 +58,47 @@ const LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
 const SHOWN_ADDRESS =
   /^(?:https?:\/\/)?((?:[\p{L}\p{N}-]{1,63}\.){1,10}\p{L}{2,24})(?:[/?#:]\S*)?$/u;
 
+/**
+ * What the browser may be asked to match against a mail's elements. Past any of these the tab
+ * would hang or wait, and the body is shown as text; `test/e2e/weight.spec.ts` holds them.
+ */
+const MOST_CSS = 200_000;
+const MOST_SELECTORS = 5_000;
+/** Selectors times elements: what matching them costs. */
+const MOST_PAIRS = 10_000_000;
+/** Selectors that read through attribute values. */
+const MOST_READING = 100;
+/** Longer than any honest declaration, and generated text or list marks multiply it. */
+const MOST_VALUE = 1_000;
+/** Each of these searches the elements around the one it is tried on, for every element. */
+const SEARCHES = /:has\(|\s~\s/;
+/** Each of these can make a browser take seconds over a page it otherwise shows at once. */
+const SLOW = new Set([
+  // Breaking inside words makes a narrow page pay, line after line, for the whole run.
+  '-webkit-hyphens',
+  '-webkit-line-break',
+  'hyphens',
+  'line-break',
+  'overflow-wrap',
+  'word-break',
+  'word-wrap',
+  // Columns, layers and pictures of the page, worked out element by element.
+  'backdrop-filter',
+  'column-count',
+  'column-width',
+  'filter',
+  'perspective',
+  'rotate',
+  'scale',
+  'transform',
+  'translate',
+  'will-change',
+]);
+
 export type Cleaned = {
+  /** The sheets and the body; empty when the mail asks too much of the browser. */
   html: string;
+  tooCostly: boolean;
   blockedRemote: number;
   /** Links whose words name another host than they go to; the app says so itself. */
   elsewhere: { shown: string; real: string }[];
@@ -119,6 +159,8 @@ function quiet(style: CSSStyleDeclaration, blocked: () => void): string {
     const value = style.getPropertyValue(property);
     // A custom property is kept as written, escapes and all: none is allowed.
     if (property.startsWith('--') || !value) continue;
+    // Generated text is repeated on every element a rule reaches.
+    if (property === 'content' || value.length > MOST_VALUE || SLOW.has(property)) continue;
     if (FETCHES.test(value)) {
       if (REMOTE_IN_CSS.test(value)) blocked();
       continue;
@@ -129,40 +171,64 @@ function quiet(style: CSSStyleDeclaration, blocked: () => void): string {
   return kept.join(' ');
 }
 
+type Spent = { selectors: number; reading: number; blocked: () => void };
+
 /** A style sheet's rules again, without @import, @font-face and whatever else is not one of these. */
-function rules(list: CSSRuleList, blocked: () => void): string {
+function rules(list: CSSRuleList, spent: Spent): string {
   return Array.from(list, (rule) => {
     if (rule instanceof CSSStyleRule) {
-      const nested = rules(rule.cssRules, blocked);
-      return `${rule.selectorText} { ${quiet(rule.style, blocked)} ${nested} }`;
+      const selector = rule.selectorText;
+      if (SEARCHES.test(selector)) return '';
+      const count = selector.split(',').length;
+      spent.selectors += count;
+      if (/[*~]=/.test(selector)) spent.reading += count;
+      const nested = rules(rule.cssRules, spent);
+      return `${selector} { ${quiet(rule.style, spent.blocked)} ${nested} }`;
     }
     if (rule instanceof CSSMediaRule) {
-      return `@media ${rule.media.mediaText} { ${rules(rule.cssRules, blocked)} }`;
+      return `@media ${rule.media.mediaText} { ${rules(rule.cssRules, spent)} }`;
     }
     if (rule instanceof CSSSupportsRule && !FETCHES.test(rule.conditionText)) {
-      return `@supports ${rule.conditionText} { ${rules(rule.cssRules, blocked)} }`;
+      return `@supports ${rule.conditionText} { ${rules(rule.cssRules, spent)} }`;
     }
     return '';
   }).join('\n');
 }
 
-function styles(root: Element): number {
-  let count = 0;
-  const blocked = () => {
-    count++;
-  };
-  for (const element of root.querySelectorAll('style')) {
-    const sheet = new CSSStyleSheet();
+/**
+ * Cleans the styles and gathers every sheet into one: a browser takes many small ones far
+ * longer than their sum. Says when matching them would cost too much.
+ */
+function styles(root: Element): { sheet: string; blocked: number; tooCostly: boolean } {
+  const elements = [...root.querySelectorAll('style')];
+  const length = elements.reduce((sum, element) => sum + (element.textContent?.length ?? 0), 0);
+  if (length > MOST_CSS) return { sheet: '', blocked: 0, tooCostly: true };
+  let blocked = 0;
+  const spent: Spent = { selectors: 0, reading: 0, blocked: () => blocked++ };
+  const sheets = elements.map((element) => {
+    const written = element.textContent ?? '';
+    const type = element.getAttribute('type');
+    const media = element.getAttribute('media');
+    element.remove();
+    if (type && type.toLowerCase() !== 'text/css') return '';
     // Ignores @import, and fetches nothing: the sheet is never applied to a page.
-    sheet.replaceSync(element.textContent ?? '');
-    count += element.textContent?.match(/@import/gi)?.length ?? 0;
-    // "<" would end the element when the page is written out again.
-    element.textContent = rules(sheet.cssRules, blocked).replaceAll('<', '\\3c ');
-  }
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(written);
+    blocked += written.match(/@import/gi)?.length ?? 0;
+    const kept = rules(sheet.cssRules, spent);
+    if (!media) return kept;
+    // As the browser reads it, so the attribute cannot write rules of its own.
+    return `@media ${new CSSStyleSheet({ media }).media.mediaText} { ${kept} }`;
+  });
   for (const element of root.querySelectorAll<HTMLElement>('[style]')) {
-    element.setAttribute('style', quiet(element.style, blocked));
+    element.setAttribute('style', quiet(element.style, spent.blocked));
   }
-  return count;
+  const tooCostly =
+    spent.selectors > MOST_SELECTORS ||
+    spent.reading > MOST_READING ||
+    spent.selectors * root.getElementsByTagName('*').length > MOST_PAIRS;
+  // "<" would end the element when the page is written out again.
+  return { sheet: sheets.join('\n').replaceAll('<', '\\3c '), blocked, tooCostly };
 }
 
 /** Only pictures the message carries are shown; returns how many elsewhere were not. */
@@ -183,6 +249,16 @@ function pictures(root: Element, cidUrl: (source: string) => string | null): num
   return blocked;
 }
 
+/** Long unspaced runs get their breaks, through whatever elements they run. */
+function breakRuns(body: Element): void {
+  const broken = unspacedBreaker();
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    const written = broken(node.data);
+    if (written !== node.data) node.data = written;
+  }
+}
+
 export function sanitizeMailHtml(
   html: string,
   { cidUrl }: { cidUrl: (source: string) => string | null },
@@ -195,9 +271,12 @@ export function sanitizeMailHtml(
     FORBID_ATTR: DROPPED_ATTRIBUTES,
     ALLOW_DATA_ATTR: false,
   }) as HTMLElement;
+  const { sheet, blocked, tooCostly } = styles(root);
+  if (tooCostly) return { html: '', tooCostly, blockedRemote: 0, elsewhere: [] };
   const other = links(root);
-  const blockedRemote = pictures(root, cidUrl) + styles(root);
-  const sheets = [...root.querySelectorAll('head style')].map((style) => style.outerHTML);
+  const blockedRemote = pictures(root, cidUrl) + blocked;
+  const head = sheet ? `<style>${sheet}</style>` : '';
   const body = root.querySelector('body');
-  return { html: `${sheets.join('')}${body?.outerHTML ?? ''}`, blockedRemote, elsewhere: other };
+  if (body) breakRuns(body);
+  return { html: `${head}${body?.outerHTML ?? ''}`, tooCostly, blockedRemote, elsewhere: other };
 }

@@ -517,8 +517,8 @@ describe('what the review found', () => {
     const parts = Array.from({ length: 1900 }, (_, i) =>
       part(['Content-Type: image/png', `Content-ID: <p${i}@x.example>`], 'x'),
     ).join('\n');
-    // Megabytes of body, and still one that would be shown.
-    const html = `<img src="cid:p7%40x.example"><p>${'filler '.repeat(700_000)}</p>`;
+    // Megabytes of markup, and still a body that would be shown.
+    const html = `<img src="cid:p7%40x.example"><p title="${'filler '.repeat(270_000)}">x</p>`;
     const raw = text(
       `Content-Type: multipart/related; boundary="m"\n\n--m\nContent-Type: text/html\n\n${html}\n${parts}\n--m--\n`,
     );

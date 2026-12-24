@@ -67,7 +67,7 @@ const BLOCKS = new Set([
 const TAG_NAME = /\/?([a-z][^\s/>]*)/iy;
 const SPACE = /\s/;
 
-type Tag = { name: string; closing: boolean; end: number };
+type Tag = { name: string; closing: boolean; end: number; attributes: number };
 
 /** The tag, comment or declaration starting at `<`, or null when it is only a `<`. */
 function readTag(html: string, at: number): Tag | null {
@@ -75,24 +75,42 @@ function readTag(html: string, at: number): Tag | null {
   if (next === '!' || next === '?') {
     const marker = html.startsWith('<!--', at) ? '-->' : '>';
     const close = html.indexOf(marker, at + 2);
-    return { name: '', closing: false, end: close < 0 ? html.length : close + marker.length };
+    const end = close < 0 ? html.length : close + marker.length;
+    return { name: '', closing: false, end, attributes: 0 };
   }
   TAG_NAME.lastIndex = at + 1;
   const found = TAG_NAME.exec(html);
   if (!found) return null;
-  const tag = { name: (found[1] as string).toLowerCase(), closing: next === '/' };
+  const name = (found[1] as string).toLowerCase();
+  const tag = { name, closing: next === '/', attributes: 0, end: html.length };
   // Attributes: only a quoted value may hold `>`.
   let i = TAG_NAME.lastIndex;
+  let apart = true;
   while (i < html.length) {
-    if (html[i] === '>') return { ...tag, end: i + 1 };
-    if (html[i++] !== '=') continue;
-    while (SPACE.test(html[i] ?? '')) i++;
-    const quote = html[i];
-    if (quote !== '"' && quote !== "'") continue;
-    const close = html.indexOf(quote, i + 1);
-    i = close < 0 ? html.length : close + 1;
+    const char = html[i] as string;
+    if (char === '>') {
+      tag.end = i + 1;
+      break;
+    }
+    if (char === '=') {
+      i++;
+      while (SPACE.test(html[i] ?? '')) i++;
+      const quote = html[i];
+      if (quote === '"' || quote === "'") {
+        const close = html.indexOf(quote, i + 1);
+        i = close < 0 ? html.length : close + 1;
+      } else {
+        while (i < html.length && html[i] !== '>' && !SPACE.test(html[i] as string)) i++;
+      }
+      apart = true;
+      continue;
+    }
+    const separator = char === '/' || SPACE.test(char);
+    if (apart && !separator) tag.attributes++;
+    apart = separator;
+    i++;
   }
-  return { ...tag, end: html.length };
+  return tag;
 }
 
 /**
@@ -206,17 +224,46 @@ class Lines {
   }
 }
 
-/** More than a browser lays out quickly: such a body is not rendered. */
-const MAX_SHOWN = 5_000_000;
-const MAX_ELEMENTS = 30_000;
+/**
+ * What opening a body may cost the tab it is read in. A browser's time grows faster than the
+ * size of what it is given (long runs of text, elements with very many attributes), so past
+ * any of these a body is shown as its text. `test/e2e/weight.spec.ts` holds them to a second.
+ */
+const MAX_MARKUP = 2_000_000;
+/** Elements and comments: what the page has to walk. */
+const MAX_NODES = 30_000;
+const MAX_SHOWN_TEXT = 80_000;
+const MAX_ATTRIBUTES = 100;
+const MAX_ALL_ATTRIBUTES = 150_000;
+/** A picture written into the mail weighs nothing to lay out. */
+const DATA_PAYLOAD = /data:[^"'\s>)]*/gi;
+const RUN_OF_SPACE = /[ \t\r\n\f]{2,}/g;
 
 export function tooComplexToShow(html: string): boolean {
-  if (html.length > MAX_SHOWN) return true;
-  const opening = /<[a-z]/gi;
-  for (let elements = 0; opening.test(html); ) {
-    if (++elements > MAX_ELEMENTS) return true;
+  let markup = html.length;
+  for (const [payload] of html.matchAll(DATA_PAYLOAD)) markup -= payload.length;
+  if (markup > MAX_MARKUP) return true;
+  const skip = skipper(html);
+  let nodes = 0;
+  let attributes = 0;
+  let text = 0;
+  for (let from = 0; ; ) {
+    const at = html.indexOf('<', from);
+    const run = html.slice(from, at < 0 ? html.length : at);
+    text += run.length;
+    for (const [space] of run.matchAll(RUN_OF_SPACE)) text -= space.length - 1;
+    if (text > MAX_SHOWN_TEXT) return true;
+    if (at < 0) return false;
+    const tag = readTag(html, at);
+    from = tag?.end ?? at + 1;
+    if (!tag) text++;
+    if (!tag || tag.closing) continue;
+    attributes += tag.attributes;
+    if (++nodes > MAX_NODES || tag.attributes > MAX_ATTRIBUTES) return true;
+    if (attributes > MAX_ALL_ATTRIBUTES) return true;
+    // Style sheets and scripts are not laid out; the reader's page budgets styles itself.
+    if (tag.name === 'style' || tag.name === 'script') from = skip(tag.name, from);
   }
-  return false;
 }
 
 /** Quoted blocks become `> ` lines. */
