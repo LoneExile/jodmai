@@ -48,6 +48,14 @@ const VECTORS: Record<string, string> = {
   'css-content': '<style>.i::before { content: url(U) }</style><p class="i">x</p>',
   'css-mask': '<p style="mask-image: url(U); -webkit-mask-image: url(U)">x</p>',
   'css-inline': '<p style="background: url(&quot;U&quot;)">x</p>',
+  // Values the browser keeps as written until it uses them, with the words that fetch spelled
+  // so that they are not seen.
+  'css-env': '<style>.j { background: env(nothing, \\75rl(U)) }</style><p class="j">x</p>',
+  'css-if': '<style>.k { background-image: if(else: \\75rl(U)) }</style><p class="k">x</p>',
+  'css-var-escaped': '<style>.l { background: v\\61r(--no, \\75rl(U)) }</style><p class="l">x</p>',
+  'css-env-set': '<p style="background-image: env(no, image\\2d set(&quot;U&quot; 1x))">x</p>',
+  'css-env-inline': '<p style="height: 9px; background: e\\6ev(no, u\\72l(U))">x</p>',
+  'css-attr': '<p data-u="U" style="background-image: im\\61ge-set(attr(data-u) 1x)">x</p>',
 };
 const NAMES = Object.keys(VECTORS);
 const written = (name: string) => VECTORS[name]?.replaceAll('U', at(name)) ?? '';

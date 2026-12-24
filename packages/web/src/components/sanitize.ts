@@ -45,8 +45,11 @@ const DROPPED_ATTRIBUTES = [
 ];
 
 const REMOTE = /^\s*(https?:)?\/\//i;
-/** A style value that fetches something, or whose fetching cannot be seen. */
-const FETCHES = /url\(|image-set\(|image\(|cross-fade\(|var\(/i;
+/**
+ * A style value that fetches something, or whose fetching cannot be seen: what the browser only
+ * works out when it uses the value it keeps as written, and escapes spell any word.
+ */
+const FETCHES = /url\(|image-set\(|image\(|cross-fade\(|var\(|env\(|if\(|attr\(|\\/i;
 const REMOTE_IN_CSS = /(https?:)?\/\//i;
 const PICTURE_DATA = /^\s*data:image\/(png|jpe?g|gif|webp|avif|bmp)[;,]/i;
 const LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
