@@ -4,7 +4,7 @@
  * from a number, so that whichever one breaks this can be kept.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Fixture, threadStore } from './thread-store.ts';
+import { dice, type Fixture, threadStore } from './thread-store.ts';
 
 const [me, ann, bo, x, y] = ['me', 'ann', 'bo', 'x', 'y'].map((name) => `${name}@example.com`) as [
   string,
@@ -29,23 +29,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await store.close();
 });
-
-/** Numbers from a seed (mulberry32). */
-function dice(seed: number) {
-  let state = seed;
-  const next = () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  const below = (n: number) => Math.floor(next() * n);
-  return {
-    below,
-    pick: <T>(list: T[]) => list[below(list.length)] as T,
-    some: <T>(list: T[]) => list.filter(() => next() < 0.45),
-  };
-}
 
 /**
  * Some other order of indexing. A reply written here is never indexed before the mail it
