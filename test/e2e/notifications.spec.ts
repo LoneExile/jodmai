@@ -72,13 +72,24 @@ test('the app can be installed, and its worker shows what is pushed', async ({ p
       const registration = await navigator.serviceWorker.ready;
       return (await registration.getNotifications()).map(({ title, body }) => [title, body]).sort();
     });
-  await push(JSON.stringify({ title: 'Bo', body: 'Lunch', tag: 'a', url: '/inbox/a' }));
-  // A push always shows something, whatever it carried.
-  await push('not json');
-  await expect.poll(shown).toEqual([
-    ['Bo', 'Lunch'],
-    ['New mail', ''],
-  ]);
+  // Chrome loses a notification whose list is read before it is on the screen, so the list is
+  // left alone for a moment, and for longer when that was not enough.
+  let pause = 1_000;
+  await expect(async () => {
+    await page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      for (const one of await registration.getNotifications()) one.close();
+    });
+    await push(JSON.stringify({ title: 'Bo', body: 'Lunch', tag: 'a', url: '/inbox/a' }));
+    // A push always shows something, whatever it carried.
+    await push('not json');
+    await page.waitForTimeout(pause);
+    pause *= 2;
+    expect(await shown()).toEqual([
+      ['Bo', 'Lunch'],
+      ['New mail', ''],
+    ]);
+  }).toPass({ timeout: 20_000 });
 
   // Signing out takes what was shown off the screen.
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
