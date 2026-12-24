@@ -1,0 +1,22 @@
+Received: by mx.example; Wed, 23 Dec 2026 20:10:00 +0700
+From: "Somchai, Unit 4" <somchai@example.com>
+To: Arin <arin@arin.example>
+Subject: Re: Notes from the building meeting: water pump
+Message-ID: <demo10@example.com>
+Date: Wed, 23 Dec 2026 20:10:00 +0700
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=x
+
+--x
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Thank you all for coming last night.
+
+--x
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="minutes.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSBtYWRlIHVwIGZvciBhIGRlbW9uc3RyYXRpb24K
+--x--

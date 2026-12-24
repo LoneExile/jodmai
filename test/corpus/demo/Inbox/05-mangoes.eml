@@ -1,0 +1,32 @@
+Received: by mx.example; Thu, 24 Dec 2026 08:10:00 +0700
+From: =?utf-8?B?4Lie4LmI4Lit?= <dad@example.com>
+To: Arin <arin@arin.example>
+Subject: =?utf-8?B?4Lij4Li54Lib4LiI4Liy4LiB4Liq4Lin4LiZ4Lir4Lil4Lix4LiH4Lia4LmJ4Liy4LiZIOC4leC5ieC4meC4oeC4sOC4oeC5iOC4p+C4h+C4reC4reC4geC4lOC4reC4geC5geC4peC5ieC4pw==?=
+Message-ID: <demo5@example.com>
+Date: Thu, 24 Dec 2026 08:10:00 +0700
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=x
+
+--x
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+ลองดูต้นมะม่วงสิ ปีนี้ออกดอกเร็ว กลับบ้านเมื่อไหร่บอกด้วยนะ พ่อจะเก็บมะม่วงไว้ให้
+
+ที่บ้านอากาศเย็นสบาย น้องหมาก็สบายดี ฝากสวัสดีเพื่อนๆ ด้วย
+
+ด้วยรักจากพ่อ
+
+--x
+Content-Type: image/png
+Content-Disposition: attachment; filename="IMG_0412.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAL0lEQVR4nGNgGAWjYBSMglEwCkbBKBgFo2AUjIJRMApGwSgYBaNgFIyCUTAKRsEAAAgwAAGmL5VTAAAAAElFTkSuQmCC
+--x
+Content-Type: image/png
+Content-Disposition: attachment; filename="IMG_0413.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAL0lEQVR4nGNgGAWjYBSMglEwCkbBKBgFo2AUjIJRMApGwSgYBaNgFIyCUTAKRsEAAAgwAAGmL5VTAAAAAElFTkSuQmCC
+--x--

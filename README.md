@@ -1,5 +1,97 @@
 # Jodmai
 
-Copyright 2026 LoneExile. Licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE)
-and [NOTICE](NOTICE). A running server shows the licences of what it is built from at
-`/third-party.txt`.
+A mail app you host yourself, for your own mail. This first release reads: import the mail you
+have and read it on a computer or a phone, in Thai as well as English. Receiving and sending, through
+Cloudflare and later AWS SES, come next.
+
+You need Docker with Compose, and a browser that supports passkeys.
+
+## Try it with made-up mail
+
+In a clone of this repository:
+
+```sh
+code=$(openssl rand -hex 6); printf 'APP_KEY=%s\nPOSTGRES_PASSWORD=%s\nSETUP_CODE=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" "$code" > .env; echo "setup code: $code"
+docker compose up -d --build --wait
+```
+
+Open <http://localhost:3000>, enter the setup code and make a passkey. Then:
+
+```sh
+docker compose run --rm -v "$PWD/test/corpus/demo:/demo:ro" app sh -c 'jodmai address add arin@arin.example && jodmai import /demo'
+```
+
+Reload the page. To throw it all away: `docker compose down --volumes && rm .env`.
+
+## Install
+
+1. Copy `.env.example` to `.env` and fill in `APP_KEY` and `POSTGRES_PASSWORD`; each line there says how.
+2. `docker compose up -d --build --wait`
+3. Open <http://localhost:3000>. The setup code is in `docker compose logs app`, unless you set
+   `SETUP_CODE`. Enter it, give your name and make a passkey.
+
+Jodmai listens on this machine only. To reach it from elsewhere, put your own HTTPS proxy or tunnel
+in front and set `APP_URL` to the address you then open: passkeys work on `localhost` or HTTPS alone.
+Behind a proxy, set `TRUSTED_PROXY` and `TRUSTED_PROXY_HEADER` too (see `.env.example`).
+
+## Your mail
+
+Tell Jodmai which addresses are yours, then import `.eml` files and mbox files:
+
+```sh
+docker compose exec app jodmai address add you@example.org
+docker compose exec app jodmai address add old@example.com --external
+docker compose run --rm -v /path/to/your/mail:/mail:ro app jodmai import /mail
+```
+
+`--external` is for an address whose mail you only import. Folders keep their names as labels, and a
+folder called Sent holds mail you wrote. Importing is safe to repeat and to resume: nothing is taken
+twice. At the end it says what became of every message it found. Files and folders whose names start
+with a dot are left out.
+
+`docker compose exec app jodmai` lists the other commands: a one-time link if you lose your passkey,
+signing out every device, and rebuilding what is read out of the stored mail.
+
+## Back up
+
+Both volumes hold your mail: the database, and the original messages.
+
+```sh
+docker compose exec db pg_dump -U jodmai jodmai > jodmai.sql
+docker compose cp app:/data ./jodmai-data
+```
+
+## What it does with a mail
+
+The original is stored before anything reads it, and every attached file can be downloaded. Pictures
+from elsewhere are not loaded, so a sender cannot see you reading. A mail that looks like a trick
+keeps its words but its links are switched off and listed, so you can see where they led.
+
+## Known limits
+
+- It reads mail only: no receiving and no sending yet. One account.
+- A conversation holds 200 messages; later ones start a new one.
+- A reply that names no earlier message is joined by its subject. After a large import of old mail
+  such a reply can stay in a conversation of its own, and yours to somebody new may not join theirs.
+- Where a mail you never received is cited, a stranger's mail can claim to be it. Replies then hang
+  under that mail, which is marked as new.
+- A link to a conversation can stop working after older mail is imported; open it from the list.
+- Not every look-alike letter is recognised. The address always stands beside a name you do not know.
+- A mailing list that puts a sender's address into the name is shown by the name before the `@`, "via"
+  the list, when the list identifies itself and passes the sender check. Anyone can run such a list;
+  its own address stands beside the name.
+- A damaged stored message is reported; importing it again does not repair it. A server killed while
+  storing can leave a `.tmp` file in the data folder, which is safe to delete.
+- `/healthz` tells whoever can reach it the version and how many messages wait to be read.
+- The container image is built on Alpine Linux, whose tools keep their own licences, GPL-2.0 among them.
+
+## Development
+
+Node 26.13 or newer and pnpm. `pnpm install`, then `pnpm check` for lint, types and licences,
+`pnpm test` (it starts PostgreSQL in Docker, and the growth and load tests take a while), and
+`pnpm e2e` for the browser tests (`pnpm exec playwright install chromium` once).
+
+## Licence
+
+Copyright 2026 LoneExile. Licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE) and
+[NOTICE](NOTICE). A running server shows the licences of what it is built from at `/third-party.txt`.
