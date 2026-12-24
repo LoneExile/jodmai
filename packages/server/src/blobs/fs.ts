@@ -22,16 +22,27 @@ export function fsBlobStore(directory: string): BlobStore {
       })
     )?.size;
 
+  /** A file's name is held by its directory, and a new directory's by its own parent. */
+  const syncNames = async (parent: string) => {
+    await syncDirectory(parent);
+    await syncDirectory(dirname(parent));
+    await syncDirectory(directory);
+  };
+
   return {
     async put(bytes) {
       const sha256 = hashOf(bytes);
       const target = file(sha256);
       const result = { sha256, size: bytes.length };
-      // A size that differs means an earlier copy was damaged: write it again.
-      if ((await size(target)) === bytes.length) return result;
-
       const parent = dirname(target);
-      const created = await mkdir(parent, { recursive: true });
+      // A size that differs means an earlier copy was damaged: write it again.
+      if ((await size(target)) === bytes.length) {
+        // Whoever wrote it may have died before its name was on the disk.
+        await syncNames(parent);
+        return result;
+      }
+
+      await mkdir(parent, { recursive: true });
       // Write beside, flush, then rename: the name only ever holds whole files.
       const temporary = `${target}.${randomUUID()}.tmp`;
       try {
@@ -47,12 +58,7 @@ export function fsBlobStore(directory: string): BlobStore {
         await rm(temporary, { force: true });
         throw error;
       }
-      await syncDirectory(parent);
-      // New directories are names too, held by their own parents.
-      if (created) {
-        await syncDirectory(dirname(parent));
-        await syncDirectory(directory);
-      }
+      await syncNames(parent);
       return result;
     },
     async get(sha256) {

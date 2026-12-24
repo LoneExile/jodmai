@@ -35,7 +35,9 @@ to `.env` before starting, and open that address.
 
 Jodmai listens on this machine only. To reach it from elsewhere, put your own HTTPS proxy or tunnel
 in front and set `APP_URL` to the address you then open: passkeys work on `localhost` or HTTPS alone.
-Behind a proxy, set `TRUSTED_PROXY` and `TRUSTED_PROXY_HEADER` too (see `.env.example`).
+Behind a proxy, set `TRUSTED_PROXY` and `TRUSTED_PROXY_HEADER` too. A proxy on the same machine
+does not arrive from `127.0.0.1` but from the compose network's gateway: `.env.example` has the
+command that names it.
 
 ## Your mail
 
@@ -77,11 +79,25 @@ docker compose run --rm -T --no-deps app tar -C /data -xf - < jodmai-data.tar
 docker compose up -d --wait
 ```
 
+## Update
+
+Back up first (above), then:
+
+```sh
+git pull
+docker compose up -d --build --wait
+```
+
+The database is brought up to date when the app starts.
+
 ## What it does with a mail
 
 The original is stored before anything reads it, and every attached file can be downloaded. Pictures
 from elsewhere are not loaded, so a sender cannot see you reading. A mail that looks like a trick
 keeps its words but its links are switched off and listed, so you can see where they led.
+
+A mail that would hold up the page, being very long or very elaborately built, is shown as its text,
+and styles that would do the same are ignored.
 
 ## Known limits
 
@@ -94,6 +110,9 @@ keeps its words but its links are switched off and listed, so you can see where 
   under that mail, which is marked as new.
 - A link to a conversation can stop working after older mail is imported; open it from the list.
 - Not every look-alike letter is recognised. The address always stands beside a name you do not know.
+- A very long word or address in a styled mail is not split; that mail scrolls sideways.
+- Tried in Chromium only. A browser may refuse to keep the sign-in cookie on plain
+  `http://localhost`; reach Jodmai over HTTPS with such a browser.
 - A mailing list that puts a sender's address into the name is shown by the name before the `@`, "via"
   the list, when the list identifies itself and passes the sender check. Anyone can run such a list;
   its own address stands beside the name.
@@ -101,6 +120,11 @@ keeps its words but its links are switched off and listed, so you can see where 
   storing can leave a `.tmp` file in the data folder, which is safe to delete.
 - `/healthz` tells whoever can reach it the version and how many messages wait to be read.
 - The container image is built on Alpine Linux, whose tools keep their own licences, GPL-2.0 among them.
+
+## Security
+
+Please report a security problem privately: on this repository's Security tab, choose "Report a
+vulnerability".
 
 ## Development
 
