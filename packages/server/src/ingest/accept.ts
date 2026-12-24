@@ -72,7 +72,7 @@ export function acceptImport(
   deps: AcceptDeps,
   ownerId: string,
   raw: Uint8Array,
-  source: { folder: string; fromSent: boolean },
+  source: { folder: string; fromSent: boolean; importId?: string },
   at: Date,
 ): Promise<Accepted> {
   const delivery = {
@@ -87,6 +87,7 @@ export function acceptImport(
     spam: null,
     folder: source.folder,
     from_sent: source.fromSent,
+    import_id: source.importId ?? null,
   };
   return accept(deps, delivery, async () => raw);
 }

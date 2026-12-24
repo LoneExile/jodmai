@@ -143,9 +143,18 @@ export interface DB {
     spam: Verdict | null;
     folder: Generated<string | null>;
     from_sent: Generated<boolean>;
+    import_id: Generated<string | null>;
+    left_as: Generated<string | null>;
     state: Generated<'pending' | 'indexed' | 'attention'>;
     error: string | null;
     message_ref: string | null;
+  };
+  imports: {
+    id: Generated<string>;
+    owner_id: string;
+    identity: string;
+    started_at: Generated<Date>;
+    finished_at: Date | null;
   };
   message_participants: {
     message_id: string;

@@ -211,6 +211,17 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     create index message_citations_cited
       on message_citations (owner_id, cited_id, from_key, received_at);
 
+    -- One import: the same files again are the same import, and finish it.
+    create table imports (
+      id uuid primary key default gen_random_uuid(),
+      owner_id uuid not null references users on delete cascade,
+      -- The files it reads, by their content and folder.
+      identity text not null,
+      started_at timestamptz not null default now(),
+      finished_at timestamptz
+    );
+    create unique index imports_identity on imports (owner_id, identity);
+
     create table deliveries (
       id uuid primary key default gen_random_uuid(),
       owner_id uuid not null references users on delete cascade,
@@ -226,6 +237,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       -- Null for mail that arrived; for imported mail, the folder it was found in.
       folder text,
       from_sent boolean not null default false,
+      import_id uuid references imports on delete set null,
+      -- Of the delivery that made the message: how the import left it, so that a resumed
+      -- import can tell whether the owner has touched it since.
+      left_as text,
       -- 'attention': the message is listed, but something went wrong taking it in.
       state text not null default 'pending' check (state in ('pending', 'indexed', 'attention')),
       error text,

@@ -122,20 +122,26 @@ const startsAsMbox = (bytes: Uint8Array) => lineFrom(bytes, opening(bytes)).star
 const reasonOf = (error: unknown) =>
   `could not be read (${(error as NodeJS.ErrnoException).code ?? (error as Error).message})`;
 
-type File = { path: string; folder: string; mbox: boolean; rank: number; sent: boolean };
+export type MailFile = {
+  path: string;
+  folder: string;
+  mbox: boolean;
+  /** When it is read: Sent folders before the others, Bin and Spam after them. */
+  rank: number;
+  sent: boolean;
+};
 
 /**
+ * The files under a path that hold mail, in the order they are read, and those that do not.
+ *
  * @param options.label the folder to put everything in, whatever it is found under
  * @param options.sent everything here was sent by the owner
  */
-export async function* mailUnder(
+export async function listMail(
   path: string,
   options: { label?: string; sent?: boolean },
-): AsyncGenerator<Found> {
-  const started = Date.now();
-  /** For a mail that says nothing: just after the one before it, so file order holds. */
-  let previous = started;
-  const files: File[] = [];
+): Promise<{ files: MailFile[]; problems: Found[] }> {
+  const files: MailFile[] = [];
   const problems: Found[] = [];
   const problem = (file: string, reason: string) => {
     problems.push({ kind: 'problem', file, reason });
@@ -189,9 +195,18 @@ export async function* mailUnder(
   } catch (error) {
     problem(path, reasonOf(error));
   }
-  yield* problems;
   files.sort((a, b) => a.rank - b.rank || (a.path < b.path ? -1 : 1));
+  return { files, problems };
+}
 
+/**
+ * The messages in these files, one at a time.
+ *
+ * @param started when the import began: a mail that says no time is given one just after
+ * the one before it, so that file order holds, and the same files give the same times
+ */
+export async function* readMail(files: MailFile[], started: number): AsyncGenerator<Found> {
+  let previous = started;
   for (const file of files) {
     const mail = (raw: Uint8Array, mboxLine: string): Found => {
       const said = receivedTime(raw, mboxLine, started);
@@ -235,4 +250,14 @@ export async function* mailUnder(
       yield { kind: 'problem', file: file.path, reason: reasonOf(error) };
     }
   }
+}
+
+export async function* mailUnder(
+  path: string,
+  options: { label?: string; sent?: boolean },
+): AsyncGenerator<Found> {
+  const started = Date.now();
+  const { files, problems } = await listMail(path, options);
+  yield* problems;
+  yield* readMail(files, started);
 }

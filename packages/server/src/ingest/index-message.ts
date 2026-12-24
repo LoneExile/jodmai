@@ -125,6 +125,46 @@ async function addLabel(trx: Db, ownerId: string, messageId: string, label: Fold
 
 const INBOX: Folder = { system: 'inbox' };
 
+/** All of a message that the owner can change: where it is, what it carries, how marked. */
+async function markOf(trx: Db, messageId: string): Promise<string> {
+  const { rows } = await sql<{ mark: string }>`
+    select concat_ws(' ', m.direction, m.seen, m.starred,
+        (select string_agg(label_id::text, ',' order by label_id)
+          from message_labels where message_id = m.id)) as mark
+      from messages m where m.id = ${messageId}
+  `.execute(trx);
+  return rows[0]?.mark ?? '';
+}
+
+const leaveAs = async (trx: Db, deliveryId: string, messageId: string) =>
+  trx
+    .updateTable('deliveries')
+    .set({ left_as: await markOf(trx, messageId) })
+    .where('id', '=', deliveryId)
+    .execute();
+
+/**
+ * The delivery by which the unfinished import now running made this message, if nobody has
+ * changed the message since.
+ */
+async function madeByThisImport(
+  trx: Db,
+  delivery: Delivery,
+  messageId: string,
+): Promise<string | undefined> {
+  if (delivery.import_id === null) return undefined;
+  const made = await trx
+    .selectFrom('deliveries as d')
+    .innerJoin('imports as i', 'i.id', 'd.import_id')
+    .select(['d.id', 'd.left_as'])
+    .where('d.message_ref', '=', messageId)
+    .where('d.import_id', '=', delivery.import_id)
+    .where('d.left_as', 'is not', null)
+    .where('i.finished_at', 'is', null)
+    .executeTakeFirst();
+  return made && made.left_as === (await markOf(trx, messageId)) ? made.id : undefined;
+}
+
 function isJunk(folder: string | null): boolean {
   const label = folder === null ? null : folderLabel(folder);
   return label !== null && 'system' in label && label.system === 'junk';
@@ -159,10 +199,14 @@ async function attach(
   { message, participants }: Prepared,
   existing: { id: string; direction: 'in' | 'out'; imported: boolean },
   mine: (address: string) => boolean,
-  added: ReadonlySet<string> | undefined,
 ): Promise<void> {
-  // An import only ever adds: what was in the mailbox before it is left as it is.
-  if (delivery.folder !== null && !added?.has(existing.id)) return;
+  // An import only ever adds. To a message the same, unfinished import made, and the owner
+  // has left alone, it may add what it still owes; anything else stays as it is.
+  let maker: string | undefined;
+  if (delivery.folder !== null) {
+    maker = await madeByThisImport(trx, delivery, existing.id);
+    if (!maker) return;
+  }
   let changed = false;
   if (delivery.folder !== null) {
     const label = folderLabel(delivery.folder);
@@ -188,7 +232,9 @@ async function attach(
     await trx.updateTable('messages').set({ seen: false }).where('id', '=', existing.id).execute();
     changed = true;
   }
-  if (changed) await change(trx, ownerId, existing.id);
+  if (!changed) return;
+  await change(trx, ownerId, existing.id);
+  if (maker) await leaveAs(trx, maker, existing.id);
 }
 
 const others = (
@@ -245,6 +291,7 @@ async function insert(
   const label = delivery.folder === null ? INBOX : folderLabel(delivery.folder);
   if (label) await addLabel(trx, ownerId, id, label);
   await placeMail(trx, ownerId, id);
+  if (delivery.import_id) await leaveAs(trx, delivery.id, id);
   return id;
 }
 
@@ -253,7 +300,6 @@ async function store(
   delivery: Delivery,
   mail: ParsedMail,
   unreadable: boolean,
-  added: ReadonlySet<string> | undefined,
 ): Promise<{ messageId: string; created: boolean }> {
   const ownerId = delivery.owner_id;
   if (delivery.envelope_to) await noteDeliveredTo(trx, ownerId, delivery.envelope_to);
@@ -272,7 +318,7 @@ async function store(
   if (!existing) {
     return { messageId: await insert(trx, ownerId, delivery, prepared, mine), created: true };
   }
-  await attach(trx, ownerId, delivery, prepared, existing, mine, added);
+  await attach(trx, ownerId, delivery, prepared, existing, mine);
   return { messageId: existing.id, created: false };
 }
 
@@ -430,15 +476,8 @@ async function setAside(
 /**
  * Indexes a delivery that waits, or tries again one that needs attention. It fails only
  * when the database cannot even list the message; the delivery then stays as it was.
- *
- * @param added what the running import has put into the mailbox; only that may change when
- * an imported copy of it comes up again
  */
-export async function indexDelivery(
-  deps: IndexDeps,
-  deliveryId: string,
-  added?: ReadonlySet<string>,
-): Promise<Indexed> {
+export async function indexDelivery(deps: IndexDeps, deliveryId: string): Promise<Indexed> {
   let headers: ParsedMail | null = null;
   try {
     const delivery = await deps.db
@@ -464,7 +503,7 @@ export async function indexDelivery(
       // Still not readable: what is listed stays, rather than being made anew each try.
       if (unreadable && current.message_ref) return attention(current.message_ref, false);
       const before = current.state === 'attention' ? await withdraw(trx, current) : undefined;
-      const { messageId, created } = await store(trx, current, mail, unreadable, added);
+      const { messageId, created } = await store(trx, current, mail, unreadable);
       // What the owner did to the stand-in goes on to the message, not to another's copy.
       if (before && created) {
         const { seen, starred } = before;

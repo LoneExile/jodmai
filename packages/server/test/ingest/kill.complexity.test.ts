@@ -25,6 +25,8 @@ const child = fileURLToPath(new URL('./kill-child.ts', import.meta.url));
 
 const mail = (from: string, to: string, subject: string, more: string[] = [], body = 'Hi.') =>
   [
+    // Dated, so that two runs can be compared to the second.
+    'Received: by mx.example; Tue, 01 Dec 2026 09:00:00 +0000',
     `From: ${from}`,
     `To: ${to}`,
     `Subject: ${subject}`,
@@ -49,17 +51,19 @@ beforeAll(async () => {
     await mkdir(join(files, name, '..'), { recursive: true });
     await writeFile(join(files, name), content);
   };
-  await put('Sent/1.eml', mail('me@example.org', 'ann@example.com', 'Trip'));
-  await put(
-    'Inbox/2.eml',
-    mail(
-      'ann@example.com',
-      'me@example.org',
-      'Re: Trip',
-      ['In-Reply-To: <Trip@example.com>', 'Content-Type: multipart/mixed; boundary="b"'],
-      '--b\r\n\r\nYes.\r\n--b\r\nContent-Disposition: attachment; filename="a.txt"\r\n\r\nx\r\n--b--',
-    ),
+  // The same mail filed in several folders, so that a resumed run has labels still to add.
+  const trip = mail('me@example.org', 'ann@example.com', 'Trip');
+  const reply = mail(
+    'ann@example.com',
+    'me@example.org',
+    'Re: Trip',
+    ['In-Reply-To: <Trip@example.com>', 'Content-Type: multipart/mixed; boundary="b"'],
+    '--b\r\n\r\nYes.\r\n--b\r\nContent-Disposition: attachment; filename="a.txt"\r\n\r\nx\r\n--b--',
   );
+  await put('Sent/1.eml', trip);
+  await put('Inbox/1.eml', trip);
+  await put('Inbox/2.eml', reply);
+  await put('Work/2.eml', reply);
   await put('Junk/3.eml', mail('x@evil.example', 'me@example.org', 'Win'));
 });
 
@@ -120,7 +124,11 @@ describe('the import killed at any step', () => {
     const steps = Number(/steps (\d+)/.exec(clean.output)?.[1]);
     const want = await snapshot(clean.deps);
     await clean.close();
-    expect(want.messages).toHaveLength(3);
+    expect(want.messages.map((m) => [m.subject, m.direction, m.labels])).toEqual([
+      ['Re: Trip', 'in', expect.stringContaining('Work')],
+      ['Trip', 'out', 'inbox'],
+      ['Win', 'in', 'junk'],
+    ]);
     expect(steps).toBeGreaterThan(60);
     console.log(`killed at each of ${steps} steps`);
 

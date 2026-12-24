@@ -236,6 +236,120 @@ describe('an import only adds', () => {
   });
 });
 
+describe('an import that was interrupted', () => {
+  const dated = (subject: string, more: string[] = []) =>
+    eml(subject, ['Received: by mx.example; Tue, 01 Dec 2026 09:00:00 +0000', ...more]);
+  /** Mail filed in several places, so that what comes later still has labels to add. */
+  async function filed() {
+    const trip = dated('trip').replace('From: bo@example.com', 'From: me@example.org');
+    const reply = dated('Re: trip', ['In-Reply-To: <trip@example.com>']);
+    await put('Sent/1.eml', trip);
+    await put('Inbox.mbox', mbox(trip, reply, dated('news')));
+    await put('Work/1.eml', reply);
+    await put('Work/2.eml', dated('news'));
+    // No date anywhere: its place in the files.
+    await put('Trips/1.eml', eml('undated'));
+    await put('Trips/2.eml', trip);
+  }
+  const MAILS = 8;
+
+  /** Stops the import while the `n`th mail is in hand. */
+  async function abortedAt(n: number, options: ImportOptions = {}) {
+    const stop = new AbortController();
+    const blobs = deps.blobs;
+    let puts = 0;
+    deps.blobs = {
+      ...blobs,
+      has: blobs.has,
+      put: async (bytes) => {
+        if (++puts === n) stop.abort();
+        return blobs.put(bytes);
+      },
+    };
+    await run({ ...options, signal: stop.signal });
+    deps.blobs = blobs;
+  }
+
+  const state = async () => ({
+    messages: (await listed()).map((message) => ({ ...message, id: undefined })),
+    received: (
+      await deps.db.selectFrom('messages').select('received_at').orderBy('subject').execute()
+    ).map((row) => row.received_at),
+  });
+  const forget = async () => {
+    for (const table of ['deliveries', 'messages', 'threads', 'imports', 'people'] as const) {
+      await deps.db.deleteFrom(table).execute();
+    }
+  };
+
+  it('comes to the same as one that was not, wherever it stopped', async () => {
+    await filed();
+    expect(await run()).toBe(0);
+    const want = (await state()).messages;
+    expect(want.map((m) => [m.subject, m.labels])).toEqual([
+      ['news', ['inbox', 'Work']],
+      ['Re: trip', ['inbox', 'Work']],
+      ['trip', ['inbox', 'Trips']],
+      ['undated', ['Trips']],
+    ]);
+    // A copy of the same mail is one delivery, so fewer bytes are written than mails read.
+    for (let n = 1; n < MAILS; n++) {
+      await forget();
+      await abortedAt(n);
+      expect(await run(), `stopped at ${n}`).toBe(0);
+      expect((await state()).messages, `stopped at ${n}`).toEqual(want);
+    }
+  }, 120_000);
+
+  it('gives an undated mail the same time when it is run again', async () => {
+    await filed();
+    await abortedAt(4);
+    const first = (await state()).received;
+    await run();
+    expect((await state()).received).toEqual(expect.arrayContaining(first));
+  });
+
+  it('leaves alone what the owner has changed in between, and only that', async () => {
+    await filed();
+    // Sent, then Inbox: all three are there, none has all its labels yet.
+    await abortedAt(4);
+    const news = await deps.db
+      .selectFrom('messages')
+      .select('id')
+      .where('subject', '=', 'news')
+      .executeTakeFirstOrThrow();
+    await deps.db
+      .updateTable('messages')
+      .set({ starred: true })
+      .where('id', '=', news.id)
+      .execute();
+    await run();
+    expect((await listed()).map((m) => [m.subject, m.labels])).toEqual([
+      ['news', ['inbox']],
+      ['Re: trip', ['inbox', 'Work']],
+      ['trip', ['inbox', 'Trips']],
+      ['undated', ['Trips']],
+    ]);
+  });
+
+  it('changes nothing once it has finished, however often it is run', async () => {
+    await filed();
+    await run();
+    const work = await deps.db
+      .selectFrom('labels')
+      .select('id')
+      .where('name', '=', 'Work')
+      .executeTakeFirstOrThrow();
+    await deps.db.deleteFrom('message_labels').where('label_id', '=', work.id).execute();
+    await deps.db.updateTable('messages').set({ seen: false }).execute();
+    const before = await state();
+    logged = [];
+    expect(await run()).toBe(0);
+    expect(await state()).toEqual(before);
+    expect(counts().total).toEqual([MAILS, 0, MAILS, 0, 0]);
+  });
+});
+
 describe('what is in the files', () => {
   it('is found however the file begins, and unsure places are named', async () => {
     await put('Inbox.mbox', `\ufeff\n${mbox(eml('one'), eml('two', [], 'Hi,\n\nFrom now on.\n'))}`);

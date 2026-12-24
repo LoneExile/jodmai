@@ -1,12 +1,14 @@
 /**
  * `jodmai import`: takes in `.eml` and mbox files. It only ever adds, so it is safe to run
- * again, and it always says what became of every message it found.
+ * again, and it always says what became of every message it found. Interrupted and run
+ * again, it ends as it would have uninterrupted.
  */
 import { basename, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { acceptImport } from '../ingest/accept.ts';
+import { finishImport, identityOf, openImport } from '../ingest/imports.ts';
 import { fault, type IndexDeps, indexDelivery, ownerAddresses } from '../ingest/index-message.ts';
-import { type MailSource, mailUnder } from '../ingest/sources.ts';
+import { type Found, listMail, type MailSource, readMail } from '../ingest/sources.ts';
 
 export type ImportOptions = {
   label?: string;
@@ -57,9 +59,11 @@ export async function importMail(
   let held = 0;
   let unsaved = 0;
   let stopped: string | null = null;
-  /** What this run has put into the mailbox: a second copy of it may add to it. */
-  const added = new Set<string>();
   const shown = (file: string) => relative(path, file) || basename(file);
+
+  function report(item: Extract<Found, { kind: 'problem' }>) {
+    problems.push(`no mail taken from ${shown(item.file)}: ${item.reason}`);
+  }
 
   /** A brief fault of storage or database is waited out. */
   async function persist<T>(work: () => Promise<T>): Promise<T> {
@@ -74,7 +78,12 @@ export async function importMail(
     return work();
   }
 
-  async function take(source: MailSource, mine: (address: string) => boolean, count: Counts) {
+  async function take(
+    source: MailSource,
+    importId: string,
+    mine: (address: string) => boolean,
+    count: Counts,
+  ) {
     // Sent mail from an address not on the list would look received, so it waits for that.
     if (source.sent) {
       const headers = await deps.reader.headers(source.raw).catch(() => null);
@@ -91,25 +100,28 @@ export async function importMail(
         deps,
         ownerId,
         source.raw,
-        { folder: source.folder, fromSent: source.sent },
+        { folder: source.folder, fromSent: source.sent, importId },
         source.receivedAt,
       ),
     );
-    const result = await persist(() => indexDelivery(deps, deliveryId, added));
+    const result = await persist(() => indexDelivery(deps, deliveryId));
     if (result.unreadable) count.unreadable++;
     else if (result.attention) count.attention++;
     else if (result.created) count.stored++;
     else count.already++;
-    if (result.created && result.messageId) added.add(result.messageId);
   }
 
   try {
     const mine = await persist(() => ownerAddresses(deps.db, ownerId));
+    const { files: listed, problems: unread } = await listMail(path, options);
+    for (const item of unread) if (item.kind === 'problem') report(item);
+    const identity = await identityOf(listed);
+    const run = await persist(() => openImport(deps.db, ownerId, identity));
     let failures = 0;
-    for await (const item of mailUnder(path, options)) {
+    for await (const item of readMail(listed, run.started_at.getTime())) {
       if (signal?.aborted) break;
       if (item.kind === 'problem') {
-        problems.push(`no mail taken from ${shown(item.file)}: ${item.reason}`);
+        report(item);
         continue;
       }
       if (item.kind === 'doubt') {
@@ -122,7 +134,7 @@ export async function importMail(
       files.set(item.file, count);
       count.found++;
       try {
-        await take(item, mine, count);
+        await take(item, run.id, mine, count);
         failures = 0;
       } catch (error) {
         count.attention++;
@@ -135,6 +147,9 @@ export async function importMail(
           break;
         }
       }
+    }
+    if (!stopped && !signal?.aborted && held === 0 && unsaved === 0) {
+      await persist(() => finishImport(deps.db, run.id));
     }
   } catch (error) {
     stopped = fault(error);
