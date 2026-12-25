@@ -61,6 +61,14 @@ describe('cloudflare events', () => {
     expect([read?.type, read?.detail]).toEqual([kind, detail]);
   });
 
+  it('hands on no character a database refuses', async () => {
+    const store = memoryObjectStore();
+    const bad = event('bounced', { bounce: { reason: '550\u0000 no\ud800' }, subject: 'a\u0000b' });
+    await put(store, 'events/1.json', bad);
+    const [read] = await cloudflareEvents(store).pull(10);
+    expect([read?.detail, read?.subject]).toEqual(['550 no\ufffd', 'ab']);
+  });
+
   it('sets aside what it cannot read, and goes on', async () => {
     const store = memoryObjectStore();
     await put(store, 'events/1.json', 'not json');

@@ -43,7 +43,8 @@ const NEXT: Record<OutboxState, Partial<Record<OutboxEvent, OutboxState>>> = {
   },
   sent: {},
   failed: { replace: 'cancelled', discard: 'cancelled' },
-  unknown: { confirm: 'sent', replace: 'cancelled' },
+  // Discarded only with its mail, when he deletes that for good.
+  unknown: { confirm: 'sent', replace: 'cancelled', discard: 'cancelled' },
   cancelled: {},
 };
 

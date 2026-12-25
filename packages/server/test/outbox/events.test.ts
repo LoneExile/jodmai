@@ -156,6 +156,65 @@ describe('delivery events', () => {
     expect(alerts.map((a) => a.title)).toEqual(['A mail did not reach everyone']);
   });
 
+  it('keep the worst news of a recipient, in whatever order it comes', async () => {
+    const { outboxId } = await sent();
+    await apply({ type: 'bounced' });
+    await apply({ type: 'delivered' });
+    await apply({ recipient: 'bo@example.net', type: 'delivered' });
+    await apply({ recipient: 'bo@example.net', type: 'complained' });
+    expect(await states(outboxId)).toEqual([
+      'Ann@example.net bounced',
+      'bo@example.net complained',
+    ]);
+  });
+
+  it('that come before their send is settled wait in the bucket for it', async () => {
+    const { outboxId } = await sent('unknown-after-accept');
+    // The answer still hangs, as far as the database knows.
+    await server.db.updateTable('outbox').set({ state: 'sending' }).execute();
+    fake.emit(event({ providerMessageId: 'their-id' }));
+    const deps = {
+      db: server.db,
+      log: server.deps.log,
+      clock: () => server.clock.now,
+      events: fake.events,
+    };
+    expect(await pullEvents(deps)).toBe(0);
+    expect(await fake.events.pull(10)).toHaveLength(1);
+    await server.db.updateTable('outbox').set({ state: 'unknown' }).execute();
+    expect(await pullEvents(deps)).toBe(1);
+    expect(await state(outboxId)).toBe('sent');
+  });
+
+  it('about nothing here are dropped once they are old', async () => {
+    fake.emit(event({ providerMessageId: 'x', subject: 'No such' }));
+    const deps = {
+      db: server.db,
+      log: server.deps.log,
+      clock: () => server.clock.now,
+      events: fake.events,
+    };
+    expect(await pullEvents(deps)).toBe(0);
+    tick(11 * 60);
+    expect(await pullEvents(deps)).toBe(1);
+    expect(await fake.events.pull(10)).toEqual([]);
+  });
+
+  it('of which one cannot be written down do not hold up the rest', async () => {
+    const { outboxId } = await sent();
+    fake.emit(event({ detail: 'a\u0000b' }));
+    fake.emit(event({ recipient: 'bo@example.net' }));
+    const deps = {
+      db: server.db,
+      log: server.deps.log,
+      clock: () => server.clock.now,
+      events: fake.events,
+    };
+    expect(await pullEvents(deps)).toBe(1);
+    expect(await states(outboxId)).toContain('bo@example.net delivered');
+    expect(await fake.events.pull(10)).toHaveLength(1);
+  });
+
   it('are applied once however often they come', async () => {
     const { outboxId } = await sent();
     const id = randomUUID();

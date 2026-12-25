@@ -25,7 +25,10 @@ type Said = {
   metadata?: { eventTimestamp?: unknown };
 };
 
-const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+/** A string the database takes: the words are the far server's to choose. */
+const clean = (value: string) => value.replaceAll('\0', '').toWellFormed();
+const text = (value: unknown) =>
+  typeof value === 'string' && clean(value) ? clean(value) : undefined;
 
 function readEvent(bytes: Uint8Array): DeliveryEvent | null {
   let said: Said;
@@ -42,7 +45,7 @@ function readEvent(bytes: Uint8Array): DeliveryEvent | null {
   if (!type || !id || !providerMessageId || !recipient) return null;
   const at = new Date(text(said.metadata?.eventTimestamp) ?? Date.now());
   const from = text(payload?.sender);
-  const subject = typeof payload?.subject === 'string' ? payload.subject : undefined;
+  const subject = typeof payload?.subject === 'string' ? clean(payload.subject) : undefined;
   const detail =
     text(payload?.bounce?.reason) ??
     text(payload?.failure?.reason) ??

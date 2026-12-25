@@ -111,11 +111,12 @@ async function purge(
     .where('state', '!=', 'indexed')
     .execute();
   // A send still waiting goes with its mail: what is deleted for good must not go out after.
+  // With the mail of one of unknown fate, nothing is left to decide of it either.
   const waiting = await trx
     .updateTable('outbox')
     .set({ state: 'cancelled' })
     .where('message_id', 'in', ids)
-    .where('state', '=', 'queued')
+    .where('state', 'in', ['queued', 'unknown'])
     .returning('id')
     .execute();
   cancelled.push(...waiting.map((send) => send.id));

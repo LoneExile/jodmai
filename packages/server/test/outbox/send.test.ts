@@ -415,6 +415,23 @@ describe('once', () => {
   });
 });
 
+/** Its conversation to the bin, and out of it for good. */
+async function deleteForGood(messageId: string) {
+  const thread = await server.db
+    .selectFrom('messages')
+    .select('thread_id')
+    .where('id', '=', messageId)
+    .executeTakeFirstOrThrow();
+  const does = async (action: 'trash' | 'purge', folder: 'sent' | 'trash') =>
+    act(server.db, owner, {
+      action,
+      target: { threadId: thread.thread_id, folder },
+      upTo: await latestSeq(server.db, owner),
+    });
+  await does('trash', 'sent');
+  return does('purge', 'trash');
+}
+
 describe('when it cannot go', () => {
   it('waits while the mail bucket cannot be reached', async () => {
     const { outboxId } = await queue();
@@ -488,24 +505,41 @@ describe('when it cannot go', () => {
 
   it('does not go after its mail was deleted for good', async () => {
     const { outboxId, messageId } = await queue();
-    const thread = await server.db
-      .selectFrom('messages')
-      .select('thread_id')
-      .where('id', '=', messageId as string)
-      .executeTakeFirstOrThrow();
-    const does = async (action: 'trash' | 'purge', folder: 'sent' | 'trash') =>
-      act(server.db, owner, {
-        action,
-        target: { threadId: thread.thread_id, folder },
-        upTo: await latestSeq(server.db, owner),
-      });
-    await does('trash', 'sent');
-    const purged = await does('purge', 'trash');
+    const purged = await deleteForGood(messageId as string);
     expect(purged?.cancelled).toEqual([outboxId]);
     pass(60);
     expect(await sendNext(sender())).toBe(false);
     expect((await row(outboxId)).state).toBe('cancelled');
     expect(fake.sent).toHaveLength(0);
+  });
+
+  it('does not go later when its mail was deleted while the provider was being asked', async () => {
+    const { outboxId, messageId } = await queue();
+    pass(8);
+    await sendNext(
+      sender({
+        outbound: {
+          send: async () => {
+            await deleteForGood(messageId as string);
+            return { kind: 'retry', reason: 'busy' };
+          },
+        },
+      }),
+    );
+    pass(HOURS);
+    while (await sendNext(sender()));
+    expect((await row(outboxId)).state).toBe('cancelled');
+    expect(fake.sent).toHaveLength(0);
+  });
+
+  it('lets the draft be sent anew when a mail of unknown fate is deleted', async () => {
+    const { outboxId, messageId, draftId } = await queue();
+    pass(8);
+    fake.faults.send = 'unknown-after-accept';
+    await sendNext(sender());
+    await deleteForGood(messageId as string);
+    expect((await row(outboxId)).state).toBe('cancelled');
+    await expect(enqueueSend(queuer(), owner, draftId, 1)).resolves.toBeDefined();
   });
 
   it('records an answer that comes after the send was called unknown', async () => {
@@ -550,6 +584,20 @@ describe('when it cannot go', () => {
     expect(await drafts()).toContainEqual({ id: draftId });
     expect(await problems()).toEqual([{ message_id: messageId, kind: 'send_problem' }]);
     expect(fake.sent).toHaveLength(0);
+  });
+
+  it('never waits longer than an hour, whatever it is told', async () => {
+    const { outboxId } = await queue();
+    pass(8);
+    await sendNext(
+      sender({
+        outbound: {
+          send: async () => ({ kind: 'retry', reason: 'busy', afterMs: 31_536_000_000 }),
+        },
+      }),
+    );
+    const next = (await row(outboxId)).next_at.getTime() - server.clock.now.getTime();
+    expect(next).toBe(HOURS * 1000);
   });
 
   it('stops at the cap of recipients a day', async () => {

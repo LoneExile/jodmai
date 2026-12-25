@@ -6,7 +6,8 @@ import type { Log } from '../log.ts';
 import type { SendMarkers } from './markers.ts';
 import { held, moved, sent, takeBack } from './settle.ts';
 
-export type ActDeps = { db: Db; markers: SendMarkers; log: Log; clock: () => Date };
+/** Without markers the server is not set up to send: what is left over can still be undone. */
+export type ActDeps = { db: Db; markers?: SendMarkers; log: Log; clock: () => Date };
 
 /** Undo. False once the sender has taken the mail: then it may be on its way. */
 export async function cancelSend(
@@ -22,7 +23,7 @@ export async function cancelSend(
   });
   // For a database put back from before the undo. It is undone whether this is written or not.
   if (undone) {
-    await markers.write(outboxId, 'cancelled', clock()).catch((error) => {
+    await markers?.write(outboxId, 'cancelled', clock()).catch((error) => {
       log.error(`the undo of a send could not be noted in the mail bucket: ${fault(error)}`);
     });
   }
@@ -109,7 +110,8 @@ export async function discardSend(
 ): Promise<boolean> {
   return db.transaction().execute(async (trx) => {
     const send = await held(trx, ownerId, outboxId);
-    if (!send || !nextOutbox(send.state, 'discard')) return false;
+    // One of unknown fate is not given up by itself: it may have gone.
+    if (send?.state !== 'failed') return false;
     await takeBack(trx, send, 'discard', clock());
     return true;
   });

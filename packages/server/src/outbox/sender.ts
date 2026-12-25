@@ -54,6 +54,11 @@ async function claim({ db, clock, dailyLimit }: SenderDeps): Promise<Taken | boo
     const send = await held(trx, due.owner_id, due.id);
     // Undone, or taken by another, in the meantime.
     if (send?.state !== 'queued' || send.next_at > now) return false;
+    // Its mail was deleted for good while the provider was being asked: it is not tried again.
+    if (!send.message_id) {
+      await takeBack(trx, send, 'cancel', now);
+      return true;
+    }
     const recipients = (
       await trx
         .selectFrom('outbox_recipients')
@@ -100,7 +105,10 @@ async function later(
     .updateTable('outbox')
     .set({
       state: moved(send.state, 'retry'),
-      next_at: new Date(now.getTime() + Math.max(backoff, why.afterMs ?? 0)),
+      // Asked to wait longer than that, it asks again: a mail is not parked out of sight.
+      next_at: new Date(
+        now.getTime() + Math.min(Math.max(backoff, why.afterMs ?? 0), LONGEST_RETRY_MS),
+      ),
       reason: why.reason.slice(0, 500),
     })
     .where('id', '=', send.id)

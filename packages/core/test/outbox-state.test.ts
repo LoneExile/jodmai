@@ -23,6 +23,7 @@ describe('nextOutbox', () => {
         'sending withdraw cancelled',
         'unknown confirm sent',
         'unknown replace cancelled',
+        'unknown discard cancelled',
         'failed replace cancelled',
         'failed discard cancelled',
       ].sort(),

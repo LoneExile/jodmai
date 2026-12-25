@@ -14,6 +14,8 @@ const HOUR_MS = 60 * 60_000;
 /** A clock a little ahead of ours still counts as after the send. */
 const SKEW_MS = 5 * 60_000;
 const LOOK_MS = 30_000;
+/** How long news of no send here is kept: its send may still be waiting for its answer. */
+const UNMATCHED_MS = 10 * 60_000;
 const MOST = 100;
 
 /** Which news may replace which: a late "deferred" says nothing after an end. */
@@ -22,10 +24,10 @@ const WEIGHT = {
   queued: 0,
   deferred: 1,
   delivered: 2,
-  failed: 2,
-  suppressed: 2,
-  bounced: 2,
-  complained: 3,
+  failed: 3,
+  suppressed: 3,
+  bounced: 3,
+  complained: 4,
 };
 const STATE = {
   delivered: 'delivered',
@@ -67,8 +69,11 @@ async function sendOf(db: Db, event: DeliveryEvent) {
   return fitting.length === 1 ? fitting[0] : undefined;
 }
 
-export async function applyEvent({ db, clock }: EventDeps, event: DeliveryEvent): Promise<void> {
+/** False when the event is to be offered again later. */
+export async function applyEvent({ db, clock }: EventDeps, event: DeliveryEvent): Promise<boolean> {
   const about = await sendOf(db, event);
+  // An answer may still be on its way for the send it speaks of.
+  if (!about && clock().getTime() - event.at.getTime() < UNMATCHED_MS) return false;
   await db.transaction().execute(async (trx) => {
     // The owner first, as everywhere: writing the event down holds the send's row.
     if (about) await lockOwner(trx, about.owner_id);
@@ -106,16 +111,27 @@ export async function applyEvent({ db, clock }: EventDeps, event: DeliveryEvent)
     if (BAD.has(event.type)) await queueProblem(trx, send.owner_id, send.message_id, clock());
     await change(trx, send.owner_id, send.message_id);
   });
+  return true;
 }
 
-/** Takes what waits, applies each, and acknowledges it once written down. */
+/**
+ * Takes what waits, applies each, and acknowledges it once written down.
+ *
+ * @returns how many are done with
+ */
 export async function pullEvents(deps: EventDeps & { events: EventSource }): Promise<number> {
-  const waiting = await deps.events.pull(MOST);
-  for (const event of waiting) {
-    await applyEvent(deps, event);
-    await deps.events.ack(event);
+  let done = 0;
+  for (const event of await deps.events.pull(MOST)) {
+    try {
+      if (!(await applyEvent(deps, event))) continue;
+      await deps.events.ack(event);
+      done++;
+    } catch (error) {
+      // It waits in the bucket; the others are not held up by it.
+      deps.log.error(`a delivery event could not be written down: ${fault(error)}`);
+    }
   }
-  return waiting.length;
+  return done;
 }
 
 export async function runEvents(
