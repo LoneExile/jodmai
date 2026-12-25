@@ -446,8 +446,10 @@ test('words in a line are there after a letter was read, and a lost answer is no
 
 test('what is done to all updates is done to those not yet loaded', async ({ page }) => {
   await open(page);
-  await arrive('Your second parcel', 'On its way too.', 'Depot <no-reply@depot.example>');
-  // Two pages of one, as a long list has pages of many.
+  await arrive('First to page', 'One.', 'Depot <no-reply@depot.example>');
+  await arrive('Second to page', 'Two.', 'Store <no-reply@store.example>');
+  // Two pages of one, as a long list has pages of many; of these two alone, whatever
+  // earlier specs left here.
   await page.route('**/api/chats?lane=updates*', async (route) => {
     const rest = new URL(route.request().url()).searchParams.get('cursor') === 'rest';
     const response = await route.fetch({
@@ -457,8 +459,9 @@ test('what is done to all updates is done to those not yet loaded', async ({ pag
         .replace(/&cursor=[^&]*/, ''),
     });
     const list = await response.json();
-    const items = rest ? list.items.slice(1) : list.items.slice(0, 1);
-    const next = !rest && list.items.length > 1 ? 'rest' : null;
+    const own = list.items.filter((one: { subject: string }) => one.subject.endsWith(' to page'));
+    const items = rest ? own.slice(1) : own.slice(0, 1);
+    const next = !rest && own.length > 1 ? 'rest' : null;
     await route.fulfill({ response, json: { ...list, items, next } });
   });
   await page.goto('/talk/updates');
