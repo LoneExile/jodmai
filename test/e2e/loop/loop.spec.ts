@@ -68,7 +68,7 @@ test.afterEach(async ({}, info) => {
   const drafts = (await (await page.request.get('/api/drafts')).json()) as { id: string }[];
   for (const { id } of drafts) {
     const { send: stands } = await (await page.request.get(`/api/drafts/${id}`)).json();
-    if (stands?.code === ADDRESS_FILTER) throw new Error(blamed(stands.code));
+    if (stands?.reason?.includes(ADDRESS_FILTER)) throw new Error(NOT_OURS);
   }
 });
 
@@ -125,14 +125,13 @@ async function files(id: string): Promise<Map<string, string>> {
 }
 
 /** A sending token may be held to one address at the provider: say so, it is not Jodmai's. */
-const ADDRESS_FILTER = '9109';
-const blamed = (code: string) =>
-  code === ADDRESS_FILTER
-    ? 'not a fault of Jodmai: Cloudflare refuses the sending token from this address (9109). Compare the public IPv4 address of this machine with the client IP filter of the token.'
-    : code;
+const ADDRESS_FILTER = '(9109)';
+const NOT_OURS =
+  'not a fault of Jodmai: Cloudflare turns the sending token down (9109). Compare the public IPv4 address of this machine with the client IP filter of the token.';
 
 const taken = (result: Awaited<ReturnType<typeof send>>['result']) => {
-  expect(result.kind === 'refused' ? blamed(result.code) : result.kind).toBe('accepted');
+  const why = result.kind === 'accepted' ? '' : result.reason;
+  expect(why.includes(ADDRESS_FILTER) ? NOT_OURS : result.kind).toBe('accepted');
   return result.kind === 'accepted' ? result.providerMessageId : '';
 };
 

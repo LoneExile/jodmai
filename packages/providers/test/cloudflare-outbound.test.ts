@@ -94,8 +94,6 @@ describe('cloudflare outbound', () => {
     [400, 10202],
     [400, 10205],
     [401, 10101],
-    // As a token held to other addresses is answered.
-    [403, 9109],
     [403, 10102],
     [403, 10203],
     [403, 10204],
@@ -161,8 +159,14 @@ describe('cloudflare outbound', () => {
     ['the answer cannot be read', { status: 200, body: 'not json' }],
     ['the answer says nothing', { status: 200, body: { success: true } }],
     ['a refusal has an unknown code', failed(400, 99999)],
+    ['a token is turned down by the gate before the API', failed(403, 9109)],
   ] as [string, Answer][])('unknown when %s', async (_, answer) => {
     expect((await stub(answer).sender.send(mail)).kind).toBe('unknown');
+  });
+
+  it('names the code of an answer it cannot place', async () => {
+    const result = await stub(failed(403, 9109)).sender.send(mail);
+    expect(result).toMatchObject({ reason: expect.stringContaining('(9109)') });
   });
 
   it('refuses bytes it cannot carry unchanged, and asks nothing', async () => {

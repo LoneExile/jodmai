@@ -23,7 +23,6 @@ const REFUSALS: Record<string, string> = {
   '400 10205': 'a recipient, or the sender, is on the suppression list',
   '401 10101': 'Cloudflare refused the sending token',
   '401 10103': 'the sending token is of the wrong kind',
-  '403 9109': 'Cloudflare does not take the sending token from here, or for this account',
   '403 10102': 'the sending token may not send',
   '403 10105': 'this account may not use Email Sending',
   '403 10203': 'sending is switched off for this domain or account',
@@ -102,7 +101,13 @@ async function read(response: Response, recipients: string[]): Promise<SendResul
   }
   const refusal = REFUSALS[said];
   if (refusal) return { kind: 'refused', code: String(code), reason: refusal };
-  return { kind: 'unknown', reason: `Cloudflare answered ${status}; the mail may have been sent` };
+  // With its code: a token held to other addresses is answered 9109, which says why, though
+  // nothing Cloudflare publishes promises that it is said before the mail is taken.
+  const answered = code ? `${status} (${code})` : status;
+  return {
+    kind: 'unknown',
+    reason: `Cloudflare answered ${answered}; the mail may have been sent`,
+  };
 }
 
 export function cloudflareOutbound(
