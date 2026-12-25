@@ -103,12 +103,18 @@ export function QuickReply({
     }
   };
 
-  // What he had begun is taken up again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the conversation opens
+  // What he had begun is taken up again. The draft may be newer than what this conversation was
+  // last asked, as one saved while he left it is; words typed here meanwhile come first.
+  const looked = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only as the draft of the chat changes
   useEffect(() => {
+    const late = looked.current;
+    looked.current = true;
     const id = chat.draft?.id;
-    if (id && !chat.draft?.formatted && compose.writing !== id) void load(id);
-  }, []);
+    if (!id || chat.draft?.formatted || compose.writing === id) return;
+    if (late && (holding.current || making.current || latest.current.trim())) return;
+    void load(id);
+  }, [chat.draft?.id]);
 
   const saver = draft?.saver;
   useEffect(() => saver?.subscribe(rerender), [saver]);
@@ -143,13 +149,18 @@ export function QuickReply({
 
   /** Saves what a line left behind holds, waiting for a draft that is still being made. */
   const leave = async () => {
-    const held = holding.current ?? (await making.current);
+    let held = holding.current ?? (await making.current);
+    // Typed before the address was here: a line's draft needs none.
+    if (!held && latest.current.trim() && target && !topic.fresh) held = await make();
     if (!held) return;
     if (!held.saver.fields.text.trim() && held.files.length === 0) await forget();
     else await held.saver.flush().finally(() => held.saver.stop());
     // Whatever lists the drafts by now was asked before this one had the words.
     await queries.invalidateQueries({ queryKey: ['drafts'] });
   };
+
+  const last = useRef(leave);
+  last.current = leave;
 
   // Left behind, his words are saved; with nothing in it the draft does not stay.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the conversation closes
@@ -159,7 +170,7 @@ export function QuickReply({
       gone.current = true;
       compose.hold(null);
       // What cannot reach the server stays in the browser, and goes to it later.
-      void leave().catch(() => {});
+      void last.current().catch(() => {});
     };
   }, []);
 

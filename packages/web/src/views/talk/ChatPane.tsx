@@ -70,11 +70,10 @@ export function ChatPane({
   const missing = !!at && !messages.some((message) => message.id === at);
   const pages = chat.data?.pages.length ?? 0;
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = chat;
+  const seeking = missing && pages > 0 && pages < SOUGHT_PAGES && hasNextPage;
   useEffect(() => {
-    if (missing && pages > 0 && pages < SOUGHT_PAGES && hasNextPage && !isFetchingNextPage) {
-      void fetchNextPage();
-    }
-  }, [missing, pages, hasNextPage, isFetchingNextPage, fetchNextPage]);
+    if (seeking && !chat.isFetchNextPageError && !isFetchingNextPage) void fetchNextPage();
+  }, [seeking, chat.isFetchNextPageError, isFetchingNextPage, fetchNextPage]);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [menu, setMenu] = useState(false);
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -84,7 +83,14 @@ export function ChatPane({
   const leaving = useRef(false);
 
   const upTo = view?.seq;
-  const unread = messages.some((message) => !message.seen);
+  // Opened at an older mail, what came after it has not been on the screen until he is at the end.
+  const [above, setAbove] = useState(!!at);
+  const behind =
+    above &&
+    (seeking ||
+      messages.findIndex((message) => message.id === at) <
+        messages.findLastIndex((message) => !message.seen));
+  const unread = !behind && messages.some((message) => !message.seen);
   useEffect(() => {
     if (!unread || upTo === undefined) return;
     const read = () => {
@@ -273,6 +279,7 @@ export function ChatPane({
                   onEarlier={earlier}
                   actions={actions}
                   at={at}
+                  onEnd={() => setAbove(false)}
                 />
                 <QuickReply key={view.id} chat={view} picked={picked} input={line} />
               </>

@@ -263,3 +263,94 @@ test('the choice is made in the settings and is the account’s', async ({ page 
   await page.goto('/archive');
   await expect(page).toHaveURL(/\/talk\/archive/);
 });
+
+/** Threads of the inbox with something unread, as the folders count them. */
+const unreadThreads = async (page: Page) =>
+  ((await (await page.request.get('/api/folders')).json()) as { inbox: number }).inbox;
+const atOld = async (page: Page) => {
+  await read(page, 'Way back');
+  await toLayout(page, 'talk');
+  await expect(page.getByRole('main').getByText('The old one.')).toBeInViewport();
+};
+
+test('opening at an older mail reads nothing he has not seen, and asks no more than once', async ({
+  page,
+}) => {
+  await open(page);
+  await from('Way back', 'The old one.');
+  await read(page, 'Way back');
+  // More than a page of the conversation comes after it.
+  for (let n = 1; n <= 35; n++) await from(`Later ${n}`, `The number ${n}.`);
+  await expect(row(page, 'Later 35')).toBeVisible();
+  const unread = await unreadThreads(page);
+  await atOld(page);
+  await page.waitForTimeout(1_000);
+  expect(await unreadThreads(page)).toBe(unread);
+  await page.getByRole('main').getByText('The old one.').hover();
+  await page.mouse.wheel(0, 100_000);
+  await expect.poll(() => unreadThreads(page)).toBe(unread - 35);
+
+  // Older pages that fail to come are not asked for again and again.
+  await toLayout(page, 'desk');
+  let asked = 0;
+  await page.route(
+    (url) => url.searchParams.has('before'),
+    (route) => {
+      asked += 1;
+      return route.fulfill({ status: 500, body: '{}' });
+    },
+  );
+  await read(page, 'Way back');
+  await toLayout(page, 'talk');
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  await page.waitForTimeout(1_500);
+  expect(asked).toBeLessThan(3);
+});
+
+test('words typed before the line knows whom they go to are still a draft', async ({ page }) => {
+  await open(page);
+  await from('Delta', 'One more.');
+  await read(page, 'Delta');
+  await page.route(
+    (url) => url.pathname === '/api/replies' && url.searchParams.has('mode'),
+    async (route) => {
+      await new Promise((later) => setTimeout(later, 2_000));
+      await route.continue();
+    },
+  );
+  await toLayout(page, 'talk');
+  await page.getByRole('main').getByRole('textbox', { name: 'Message' }).fill('Typed early');
+  await pick(page, 'Layout', 'Desk');
+  await folder(page, 'Drafts').click();
+  await expect(page.getByRole('list', { name: 'Drafts' })).toContainText('Typed early');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await discardDrafts(page);
+});
+
+test('a line left before its draft was made has it again on return', async ({ page }) => {
+  await open(page);
+  await from('Echo', 'Still there?');
+  await read(page, 'Echo');
+  await page.route(
+    (url) => url.pathname === '/api/replies',
+    async (route) => {
+      if (route.request().method() === 'POST') {
+        await new Promise((later) => setTimeout(later, 2_000));
+      }
+      await route.continue();
+    },
+  );
+  await toLayout(page, 'talk');
+  const line = page.getByRole('main').getByRole('textbox', { name: 'Message' });
+  await expect(page.getByRole('main').getByText('To:')).toBeVisible();
+  await line.fill('Left in a hurry');
+  await pick(page, 'Layout', 'Desk');
+  await folder(page, 'Drafts').click();
+  await expect(page.getByRole('list', { name: 'Drafts' })).toContainText('Left in a hurry');
+  await toLayout(page, 'talk');
+  await page.getByRole('button', { name: 'People' }).first().click();
+  await row(page, 'Noi Parity').first().click();
+  await expect(line).toHaveValue('Left in a hurry');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await discardDrafts(page);
+});

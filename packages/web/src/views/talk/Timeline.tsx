@@ -18,6 +18,7 @@ export function Timeline({
   onEarlier,
   actions,
   at,
+  onEnd,
 }: {
   chat: ChatView;
   messages: ChatMessage[];
@@ -27,6 +28,8 @@ export function Timeline({
   actions: MessageActions;
   /** A mail to scroll to in place of the end, once it is here. */
   at: string;
+  /** The newest mail is on the screen. */
+  onEnd(): void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -44,6 +47,7 @@ export function Timeline({
       held.current = null;
       atEnd.current = false;
       wanted.scrollIntoView({ block: 'center' });
+      if (view.scrollHeight - view.scrollTop - view.clientHeight < AT_END) onEnd();
     } else if (held.current !== null) {
       view.scrollTop = view.scrollHeight - held.current;
       held.current = null;
@@ -67,6 +71,7 @@ export function Timeline({
       ref={box}
       onScroll={({ currentTarget: view }) => {
         atEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight < AT_END;
+        if (atEnd.current && !sought.current) onEnd();
       }}
       className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 md:px-6"
     >
