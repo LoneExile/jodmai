@@ -66,7 +66,7 @@ describe('conversations of Talk', () => {
     const before = await chats();
     await store.db.updateTable('messages').set({ chat_id: null }).execute();
     await store.db.deleteFrom('chats').execute();
-    await assignMissingChats(store.db);
+    await assignMissingChats(store.db, { info: () => {}, error: () => {} });
     expect(await chats()).toEqual(before);
     const loose = await store.db
       .selectFrom('messages')

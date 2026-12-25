@@ -11,6 +11,7 @@ import type { ParsedMail } from '@jodmai/core/types';
 import { type Selectable, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import type { DB, Derived } from '../db/schema.ts';
+import { placeForged } from './chats.ts';
 import type { IndexDeps } from './index-message.ts';
 import { INDEX_VERSION, prepare } from './prepare.ts';
 import { ensurePeople } from './records.ts';
@@ -157,6 +158,9 @@ export async function writeParts(
       .insertInto('message_participants')
       .values(participants.map((p) => ({ ...p, message_id: messageId, owner_id: ownerId })))
       .execute();
+  }
+  if (message.direction === 'out' && !unsent) {
+    await placeForged(trx, ownerId, others(participants, mine, ['to', 'cc', 'bcc']));
   }
   if (attachments.length > 0) {
     await trx

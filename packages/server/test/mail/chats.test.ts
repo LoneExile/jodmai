@@ -2,10 +2,11 @@
 import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { reindexMail } from '../../src/cli/reindex.ts';
-import { acceptInbound } from '../../src/ingest/accept.ts';
+import { acceptImport, acceptInbound } from '../../src/ingest/accept.ts';
 import { indexDelivery } from '../../src/ingest/index-message.ts';
+import { assignMissingChats } from '../../src/ingest/runner.ts';
 import { act } from '../../src/mail/actions.ts';
-import { mergePeople, splitAddress } from '../../src/mail/people.ts';
+import { chooseForChat, mergePeople, splitAddress } from '../../src/mail/people.ts';
 import { type Browser, type Harness, harness, jsonOf } from '../auth/app.ts';
 
 let server: Harness;
@@ -24,7 +25,12 @@ afterEach(async () => {
   await server.close();
 });
 
-async function arrive(from: string, subject: string, more: string[] = []) {
+async function arrive(
+  from: string,
+  subject: string,
+  more: string[] = [],
+  dmarc: 'pass' | 'fail' = 'pass',
+) {
   const id = `<${++keys}@mail.example>`;
   const text = [
     `From: ${from}`,
@@ -37,7 +43,7 @@ async function arrive(from: string, subject: string, more: string[] = []) {
     '',
   ].join('\r\n');
   const { deliveryId } = await acceptInbound(server.deps, owner, {
-    auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass' },
+    auth: { spf: dmarc, dkim: dmarc, dmarc },
     key: `${keys}.eml`,
     from: 'bounce@example.com',
     to: 'me@example.org',
@@ -193,5 +199,84 @@ describe('who is who', () => {
       .transaction()
       .execute((trx) => splitAddress(trx, owner, home, 'ann@example.com'));
     expect(again).toBeNull();
+  });
+});
+
+/** A mail of his, as his Sent folder had it. */
+async function wrote(to: string, subject: string) {
+  const text = `From: me@example.org\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${++keys}@mail.example>\r\n\r\nHello.\r\n`;
+  const { deliveryId } = await acceptImport(
+    server.deps,
+    owner,
+    new TextEncoder().encode(text),
+    { folder: 'Sent', fromSent: true },
+    new Date(Date.UTC(2026, 10, 1, 0, keys)),
+  );
+  await indexDelivery(server.deps, deliveryId);
+}
+
+describe('who a mail stands with, once more is known', () => {
+  it('sets apart a forged mail that came before he wrote to whom it claims to be', async () => {
+    await arrive('Cy <cy@example.com>', 'Pay me', [], 'fail');
+    expect(await chats()).toEqual(['direct cy@example.com: Pay me']);
+    await wrote('cy@example.com', 'Lunch?');
+    expect((await chats()).filter((line) => line.startsWith('direct'))).toEqual([
+      'direct cy@example.com: Lunch?',
+    ]);
+    expect((await chats()).some((line) => line.startsWith('unverified'))).toBe(true);
+  });
+
+  it('keeps a mail of somebody outside a thread with them after they are joined to another', async () => {
+    const first = `${keys + 1}@mail.example`;
+    await arrive('ann@example.com', 'Lunch');
+    await arrive('eve@example.com', 'Me too', [`In-Reply-To: <${first}>`]);
+    await arrive('eve@work.example', 'Report');
+    const home = await person('eve@example.com');
+    const work = await person('eve@work.example');
+    await server.db.transaction().execute((trx) => mergePeople(trx, owner, work, home));
+    expect(await chats()).toContain('newcomer eve@example.com,eve@work.example: Me too');
+  });
+
+  it('keeps what he chose for a conversation of many when two of them are joined', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => `p${i}@example.com`);
+    await arrive('ann@example.com', 'Plans', [`Cc: ${many.join(', ')}`]);
+    const { id: chat } = await server.db.selectFrom('chats').select('id').executeTakeFirstOrThrow();
+    await server.db
+      .transaction()
+      .execute((trx) => chooseForChat(trx, owner, chat, { notify: 'never' }));
+    await server.db.transaction().execute(async (trx) => {
+      const [one, two] = [await person('p1@example.com'), await person('p2@example.com')];
+      await mergePeople(trx, owner, one, two);
+    });
+    const chosen = await server.db
+      .selectFrom('chats as c')
+      .innerJoin('chat_prefs as p', 'p.key', 'c.key')
+      .select('p.notify')
+      .execute();
+    expect(chosen).toEqual([{ notify: 'never' }]);
+  });
+
+  it('takes an address he adds later out of the conversations it was somebody in', async () => {
+    await arrive('ann@example.com', 'Both', ['Cc: me+shop@example.net']);
+    expect(await chats()).toEqual(['group ann@example.com,me+shop@example.net: Both']);
+    await browser.post('/api/addresses', { address: 'me@example.net', kind: 'external' });
+    expect(await chats()).toEqual(['direct ann@example.com: Both']);
+  });
+
+  it('puts the other threads in conversations when one cannot be', async () => {
+    await arrive('ann@example.com', 'Boom');
+    await arrive('bo@example.com', 'Fine');
+    await server.db.updateTable('messages').set({ chat_id: null }).execute();
+    await server.db.deleteFrom('chats').execute();
+    await sql`create function refuse() returns trigger language plpgsql as
+      $$ begin raise exception 'no'; end $$`.execute(server.db);
+    await sql`create trigger refuse before update of chat_id on messages for each row
+      when (new.subject = 'Boom') execute function refuse()`.execute(server.db);
+    const failed = new Set<string>();
+    const log = { info: () => {}, error: () => {} };
+    expect(await assignMissingChats(server.db, log, failed)).toBe(2);
+    expect(await chats()).toEqual(['direct bo@example.com: Fine']);
+    expect(failed.size).toBe(1);
+    expect(await assignMissingChats(server.db, log, failed)).toBe(0);
   });
 });

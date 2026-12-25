@@ -75,6 +75,39 @@ describe('which conversation a mail is in', () => {
     expect(side).toMatchObject({ key: 'talk:p:noi', kind: 'direct', memberIds: ['p:noi'] });
   });
 
+  it('keeps a private answer private, however it is addressed', () => {
+    const ways = [
+      { to: at('arin@arin.example'), cc: at('noi@example.com') },
+      { to: at('noi@example.com'), bcc: at('arin@arin.example') },
+      { to: [] },
+    ];
+    for (const way of ways) {
+      expect(chat({ mail: mail(way), threadChat: trip }).key, JSON.stringify(way)).toBe(
+        'talk:p:noi',
+      );
+    }
+    // In a thread that began between him and one of them, a third's answer is the third's.
+    const two: ChatRef = { key: 'talk:p:noi', kind: 'direct', memberIds: ['p:noi'] };
+    const third = mail({ from: { address: 'theo@example.com' } });
+    expect(chat({ mail: third, threadChat: two }).key).toBe('talk:p:theo');
+    expect(written({ to: at('theo@example.com') }, { threadChat: two }).key).toBe('talk:p:theo');
+    expect(written({ to: at('noi@example.com') }, { threadChat: two }).key).toBe(two.key);
+  });
+
+  it('keeps his answer to a list in the list, and one to a member between the two', () => {
+    const post = chat({
+      mail: mail({
+        listId: 'garden.lists.example',
+        to: at('garden@lists.example'),
+        from: { address: 'kanya@example.com' },
+      }),
+    });
+    expect(written({ to: at('garden@lists.example') }, { threadChat: post }).key).toBe(post.key);
+    expect(written({ to: at('kanya@example.com') }, { threadChat: post }).key).toBe('talk:p:kanya');
+    const aside = mail({ from: { address: 'kanya@example.com' } });
+    expect(chat({ mail: aside, threadChat: post }).key).toBe('talk:p:kanya');
+  });
+
   it('keeps what he writes to one of a group between the two of them', () => {
     expect(written({ to: at('noi@example.com') }, { threadChat: trip }).key).toBe('talk:p:noi');
     expect(written({ to: [], bcc: at('theo@example.com') }, { threadChat: trip }).key).toBe(

@@ -12,7 +12,7 @@ import { ensurePeople } from './records.ts';
 /** The longest key kept as it reads; an index takes no more, and a mail may name thousands. */
 const LONGEST_KEY = 400;
 
-const bounded = (key: string) =>
+export const bounded = (key: string) =>
   key.length <= LONGEST_KEY
     ? key
     : `${key.slice(0, key.indexOf(':'))}:#${createHash('sha256').update(key).digest('hex')}`;
@@ -92,13 +92,14 @@ async function standing(trx: Db, ids: string[]): Promise<Map<string, Kept>> {
  *
  * @param most at most this many besides the first; a long thread placed at once would hold up
  *   the server
+ * @param anew look at every mail again: who is who has changed
  * @returns how many are still in no conversation
  */
 export async function assignThread(
   trx: Db,
   ownerId: string,
   threadId: string,
-  most = Number.POSITIVE_INFINITY,
+  { most = Number.POSITIVE_INFINITY, anew = false } = {},
 ): Promise<number> {
   const rows = await trx
     .selectFrom('messages')
@@ -190,10 +191,11 @@ export async function assignThread(
   /** Its place cannot have changed: it is where the thread is, or in an entry of its own. */
   const settled = (row: Message) => {
     const chat = row.chat_id ? chats.get(row.chat_id) : undefined;
-    if (!chat) return false;
+    if (anew || !chat) return false;
     if (row.newcomer) return chat.kind === 'newcomer';
     if (chat.kind === 'unverified') return !row.verified;
-    return chat.key === threadKey;
+    // Whom a mail that failed a check claims to be may have become somebody he knows.
+    return row.verified && chat.key === threadKey;
   };
   const others = rows.filter((row) => row !== starter && !settled(row));
   // What has no place yet goes first when not all can be done at once. Where the first mail
@@ -239,4 +241,21 @@ export async function assignThread(
   for (const row of rows) if (row.chat_id) touched.add(row.chat_id);
   await refreshChats(trx, [...touched]);
   return others.slice(taken.length).filter((row) => row.chat_id === null).length;
+}
+
+/** Mail that failed a check stands apart once its sender is somebody the owner knows. */
+export async function placeForged(
+  trx: Db,
+  ownerId: string,
+  addresses: { address: string }[],
+): Promise<void> {
+  if (addresses.length === 0) return;
+  const keys = addresses.map((one) => addressKey(one.address));
+  const { rows } = await sql<{ thread_id: string }>`
+    select distinct m.thread_id from messages m
+      join chats c on c.id = m.chat_id and c.kind <> 'unverified'
+      where m.owner_id = ${ownerId} and m.direction = 'in' and not m.verified
+        and m.from_key = any(${keys}::text[])
+  `.execute(trx);
+  for (const { thread_id: threadId } of rows) await assignThread(trx, ownerId, threadId);
 }

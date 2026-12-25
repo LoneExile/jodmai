@@ -7,11 +7,11 @@ import { addressKey } from '@jodmai/core/address';
 import type { NotifyChoice } from '@jodmai/core/api';
 import { sql } from 'kysely';
 import type { Db } from '../db/client.ts';
-import { assignThread } from '../ingest/chats.ts';
+import { assignThread, bounded } from '../ingest/chats.ts';
 import { change, lockOwner, ownerAddresses } from '../ingest/derived.ts';
 import { labelId } from '../ingest/records.ts';
 
-/** Every thread a mail of these addresses is in is placed again. */
+/** Every thread a mail of these addresses is in is placed again, each mail of it anew. */
 async function place(trx: Db, ownerId: string, keys: string[]): Promise<void> {
   const { rows } = await sql<{ thread_id: string }>`
     select distinct m.thread_id from messages m
@@ -20,7 +20,24 @@ async function place(trx: Db, ownerId: string, keys: string[]): Promise<void> {
           select 1 from message_participants p
             where p.message_id = m.id and p.address_key = any(${keys}::text[])))
   `.execute(trx);
-  for (const { thread_id: threadId } of rows) await assignThread(trx, ownerId, threadId);
+  for (const { thread_id: threadId } of rows) {
+    await assignThread(trx, ownerId, threadId, { anew: true });
+  }
+}
+
+/** An address found to be the owner's: the conversations its mail is in are worked out again. */
+export async function placeOwn(trx: Db, ownerId: string, address: string): Promise<void> {
+  await lockOwner(trx, ownerId);
+  const { rows } = await sql<{ thread_id: string }>`
+    select distinct m.thread_id from message_participants p
+      join messages m on m.id = p.message_id
+      -- A plus tag on one of his addresses is still his.
+      where p.owner_id = ${ownerId}
+        and regexp_replace(p.address_key, '[+][^@]*@', '@') = ${addressKey(address)}
+  `.execute(trx);
+  for (const { thread_id: threadId } of rows) {
+    await assignThread(trx, ownerId, threadId, { anew: true });
+  }
 }
 
 const personOf = (trx: Db, ownerId: string, id: string) =>
@@ -43,19 +60,34 @@ const addressesOf = async (trx: Db, personId: string) =>
 
 /** What he chose for the conversations of the one person holds for those of the other. */
 async function movePrefs(trx: Db, ownerId: string, fromId: string, intoId: string): Promise<void> {
+  // By who is in them: the key of a conversation of many does not name them.
+  const { rows } = await sql<{ key: string; members: string[] }>`
+    select c.key, array_agg(k.person_id::text) as members
+      from chats c join chat_members k on k.chat_id = c.id
+      where c.owner_id = ${ownerId}
+        and c.id in (select chat_id from chat_members where person_id = ${fromId})
+      group by c.id, c.key
+  `.execute(trx);
+  const members = new Map(rows.map((row) => [row.key, row.members]));
   const prefs = await trx
     .selectFrom('chat_prefs')
     .selectAll()
     .where('owner_id', '=', ownerId)
-    .where('key', 'like', `%${fromId}%`)
+    // Also of one with no mail at present, whose key names its people.
+    .where((eb) =>
+      eb.or([
+        eb('key', 'like', `%${fromId}%`),
+        eb('key', 'in', members.size > 0 ? [...members.keys()] : [null]),
+      ]),
+    )
     .execute();
   for (const pref of prefs) {
     const colon = pref.key.indexOf(':');
-    const ids = pref.key.slice(colon + 1).split(',');
+    const ids = members.get(pref.key) ?? pref.key.slice(colon + 1).split(',');
     const renamed = [...new Set(ids.map((id) => (id === fromId ? intoId : id)))].sort();
     await trx
       .insertInto('chat_prefs')
-      .values({ ...pref, key: `${pref.key.slice(0, colon + 1)}${renamed.join(',')}` })
+      .values({ ...pref, key: bounded(`${pref.key.slice(0, colon + 1)}${renamed.join(',')}`) })
       .onConflict((conflict) => conflict.doNothing())
       .execute();
     await trx

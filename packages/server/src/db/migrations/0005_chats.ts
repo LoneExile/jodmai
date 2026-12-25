@@ -41,6 +41,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       add column chat_id uuid references chats on delete set null,
       add column blind_copied boolean not null default false`.execute(db);
   await sql`create index messages_chat on messages (chat_id, received_at desc, id)`.execute(db);
+  // Looked through when somebody becomes known: what claimed to be them may stand with theirs.
+  await sql`create index messages_unverified on messages (owner_id, from_key) where not verified`.execute(
+    db,
+  );
   await sql`create index messages_unchatted on messages (owner_id) where chat_id is null`.execute(
     db,
   );

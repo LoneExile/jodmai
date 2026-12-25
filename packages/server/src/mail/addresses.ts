@@ -2,6 +2,7 @@
 import { addressKey, parseAddress } from '@jodmai/core/address';
 import type { Db } from '../db/client.ts';
 import type { AddressKind } from '../db/schema.ts';
+import { placeOwn } from './people.ts';
 
 const COLUMNS = [
   'address',
@@ -52,7 +53,10 @@ export async function addAddress(db: Db, ownerId: string, input: string, externa
     if (error.constraint === 'addresses_one_primary') return insert('alias');
     throw error;
   });
-  return added ? { status: 'added' as const, address: added } : { status: 'exists' as const };
+  if (!added) return { status: 'exists' as const };
+  // Mail taken in before may have been placed as if it were somebody else's.
+  await db.transaction().execute((trx) => placeOwn(trx, ownerId, added.address));
+  return { status: 'added' as const, address: added };
 }
 
 export type AddressChange = {

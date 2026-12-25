@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../db/client.ts';
 import type { MailReader } from '../mail/reader.ts';
+import { placeForged } from './chats.ts';
 import { change, ownerAddresses, sentArrival, writeParts } from './derived.ts';
 import { prepare } from './prepare.ts';
 import { ensurePeople } from './records.ts';
@@ -57,10 +58,7 @@ export async function writtenTo(trx: Db, ownerId: string, messageId: string): Pr
     .where('role', 'in', ['to', 'cc', 'bcc'])
     .execute();
   const mine = await ownerAddresses(trx, ownerId);
-  await ensurePeople(
-    trx,
-    ownerId,
-    people.filter((one) => !mine(one.address)),
-    true,
-  );
+  const written = people.filter((one) => !mine(one.address));
+  await ensurePeople(trx, ownerId, written, true);
+  await placeForged(trx, ownerId, written);
 }

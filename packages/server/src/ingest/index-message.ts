@@ -12,6 +12,7 @@ import type { Db } from '../db/client.ts';
 import type { Log } from '../log.ts';
 import type { MailReader } from '../mail/reader.ts';
 import { queueNotification } from '../push/queue.ts';
+import { placeForged } from './chats.ts';
 import {
   arrivalOf,
   change,
@@ -189,7 +190,9 @@ async function attach(
         .set({ direction: 'out' })
         .where('id', '=', existing.id)
         .execute();
-      await ensurePeople(trx, ownerId, others(participants, mine, ['to', 'cc', 'bcc']), true);
+      const written = others(participants, mine, ['to', 'cc', 'bcc']);
+      await ensurePeople(trx, ownerId, written, true);
+      await placeForged(trx, ownerId, written);
       await placeMail(trx, ownerId, existing.id);
       changed = true;
     }

@@ -5,6 +5,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { sql } from 'kysely';
 import type { Db } from '../db/client.ts';
+import type { Log } from '../log.ts';
 import { assignThread } from './chats.ts';
 import { fault, lockOwner, rebuild } from './derived.ts';
 import { type IndexDeps, indexDelivery } from './index-message.ts';
@@ -22,25 +23,39 @@ const build: Work = async (deps, id) => (await rebuild(deps, id)) === 'attention
 
 /** Messages of one thread put in their conversations before others get their turn. */
 const AT_ONCE = 10;
+/** And so many threads before new mail is looked for again. */
+const THREADS = 20;
 
-/** Mail taken in before conversations of Talk were kept is put in them, thread by thread. */
-export async function assignMissingChats(db: Db, signal?: AbortSignal): Promise<void> {
+/**
+ * Puts mail that is in no conversation of Talk into one: what was taken in before they were
+ * kept. A few threads at a time. One that cannot be is logged, added to `failed`, and left
+ * until the next start. Returns how many threads it took on.
+ */
+export async function assignMissingChats(
+  db: Db,
+  log: Log,
+  failed: Set<string> = new Set(),
+): Promise<number> {
   const threads = await db
     .selectFrom('messages')
     .select(['owner_id', 'thread_id'])
     .distinct()
     .where('chat_id', 'is', null)
+    .where(sql<boolean>`not (thread_id = any(${[...failed]}::uuid[]))`)
+    .limit(THREADS)
     .execute();
   for (const { owner_id: ownerId, thread_id: threadId } of threads) {
-    // A long conversation of many a few at a time: others are served in between.
-    for (let left = 1; left > 0; ) {
-      if (signal?.aborted) return;
-      left = await db.transaction().execute(async (trx) => {
+    try {
+      await db.transaction().execute(async (trx) => {
         await lockOwner(trx, ownerId);
-        return assignThread(trx, ownerId, threadId, AT_ONCE);
+        await assignThread(trx, ownerId, threadId, { most: AT_ONCE });
       });
+    } catch (error) {
+      failed.add(threadId);
+      log.error(`the conversation of a thread could not be worked out: ${fault(error)}`);
     }
   }
+  return threads.length;
 }
 
 /**
@@ -126,6 +141,7 @@ export async function runIndexer(
     if (due) await take(due.work, due.id, due.failing_since);
   }
 
+  const unplaced = new Set<string>();
   let upgraded = false;
   let starting = true;
   while (!signal.aborted) {
@@ -138,12 +154,13 @@ export async function runIndexer(
           .where('derived', '=', 'done')
           .where('index_version', '<', INDEX_VERSION)
           .execute();
-        await assignMissingChats(deps.db, signal);
         upgraded = true;
       }
       // New mail first, then what waits to be made anew, then one of what failed.
       await pending();
       if (done === 0) await waiting();
+      // After new mail, so that an upgrade does not hold it back.
+      done += await assignMissingChats(deps.db, deps.log, unplaced);
       if (done === 0) {
         await attention(starting);
         starting = false;

@@ -18,7 +18,13 @@ export type ChatKind =
   | 'unverified'
   /** Somebody writing into a thread they take no part in. */
   | 'newcomer';
-export type ChatRef = { key: string; kind: ChatKind; memberIds: string[] };
+export type ChatRef = {
+  key: string;
+  kind: ChatKind;
+  memberIds: string[];
+  /** Of a list: whom the mail was written to, so that his answer to the list stays in it. */
+  posts?: string[];
+};
 
 export type ChatMail = Pick<
   ParsedMail,
@@ -40,10 +46,6 @@ export type ChatInput = {
   /** He has written in this thread. */
   inThreadHeWrote: boolean;
 };
-
-/** More than the two of them see what is said there. */
-const many = (chat: ChatRef) =>
-  chat.kind === 'list' || chat.kind === 'blind' || chat.memberIds.length > 1;
 
 export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
   const { direction, mail, me, personFor, threadChat } = input;
@@ -67,6 +69,18 @@ export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
   });
   const between = (ids: string[]) =>
     chat(ids.length > 1 ? 'group' : 'direct', `talk:${ids.join(',')}`, ids);
+  /** The one person the mail passes between him and, if it is nobody else's. */
+  const privateWith = (): string | null => {
+    if (!incoming) {
+      const to = people([...shown, ...blind]);
+      return to.length === 1 ? (to[0] as string) : null;
+    }
+    const sender = from === null ? undefined : people([from])[0];
+    // Everybody it shows is him or its sender: so also a blind copy, or one they copied to
+    // themselves. A list shows whom it pleases.
+    if (sender === undefined || mail.listId !== null) return null;
+    return people(shown).every((id) => id === sender) ? sender : null;
+  };
 
   if (incoming) {
     // Who it is from is all a conversation goes by: a mail that names nobody is nobody's.
@@ -81,22 +95,24 @@ export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
   }
 
   if (threadChat) {
-    if (many(threadChat)) {
-      // What passes between him and one person only is not shown as if the rest saw it.
-      const toHimAlone = shown.length > 0 && shown.every(mine);
-      const others = incoming
-        ? toHimAlone
-          ? people([from as string])
-          : []
-        : people([...shown, ...blind]);
-      if (others.length === 1) return between(others);
+    // What passes between him and one person only is never shown as if anybody else saw it,
+    // whoever the thread's conversation is with.
+    const other = privateWith();
+    if (
+      other !== null &&
+      !threadChat.posts?.includes(other) &&
+      !(threadChat.memberIds.length === 1 && threadChat.memberIds[0] === other)
+    ) {
+      return between([other]);
     }
     return { ...threadChat, blindCopied };
   }
 
   if (incoming) {
     // Who posts to a list changes from mail to mail: it is nobody's in particular.
-    if (mail.listId !== null) return chat('list', `list:${mail.listId}`, []);
+    if (mail.listId !== null) {
+      return { ...chat('list', `list:${mail.listId}`, []), posts: people(shown) };
+    }
     if (isAutomated(mail) && !input.inThreadHeWrote && !mine(from as string)) {
       const { id } = personFor(from as string);
       return chat('update', `upd:${id}`, [id]);
