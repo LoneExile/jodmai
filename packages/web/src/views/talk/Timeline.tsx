@@ -17,6 +17,7 @@ export function Timeline({
   loading,
   onEarlier,
   actions,
+  at,
 }: {
   chat: ChatView;
   messages: ChatMessage[];
@@ -24,16 +25,26 @@ export function Timeline({
   loading: boolean;
   onEarlier(): void;
   actions: MessageActions;
+  /** A mail to scroll to in place of the end, once it is here. */
+  at: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   /** How far from the end the reader was as older mail was asked for. */
   const held = useRef<number | null>(null);
+  const sought = useRef(at);
   // biome-ignore lint/correctness/useExhaustiveDependencies: as the mails on screen change
   useLayoutEffect(() => {
     const view = box.current;
     if (!view) return;
-    if (held.current !== null) {
+    const wanted =
+      sought.current && view.querySelector(`[data-mail="${CSS.escape(sought.current)}"]`);
+    if (wanted) {
+      sought.current = '';
+      held.current = null;
+      atEnd.current = false;
+      wanted.scrollIntoView({ block: 'center' });
+    } else if (held.current !== null) {
       view.scrollTop = view.scrollHeight - held.current;
       held.current = null;
     } else if (atEnd.current) view.scrollTop = view.scrollHeight;

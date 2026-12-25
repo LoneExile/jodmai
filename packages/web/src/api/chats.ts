@@ -2,9 +2,11 @@ import type {
   ChatFile,
   ChatList,
   ChatView,
+  DeskPlace,
   Draft,
   NotifyChoice,
   ReplyAddress,
+  TalkPlace,
 } from '@jodmai/core/api';
 import type { Lane } from '@jodmai/core/chat';
 import type { ReplyMode } from '@jodmai/core/reply';
@@ -16,6 +18,8 @@ export const listChats = (lane: Lane, cursor: string | null) =>
 export const fetchChat = (id: string, before: string | null) =>
   get<ChatView>(`/chats/${id}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`);
 export const fetchChatFiles = (id: string) => get<ChatFile[]>(`/chats/${id}/files`);
+export const placeInTalk = (threadId: string) => get<TalkPlace>(`/threads/${threadId}/chat`);
+export const placeInDesk = (chatId: string) => get<DeskPlace>(`/chats/${chatId}/thread`);
 export const changeChat = (
   id: string,
   change: { lane?: 'people' | 'updates'; notify?: NotifyChoice | null },

@@ -20,6 +20,7 @@ export function LetterCard({ message, onRead }: { message: ChatMessage; onRead()
   ];
   return (
     <article
+      data-mail={message.id}
       aria-label={`Letter from ${message.outgoing ? 'you' : personName(message.from)}`}
       className={`flex ${message.outgoing ? 'justify-end' : ''}`}
     >

@@ -299,6 +299,10 @@ export type ChatMessage = Summary & {
   privately?: { chatId: string; who: Person; outgoing: boolean };
 };
 
+/** Where a thread of Desk stands in Talk: its conversation, and its newest mail there. */
+export type TalkPlace = { chatId: string; lane: Lane; messageId: string };
+/** Where a conversation of Talk stands in Desk: the thread to open, in a folder that lists it. */
+export type DeskPlace = { folder: Folder; threadId: string };
 export type ChatView = Pick<ChatListed, 'id' | 'kind' | 'lane' | 'members' | 'list' | 'notify'> & {
   /** A page, oldest first; the first page holds the newest. */
   messages: ChatMessage[];

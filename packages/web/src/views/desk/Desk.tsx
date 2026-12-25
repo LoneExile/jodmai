@@ -20,7 +20,7 @@ import { refresh, useLive } from '../../api/live.ts';
 import { fetchThread, fetchUnread } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
-import { ComposeProvider, useCompose } from '../../components/ComposeProvider.tsx';
+import { useCompose } from '../../components/ComposeProvider.tsx';
 import { Wordmark } from '../../components/Logo.tsx';
 import { useDrafts } from '../../components/SendState.tsx';
 import { DraftList } from './DraftList.tsx';
@@ -269,14 +269,6 @@ export function Conversation({
 }
 
 export function Desk({ me }: { me: Me }) {
-  return (
-    <ComposeProvider>
-      <Reader me={me} />
-    </ComposeProvider>
-  );
-}
-
-function Reader({ me }: { me: Me }) {
   const compose = useCompose();
   const [route, go] = useRoute();
   const [more, setMore] = useState(false);

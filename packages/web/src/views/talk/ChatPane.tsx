@@ -32,6 +32,9 @@ const LEAVES: Partial<Record<Action, { said: string; back: Action } | null>> = {
 const headButton =
   'flex h-9 min-w-9 items-center justify-center gap-2 rounded-md px-2 text-text-muted hover:bg-bg-hover hover:text-text pointer-coarse:h-11 pointer-coarse:min-w-11';
 
+/** As far back as a mail named from outside is looked for. */
+const SOUGHT_PAGES = 10;
+
 export function ChatPane({
   id,
   letter,
@@ -62,6 +65,16 @@ export function ChatPane({
     () => chat.data?.pages.toReversed().flatMap((page) => page.messages) ?? [],
     [chat.data],
   );
+  // The mail to open at, as the other layout had it; it may be some pages back.
+  const [at] = useState(() => (window.history.state as { at?: string } | null)?.at ?? '');
+  const missing = !!at && !messages.some((message) => message.id === at);
+  const pages = chat.data?.pages.length ?? 0;
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = chat;
+  useEffect(() => {
+    if (missing && pages > 0 && pages < SOUGHT_PAGES && hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage();
+    }
+  }, [missing, pages, hasNextPage, isFetchingNextPage, fetchNextPage]);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [menu, setMenu] = useState(false);
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -259,6 +272,7 @@ export function ChatPane({
                   loading={chat.isFetchingNextPage}
                   onEarlier={earlier}
                   actions={actions}
+                  at={at}
                 />
                 <QuickReply key={view.id} chat={view} picked={picked} input={line} />
               </>

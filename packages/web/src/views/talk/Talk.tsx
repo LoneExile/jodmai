@@ -22,7 +22,8 @@ import type { Me } from '../../api/auth.ts';
 import { explain } from '../../api/errors.ts';
 import { useLive } from '../../api/live.ts';
 import { Button } from '../../components/Button.tsx';
-import { ComposeProvider, useCompose } from '../../components/ComposeProvider.tsx';
+import { useCompose } from '../../components/ComposeProvider.tsx';
+import { LayoutButton } from '../../components/LayoutButton.tsx';
 import { Wordmark } from '../../components/Logo.tsx';
 import { useDrafts } from '../../components/SendState.tsx';
 import { navigate } from '../../navigate.ts';
@@ -48,14 +49,6 @@ const FOLDER_VIEWS: [Exclude<TalkView, Lane>, string, LucideIcon][] = [
 const LANE_NAMES = { people: 'People', updates: 'Updates', new: 'New' } as const;
 
 export function Talk({ me }: { me: Me }) {
-  return (
-    <ComposeProvider>
-      <Reader me={me} />
-    </ComposeProvider>
-  );
-}
-
-function Reader({ me }: { me: Me }) {
   const compose = useCompose();
   const [route, go] = useTalkRoute();
   const { view, id, letter } = route;
@@ -135,6 +128,7 @@ function Reader({ me }: { me: Me }) {
           <h1 className="mr-auto px-1 text-title font-bold md:hidden">
             {lane ? LANE_NAMES[lane] : view === 'drafts' ? 'Drafts' : NAMES[folder as Folder]}
           </h1>
+          <LayoutButton compact place="top-14 bottom-auto left-16 right-auto" />
           {settings}
           <Button onClick={compose.write} className="max-md:hidden">
             <PenLine className="size-4" aria-hidden="true" />

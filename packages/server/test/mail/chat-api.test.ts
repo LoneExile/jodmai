@@ -350,3 +350,105 @@ describe('where a conversation goes, and who is who', () => {
     expect((await browser.request('/api/chats?lane=spam')).status).toBe(400);
   });
 });
+
+describe('the same place in the other layout', () => {
+  const threadOf = async (id: string) =>
+    (
+      await server.db
+        .selectFrom('messages')
+        .select('thread_id')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    ).thread_id;
+  const inTalk = async (thread: string) => {
+    const response = await browser.request(`/api/threads/${thread}/chat`);
+    return response.status === 200 ? await response.json() : response.status;
+  };
+  const inDesk = async (chat: string) => {
+    const response = await browser.request(`/api/chats/${chat}/thread`);
+    return response.status === 200 ? await response.json() : response.status;
+  };
+
+  it('finds the conversation at the newest mail of a thread', async () => {
+    await wrote('ann@example.com');
+    const first = await arrive({ from: 'ann@example.com', subject: 'Trip' });
+    const second = await arrive({
+      from: 'ann@example.com',
+      subject: 'Re: Trip',
+      more: [`In-Reply-To: ${first.ref}`],
+    });
+    const chat = await chatOf('ann@example.com');
+    expect(await inTalk(await threadOf(first.id))).toEqual({
+      chatId: chat.id,
+      lane: 'people',
+      messageId: second.id,
+    });
+  });
+
+  it('opens the newest unread thread of a conversation, else the newest', async () => {
+    await wrote('ann@example.com', { subject: 'Hi' });
+    const older = await threadOf((await arrive({ from: 'ann@example.com', subject: 'A' })).id);
+    const newer = await threadOf((await arrive({ from: 'ann@example.com', subject: 'B' })).id);
+    const chat = await chatOf('ann@example.com');
+    const seen = async (thread: string) => {
+      const view = await get<ThreadView>(`/api/threads/${thread}?folder=inbox`);
+      await act('read', { threadId: thread, folder: 'inbox' }, view.seq);
+    };
+    await seen(newer);
+    expect(await inDesk(chat.id)).toEqual({ folder: 'inbox', threadId: older });
+    await seen(older);
+    expect(await inDesk(chat.id)).toEqual({ folder: 'inbox', threadId: newer });
+  });
+
+  it('names a folder that lists the thread', async () => {
+    await wrote('ann@example.com', { subject: 'Only mine' });
+    const chat = await chatOf('ann@example.com');
+    expect(await inDesk(chat.id)).toMatchObject({ folder: 'sent' });
+    const mail = await arrive({ from: 'ann@example.com', subject: 'Hers' });
+    const thread = await threadOf(mail.id);
+    const view = await get<ThreadView>(`/api/threads/${thread}?folder=inbox`);
+    await act('archive', { threadId: thread, folder: 'inbox' }, view.seq);
+    await act('read', { threadId: thread, folder: 'archive' }, view.seq);
+    expect(await inDesk(chat.id)).toEqual({ folder: 'archive', threadId: thread });
+    await arrive({ from: 'news@example.net', more: ['List-Unsubscribe: <mailto:x@example.net>'] });
+    const [news] = (await list('updates')).items;
+    expect(await inDesk(news?.id as string)).toMatchObject({ folder: 'updates' });
+  });
+
+  it('gives nothing of another account', async () => {
+    const mail = await arrive({ from: 'ann@example.com' });
+    const thread = await threadOf(mail.id);
+    const [chat] = (await list('new')).items;
+    const other = await server.db
+      .insertInto('users')
+      .values({ name: 'Cy', role: 'member' })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await server.db.updateTable('messages').set({ owner_id: other.id }).execute();
+    await server.db.updateTable('chats').set({ owner_id: other.id }).execute();
+    expect(await inTalk(thread)).toBe(404);
+    expect(await inDesk(chat?.id as string)).toBe(404);
+    expect(await inTalk('not-an-id')).toBe(404);
+  });
+});
+
+describe('the layout', () => {
+  it('is kept for the account, beside whatever else it chose', async () => {
+    expect(await get('/api/settings')).toEqual({ layout: 'desk', theme: 'system' });
+    await server.db
+      .insertInto('settings')
+      .values({ owner_id: owner, data: JSON.stringify({ theme: 'dark' }) })
+      .execute();
+    expect((await patch('/api/settings', { layout: 'talk' })).status).toBe(204);
+    expect(await get('/api/settings')).toEqual({ layout: 'talk', theme: 'dark' });
+    expect((await patch('/api/settings', { layout: 'desk' })).status).toBe(204);
+    expect(await get('/api/settings')).toEqual({ layout: 'desk', theme: 'dark' });
+  });
+
+  it('refuses anything else', async () => {
+    for (const body of [{}, { layout: 'other' }, { layout: 'talk', theme: 'dark' }]) {
+      expect((await patch('/api/settings', body)).status).toBe(400);
+    }
+    expect(await get('/api/settings')).toEqual({ layout: 'desk', theme: 'system' });
+  });
+});

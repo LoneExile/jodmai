@@ -159,6 +159,7 @@ export function Bubble({
   const pictures = message.files.length - files.length;
   return (
     <article
+      data-mail={message.id}
       aria-label={`Message from ${who}`}
       className={`group flex items-end gap-2 ${mine ? 'justify-end' : ''}`}
     >

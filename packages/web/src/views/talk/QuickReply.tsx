@@ -62,6 +62,8 @@ export function QuickReply({
   const making = useRef<Promise<Loaded> | null>(null);
   const holding = useRef<Loaded | null>(null);
   holding.current = draft;
+  /** Set once the line is off the screen. */
+  const gone = useRef(false);
   const pictures = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
 
@@ -77,7 +79,7 @@ export function QuickReply({
   const take = (loaded: Loaded | null) => {
     holding.current = loaded;
     setDraft(loaded);
-    compose.hold(loaded?.saver.key ?? null);
+    if (!gone.current) compose.hold(loaded?.saver.key ?? null);
     if (loaded) localStorage.removeItem(kept(chat.id));
   };
 
@@ -139,22 +141,27 @@ export function QuickReply({
     await localDrafts.delete(held.saver.key);
   };
 
+  /** Saves what a line left behind holds, waiting for a draft that is still being made. */
+  const leave = async () => {
+    const held = holding.current ?? (await making.current);
+    if (!held) return;
+    if (!held.saver.fields.text.trim() && held.files.length === 0) await forget();
+    else await held.saver.flush().finally(() => held.saver.stop());
+    // Whatever lists the drafts by now was asked before this one had the words.
+    await queries.invalidateQueries({ queryKey: ['drafts'] });
+  };
+
   // Left behind, his words are saved; with nothing in it the draft does not stay.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the conversation closes
-  useEffect(
-    () => () => {
-      const held = holding.current;
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
       compose.hold(null);
-      if (!held) return;
-      if (!held.saver.fields.text.trim() && held.files.length === 0) void forget();
-      else
-        void held.saver.flush().then(
-          () => held.saver.stop(),
-          () => held.saver.stop(),
-        );
-    },
-    [],
-  );
+      // What cannot reach the server stays in the browser, and goes to it later.
+      void leave().catch(() => {});
+    };
+  }, []);
 
   /** The draft, made with the first thing he does; for a new topic, one that answers nothing. */
   const make = (): Promise<Loaded> => {

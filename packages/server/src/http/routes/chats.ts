@@ -3,7 +3,13 @@ import type { NotifyChoice } from '@jodmai/core/api';
 import type { Lane } from '@jodmai/core/chat';
 import { type Context, Hono } from 'hono';
 import type { Deps } from '../../deps.ts';
-import { chatFiles, chatParts, chatView, listChats } from '../../mail/conversations.ts';
+import {
+  chatFiles,
+  chatParts,
+  chatView,
+  listChats,
+  placeInDesk,
+} from '../../mail/conversations.ts';
 import { chooseForChat } from '../../mail/people.ts';
 import { zipped } from '../../mail/zip.ts';
 import { jsonBody } from '../body.ts';
@@ -29,6 +35,12 @@ export function chatRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
     if (!lane || (given !== undefined && !cursor)) return bad(c);
     if (!Number.isInteger(limit) || limit < 1 || limit > MOST) return bad(c);
     return c.json(await listChats(db, c.var.user.id, lane, { cursor, limit }));
+  });
+
+  routes.get('/chats/:id/thread', async (c) => {
+    const id = c.req.param('id');
+    const place = isId(id) ? await placeInDesk(db, c.var.user.id, id) : null;
+    return place ? c.json(place) : missing(c);
   });
 
   routes.get('/chats/:id/messages', async (c) => {

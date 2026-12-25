@@ -1,0 +1,265 @@
+/** Desk and Talk are two views of one mailbox, and changing between them changes nothing else. */
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { expect, type Page, test } from '@playwright/test';
+import { eml, jodmai, mailbox, read, receive, root, rows, signIn } from './mail.ts';
+import { ENV_FILE, ORIGIN } from './settings.ts';
+
+test.describe.configure({ mode: 'serial' });
+
+const NOI = 'Noi Parity <noi@parity.example>';
+const from = (subject: string, body: string) =>
+  receive(eml(subject, body, { from: NOI }), 'noi@parity.example');
+const choose = async (page: Page, layout: 'desk' | 'talk') => {
+  const made = await page.request.patch('/api/settings', {
+    data: { layout },
+    headers: { origin: ORIGIN },
+  });
+  expect(made.status()).toBe(204);
+};
+
+/** An import says what it could not read by failing; the rest of it is in all the same. */
+function bring(path: string): string {
+  try {
+    return jodmai('import', path);
+  } catch (error) {
+    return String((error as { stdout?: string }).stdout);
+  }
+}
+
+let brought = false;
+async function open(page: Page, at = '/inbox') {
+  await signIn(page);
+  if (!brought) {
+    brought = true;
+    // Refused if a spec before this one added them.
+    for (const address of ['me@example.org', 'arin@arin.example']) {
+      try {
+        jodmai('address', 'add', address);
+      } catch {}
+    }
+    const hello = eml('Hello Noi', 'Hi.', { from: 'me@example.org', to: NOI });
+    for (const path of [
+      mailbox({ 'Sent/noi.eml': hello }),
+      join(root, 'test/corpus/demo'),
+      join(root, 'test/corpus'),
+    ]) {
+      expect(bring(path)).toMatch(/[1-9]\d* found/);
+    }
+    await from('Alpha', 'The first of the two.');
+    await from('Beta', 'The second of the two.');
+  }
+  await page.goto(at);
+}
+
+test.afterEach(async ({ page }) => {
+  await choose(page, 'desk');
+});
+
+const toLayout = async (page: Page, layout: 'desk' | 'talk') => {
+  await page.keyboard.press('g');
+  await page.keyboard.press('l');
+  await expect(page).toHaveURL(layout === 'talk' ? /\/talk\// : /^(?!.*\/talk).*$/);
+};
+const inChat = (page: Page) =>
+  page.getByRole('main').getByRole('heading', { level: 2, name: 'Noi Parity' });
+const row = (page: Page, text: string) => rows(page).filter({ hasText: text });
+const folder = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name });
+/** Chosen with the button: keys pressed in a field are words. */
+const pick = async (page: Page, button: string, layout: 'Desk' | 'Talk') => {
+  await page.getByRole('button', { name: button, exact: true }).click();
+  await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: layout }).click();
+};
+
+/** Every message each layout can bring on screen, asked of the server as its pages ask. */
+async function reachable(page: Page) {
+  const get = async <T>(path: string) => {
+    const answer = await page.request.get(`/api${path}`);
+    expect(answer.status(), path).toBe(200);
+    return (await answer.json()) as T;
+  };
+  type Page_<T> = { items: T[]; next: string | null };
+  const listed = async <T>(path: string) => {
+    const all: T[] = [];
+    let cursor = '';
+    do {
+      const page = await get<Page_<T>>(`${path}${cursor}`);
+      all.push(...page.items);
+      cursor = page.next ? `&cursor=${encodeURIComponent(page.next)}` : '';
+    } while (cursor);
+    return all;
+  };
+  const read = async (path: string, into: Set<string>) => {
+    let before = '';
+    do {
+      const view = await get<{ messages: { id: string }[]; earlier: string | null }>(
+        `${path}${before}`,
+      );
+      for (const message of view.messages) into.add(message.id);
+      const join_ = path.includes('?') ? '&' : '?';
+      before = view.earlier ? `${join_}before=${encodeURIComponent(view.earlier)}` : '';
+    } while (before);
+  };
+  const folderInto = async (name: string, into: Set<string>) => {
+    for (const thread of await listed<{ id: string }>(`/threads?folder=${name}`)) {
+      await read(`/threads/${thread.id}?folder=${name}`, into);
+    }
+  };
+  const desk = new Set<string>();
+  for (const name of ['inbox', 'starred', 'sent', 'archive', 'updates', 'junk', 'trash']) {
+    await folderInto(name, desk);
+  }
+  const talk = new Set<string>();
+  for (const lane of ['people', 'updates', 'new']) {
+    for (const chat of await listed<{ id: string }>(`/chats?lane=${lane}`)) {
+      await read(`/chats/${chat.id}/messages`, talk);
+    }
+  }
+  for (const name of ['sent', 'archive', 'junk', 'trash']) await folderInto(name, talk);
+  return { desk, talk };
+}
+
+test('every message of one layout is in the other', async ({ page }) => {
+  await open(page);
+  await expect(row(page, 'Beta')).toBeVisible();
+  const { desk, talk } = await reachable(page);
+  expect(desk.size).toBeGreaterThan(40);
+  expect([...desk].filter((id) => !talk.has(id))).toEqual([]);
+  expect([...talk].filter((id) => !desk.has(id))).toEqual([]);
+});
+
+test('what is read, starred or archived in one shows so in the other', async ({ page }) => {
+  await open(page);
+  await read(page, 'Alpha');
+  await page.keyboard.press('s');
+  await expect(row(page, 'Alpha').getByLabel('Starred')).toBeVisible();
+
+  // The conversation opens at the thread that was open, and reading it reads all of it.
+  await toLayout(page, 'talk');
+  await expect(inChat(page)).toBeVisible();
+  await expect(page.getByRole('main').getByText('The first of the two.')).toBeInViewport();
+  await expect(row(page, 'Noi Parity').getByRole('img', { name: 'Unread' })).toHaveCount(0);
+
+  await page.keyboard.press('s');
+  await toLayout(page, 'desk');
+  // And back at the newest thread of the conversation.
+  await expect(page.getByRole('heading', { level: 2, name: 'Beta' })).toBeVisible();
+  await expect(row(page, 'Alpha').getByLabel('Starred')).toHaveCount(0);
+
+  await toLayout(page, 'talk');
+  await expect(inChat(page)).toBeVisible();
+  await page.keyboard.press('e');
+  await expect(row(page, 'Noi Parity')).toHaveCount(0);
+  await toLayout(page, 'desk');
+  await expect(row(page, 'Alpha')).toHaveCount(0);
+  await folder(page, 'Archive').click();
+  await expect(row(page, 'Alpha')).toBeVisible();
+  await expect(row(page, 'Beta')).toBeVisible();
+});
+
+/** The specs that come after count their own drafts. */
+async function discardDrafts(page: Page) {
+  const listed = (await (await page.request.get('/api/drafts')).json()) as { id: string }[];
+  for (const { id } of listed) {
+    const { version } = (await (await page.request.get(`/api/drafts/${id}`)).json()) as {
+      version: number;
+    };
+    const gone = await page.request.delete(`/api/drafts/${id}`, {
+      headers: { origin: ORIGIN, 'if-match': `"${version}"` },
+    });
+    expect(gone.status()).toBe(204);
+  }
+}
+
+test('what is being written goes with him', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Write' }).first().click();
+  const composer = page.getByRole('dialog');
+  await composer.getByLabel('To', { exact: true }).fill('noi@parity.example');
+  await composer.getByLabel('To', { exact: true }).press('Enter');
+  await composer.getByLabel('Subject').fill('Carried over');
+  await composer.getByRole('textbox', { name: 'Message' }).fill('Half written');
+
+  await pick(page, 'Layout: Desk', 'Talk');
+  await expect(page).toHaveURL(/\/talk\//);
+  await expect(composer.getByLabel('Subject')).toHaveValue('Carried over');
+  await expect(composer.getByRole('textbox', { name: 'Message' })).toHaveText('Half written');
+  await pick(page, 'Layout', 'Desk');
+  await expect(composer.getByRole('textbox', { name: 'Message' })).toHaveText('Half written');
+  await composer.getByRole('button', { name: 'Close', exact: true }).click();
+
+  // What is typed in a line of Talk is a draft of Desk.
+  await from('Gamma', 'Are you there?');
+  await read(page, 'Gamma');
+  await toLayout(page, 'talk');
+  await page.getByRole('main').getByRole('textbox', { name: 'Message' }).fill('From the line');
+  await pick(page, 'Layout', 'Desk');
+  await expect(page).not.toHaveURL(/\/talk/);
+  await folder(page, 'Drafts').click();
+  const drafts = page.getByRole('list', { name: 'Drafts' });
+  await expect(drafts).toContainText('From the line');
+  await expect(drafts).toContainText('Carried over');
+  await discardDrafts(page);
+});
+
+/** A digest of every table but the one the choice is in. */
+async function dump(): Promise<Record<string, string>> {
+  const pg = createRequire(join(root, 'packages/server/package.json'))('pg');
+  const { DATABASE_URL } = JSON.parse(readFileSync(ENV_FILE, 'utf8')) as { DATABASE_URL: string };
+  const db = new pg.Client({ connectionString: DATABASE_URL });
+  await db.connect();
+  try {
+    const tables = await db.query(
+      `select table_name from information_schema.tables where table_schema = 'public'
+        and table_type = 'BASE TABLE' and table_name <> 'settings' order by table_name`,
+    );
+    const all: Record<string, string> = {};
+    for (const { table_name: table } of tables.rows as { table_name: string }[]) {
+      const { rows } = await db.query(
+        `select md5(coalesce(string_agg(t::text, ',' order by t::text), '')) as sum from "${table}" t`,
+      );
+      all[table] = (rows[0] as { sum: string }).sum;
+    }
+    return all;
+  } finally {
+    await db.end();
+  }
+}
+
+test('G then L changes the layout without a reload and stores only the choice', async ({
+  page,
+}) => {
+  await open(page);
+  await read(page, 'Gamma');
+  await toLayout(page, 'talk');
+  await expect(inChat(page)).toBeVisible();
+  await expect(row(page, 'Noi Parity').getByRole('img', { name: 'Unread' })).toHaveCount(0);
+  await toLayout(page, 'desk');
+  await expect(page.getByRole('heading', { level: 2 })).toBeVisible();
+  await page.evaluate(() => Object.assign(window, { stayed: true }));
+
+  const before = await dump();
+  for (let time = 0; time < 10; time++) {
+    await toLayout(page, time % 2 ? 'desk' : 'talk');
+    await expect(page.getByRole('main').getByRole('heading', { level: 2 })).toBeVisible();
+  }
+  expect(await dump()).toEqual(before);
+  expect(await page.evaluate(() => 'stayed' in window)).toBe(true);
+});
+
+test('the choice is made in the settings and is the account’s', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await page.getByRole('radio', { name: 'Talk' }).check();
+  await expect(page.getByRole('radio', { name: 'Talk' })).toBeChecked();
+  await page.getByRole('button', { name: 'Back to mail' }).click();
+  await expect(page).toHaveURL(/\/talk\//);
+  // Another visit, and an address of the other layout, both open in the chosen one.
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/talk\/people/);
+  await page.goto('/archive');
+  await expect(page).toHaveURL(/\/talk\/archive/);
+});

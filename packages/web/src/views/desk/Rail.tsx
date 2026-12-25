@@ -15,6 +15,7 @@ import { type Me, signOut, signOutOtherDevices } from '../../api/auth.ts';
 import { explain } from '../../api/errors.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
+import { LayoutButton } from '../../components/LayoutButton.tsx';
 import { Licences } from '../../components/Licences.tsx';
 import { isBlank, syncDrafts } from '../../drafts/open.ts';
 import { localDrafts } from '../../drafts/store.ts';
@@ -114,6 +115,7 @@ export function Account({ me, inSettings = false }: { me: Me; inSettings?: boole
   return (
     <div className="flex flex-col items-start gap-1 text-small">
       <p className="px-3 text-text-muted">{me.name}</p>
+      {!inSettings && <LayoutButton place="top-auto right-auto bottom-52 left-3" />}
       {!inSettings && (
         <Button variant="quiet" onClick={() => navigate('/settings/notifications')}>
           <SettingsIcon className="size-4" aria-hidden="true" />

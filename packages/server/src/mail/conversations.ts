@@ -11,8 +11,11 @@ import type {
   ChatMember,
   ChatMessage,
   ChatView,
+  DeskPlace,
+  Folder,
   NotifyChoice,
   Person,
+  TalkPlace,
 } from '@jodmai/core/api';
 import type { ChatKind, Lane } from '@jodmai/core/chat';
 import { visibleText } from '@jodmai/core/quote';
@@ -411,6 +414,50 @@ async function sendersOf(db: Db, ownerId: string, rows: ChatRow[]) {
     .where('a.address_key', 'in', keys.length > 0 ? keys : [null])
     .execute();
   return new Map(found.map((row) => [row.address_key, { personId: row.id, notify: row.notify }]));
+}
+
+/** The conversation of a thread's newest mail; null where none of it is in one yet. */
+export async function placeInTalk(
+  db: Db,
+  ownerId: string,
+  threadId: string,
+): Promise<TalkPlace | null> {
+  const shown = await shownOf(db, ownerId, { threadId }, 'inbox');
+  const { rows } = await sql<{ id: string; chat_id: string }>`
+    select m.id, m.chat_id from messages m
+      where ${shown} and m.chat_id is not null
+      order by m.received_at desc, m.id desc limit 1
+  `.execute(db);
+  const [newest] = rows;
+  const chat = newest && (await one(db, ownerId, newest.chat_id));
+  return chat ? { chatId: chat.id, lane: chat.lane, messageId: newest.id } : null;
+}
+
+/** A conversation's newest unread thread, else its newest, with the folder that lists it. */
+export async function placeInDesk(
+  db: Db,
+  ownerId: string,
+  chatId: string,
+): Promise<DeskPlace | null> {
+  const chat = await one(db, ownerId, chatId);
+  if (!chat) return null;
+  const shown = await shownOf(db, ownerId, { chatId }, 'inbox');
+  const { rows } = await sql<{ thread_id: string }>`
+    select m.thread_id from messages m where ${shown}
+      order by (m.direction = 'in' and not m.seen) desc, m.received_at desc, m.id desc limit 1
+  `.execute(db);
+  const threadId = rows[0]?.thread_id;
+  if (!threadId) return null;
+  const { shows } = await folders(db, ownerId);
+  // Updates has its own folder in Desk; everything else is found where it lies.
+  const order: Folder[] = ['inbox', 'archive', 'sent', 'junk', 'trash'];
+  if (chat.lane === 'updates') order.unshift('updates');
+  const listed = await sql<Record<Folder, boolean>>`
+    select ${sql.join(order.map((folder) => sql`bool_or(${shows[folder]}) as ${sql.ref(folder)}`))}
+      from messages m where m.owner_id = ${ownerId} and m.thread_id = ${threadId}
+  `.execute(db);
+  const folder = order.find((known) => listed.rows[0]?.[known]) ?? 'inbox';
+  return { folder, threadId };
 }
 
 export async function chatView(

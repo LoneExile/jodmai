@@ -1,6 +1,7 @@
 import { FOLDERS, type Folder } from '@jodmai/core/api';
 import { Hono } from 'hono';
 import type { Deps } from '../../deps.ts';
+import { placeInTalk } from '../../mail/conversations.ts';
 import { listThreads, threadView, unreadCounts, writeCursor } from '../../mail/queries.ts';
 import type { Env } from '../env.ts';
 import { isId, readCursor } from '../params.ts';
@@ -35,6 +36,12 @@ export function threadRoutes({ db }: Deps): Hono<Env> {
     if (given !== undefined && !before) return c.json({ error: 'bad request' }, 400);
     const view = isId(id) ? await threadView(db, c.get('user').id, id, folder, before) : null;
     return view ? c.json(view) : c.json({ error: 'not found' }, 404);
+  });
+
+  routes.get('/threads/:id/chat', async (c) => {
+    const id = c.req.param('id');
+    const place = isId(id) ? await placeInTalk(db, c.get('user').id, id) : null;
+    return place ? c.json(place) : c.json({ error: 'not found' }, 404);
   });
 
   routes.get('/folders', async (c) => c.json(await unreadCounts(db, c.get('user').id)));

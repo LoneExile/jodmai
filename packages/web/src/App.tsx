@@ -4,6 +4,8 @@ import { fetchMe, fetchSetupState, type Me } from './api/auth.ts';
 import { ApiError } from './api/client.ts';
 import { explain } from './api/errors.ts';
 import { Alert } from './components/Alert.tsx';
+import { ComposeProvider } from './components/ComposeProvider.tsx';
+import { LayoutProvider, useLayout } from './layout.tsx';
 import { navigate } from './navigate.ts';
 import { reregister } from './pwa/push.ts';
 import { Desk } from './views/desk/Desk.tsx';
@@ -12,6 +14,14 @@ import { Setup } from './views/Setup.tsx';
 import { SignIn } from './views/SignIn.tsx';
 import { Settings } from './views/settings/Settings.tsx';
 import { Talk } from './views/talk/Talk.tsx';
+
+/** The mail itself. What is being written stays open when the layout around it changes. */
+function Mail({ me }: { me: Me }) {
+  const { layout } = useLayout();
+  return (
+    <ComposeProvider>{layout === 'talk' ? <Talk me={me} /> : <Desk me={me} />}</ComposeProvider>
+  );
+}
 
 function SignedIn({ me }: { me: Me }) {
   const [path, setPath] = useState(() => window.location.pathname);
@@ -31,8 +41,11 @@ function SignedIn({ me }: { me: Me }) {
       navigator.serviceWorker?.removeEventListener('message', clicked);
     };
   }, []);
-  if (path.startsWith('/settings')) return <Settings me={me} />;
-  return path.startsWith('/talk') ? <Talk me={me} /> : <Desk me={me} />;
+  return (
+    <LayoutProvider path={path}>
+      {path.startsWith('/settings') ? <Settings me={me} path={path} /> : <Mail me={me} />}
+    </LayoutProvider>
+  );
 }
 
 export function App() {

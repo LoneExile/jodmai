@@ -1,7 +1,7 @@
 /** Talk: conversations, what a line shows and what it sends, and who it is told of. */
 import { expect, type Page, test } from '@playwright/test';
 import { eml, jodmai, mailbox, receive, rows, signIn } from './mail.ts';
-import { BUCKET_PORT } from './settings.ts';
+import { BUCKET_PORT, ORIGIN } from './settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -29,10 +29,23 @@ async function arrive(
   await receive(eml(subject, body, { from, ...more }), address);
 }
 
+const choose = async (page: Page, layout: 'desk' | 'talk') => {
+  const made = await page.request.patch('/api/settings', {
+    data: { layout },
+    headers: { origin: ORIGIN },
+  });
+  expect(made.status()).toBe(204);
+};
+// The specs that come after read in Desk.
+test.afterEach(async ({ page }) => {
+  await choose(page, 'desk');
+});
+
 let brought = false;
 async function open(page: Page, at = '/talk/people') {
   await fetch(`${PROVIDER}/outcome`, { method: 'PUT', body: 'accept' });
   await signIn(page);
+  await choose(page, 'talk');
   if (!brought) {
     brought = true;
     // Refused if a spec before this one added it.
