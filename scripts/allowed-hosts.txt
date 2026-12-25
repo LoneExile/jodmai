@@ -3,3 +3,4 @@ github.com
 biomejs.dev
 www.w3.org
 www.apache.org
+api.cloudflare.com
