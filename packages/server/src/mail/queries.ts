@@ -1,5 +1,6 @@
 /** What the pages read. Every query is of one owner's mail and nobody else's. */
 import type {
+  Action,
   Folder,
   Listed,
   Marks,
@@ -39,8 +40,10 @@ export async function folders(db: Db, ownerId: string) {
   const id = (system: string) => rows.find((row) => row.system === system)?.id ?? NONE;
   const has = (label: string) => sql<boolean>`exists (
     select 1 from message_labels l where l.message_id = m.id and l.label_id = ${id(label)})`;
+  const junked = has('junk');
+  const binned = has('trash');
   /** In the bin or junk: shown only there. */
-  const away = sql<boolean>`(${has('junk')} or ${has('trash')})`;
+  const away = sql<boolean>`(${junked} or ${binned})`;
   const inbox = sql<boolean>`(${has('inbox')} and not ${away})`;
   // What the owner said of the sender decides before what the message says of itself.
   const update = sql<boolean>`coalesce((
@@ -58,7 +61,7 @@ export async function folders(db: Db, ownerId: string) {
     junk: sql<boolean>`(${has('junk')} and not ${has('trash')})`,
     trash: has('trash'),
   };
-  return { shows, away };
+  return { shows, away, junked, binned };
 }
 
 type Row = {
@@ -426,6 +429,9 @@ function summary(
  * Which messages `m` of a conversation its view in a folder shows: the junk or the binned in
  * those, in every other what is in neither, and all of it where none of it is so. What the
  * owner does to the conversation there means these. `upTo` leaves out what came after.
+ *
+ * For an action that puts mail away, whether any of it is here is asked as if that had not
+ * happened yet: a second press would else find nothing left, and take the whole conversation.
  */
 export async function shownOfThread(
   db: Db,
@@ -433,13 +439,22 @@ export async function shownOfThread(
   threadId: string,
   folder: Folder,
   upTo?: number,
+  action?: Action,
 ): Promise<RawBuilder<boolean>> {
-  const { shows, away } = await folders(db, ownerId);
+  const { shows, away, junked, binned } = await folders(db, ownerId);
   const here = folder === 'junk' || folder === 'trash' ? shows[folder] : sql`not ${away}`;
+  const wasHere =
+    action === 'trash'
+      ? folder === 'junk'
+        ? junked
+        : sql`not ${junked}`
+      : action === 'junk'
+        ? sql`not ${binned}`
+        : here;
   const came = upTo === undefined ? sql`true` : sql`m.created_seq <= ${upTo}`;
   const mine = sql<boolean>`m.owner_id = ${ownerId} and m.thread_id = ${threadId} and ${came}`;
   const { rows } = await sql<{ some: boolean }>`
-    select exists (select 1 from messages m where ${mine} and ${here}) as some
+    select exists (select 1 from messages m where ${mine} and ${wasHere}) as some
   `.execute(db);
   return rows[0]?.some ? sql<boolean>`${mine} and ${here}` : mine;
 }

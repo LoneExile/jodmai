@@ -221,6 +221,31 @@ describe('a conversation acted on where it is seen', () => {
     },
   );
 
+  it.each([
+    ['junk', 'trash', 'inbox'],
+    ['inbox', 'trash', 'junk'],
+    ['inbox', 'junk', 'trash'],
+  ] as const)(
+    'takes no more on a second press: from %s, %s with %s mail out of sight',
+    async (folder, action, other) => {
+      // A mail of the view and one it does not show: in Spam the newer one, else the older.
+      const old = await arrive(mail('plans'));
+      const thread = await threadOf(old);
+      if (folder === 'junk') await doing('junk', inbox(thread));
+      const reply = await arrive(mail('Re: plans', ['In-Reply-To: <plans@example.com>']));
+      if (folder === 'inbox') await doing(other, { messageIds: [old] });
+      else expect(await labels(reply)).toEqual([other]);
+      const hidden = folder === 'junk' ? reply : old;
+      const before = await labels(hidden);
+      const upTo = await seen();
+      const press = () =>
+        browser.post('/api/actions', { action, target: { threadId: thread, folder }, upTo });
+      await press();
+      await press();
+      expect(await labels(hidden)).toEqual(before);
+    },
+  );
+
   it('archives and undoes without touching what is in the bin', async () => {
     const { old, reply, thread } = await putAway('trash');
     const done = await doing('archive', inbox(thread));

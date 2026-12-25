@@ -95,7 +95,8 @@ function Conversation({
   );
 
   async function doing(action: Action, labelId?: string) {
-    if (!newest) return;
+    // Pressed again while the conversation is on its way out, it is not asked twice.
+    if (!newest || leaving.current) return;
     const after = LEAVES[action];
     leaving.current = after !== undefined;
     try {

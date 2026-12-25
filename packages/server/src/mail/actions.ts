@@ -17,13 +17,13 @@ type System = 'inbox' | 'junk' | 'trash';
 async function choose(
   trx: Db,
   ownerId: string,
-  { target, upTo }: ActionRequest,
+  { target, action, upTo }: ActionRequest,
 ): Promise<Chosen[]> {
   const where =
     'messageIds' in target
       ? sql<boolean>`m.id = any(${target.messageIds}::uuid[])`
       : 'threadId' in target
-        ? await shownOfThread(trx, ownerId, target.threadId, target.folder, upTo)
+        ? await shownOfThread(trx, ownerId, target.threadId, target.folder, upTo, action)
         : (await folders(trx, ownerId)).shows.updates;
   const { rows } = await sql<Chosen>`
     select m.id, m.direction from messages m
