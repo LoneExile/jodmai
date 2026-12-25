@@ -43,7 +43,8 @@ export async function resendSend(
     const send = await held(trx, ownerId, outboxId);
     if (!send) return null;
     if (send.replaced_by) return send.replaced_by;
-    if (send.state !== 'unknown') return null;
+    // With its mail deleted there is nothing left that he asked to send.
+    if (send.state !== 'unknown' || !send.message_id) return null;
     await trx
       .updateTable('outbox')
       .set({ state: moved(send.state, 'replace') })

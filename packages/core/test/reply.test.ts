@@ -94,6 +94,20 @@ describe('who a reply goes to', () => {
     ]);
   });
 
+  it('the author alone on a list that writes itself as the sender', () => {
+    const rewritten = {
+      from: addr('club@lists.example.org', 'Alice via Club'),
+      replyTo: [addr('alice@example.net'), addr('Club@lists.example.org')],
+      listPost: '<mailto:club@lists.example.org>',
+      to: [addr('club@lists.example.org')],
+      cc: [],
+    };
+    expect(to(mail(rewritten, 'sender'))).toEqual([['alice@example.net'], [], []]);
+    expect(to(mail(rewritten, 'all'))).toEqual([['club@lists.example.org'], [], []]);
+    // With no address of the author's, he fills To in: never the list by itself.
+    expect(to(mail({ ...rewritten, replyTo: [] }, 'sender'))).toEqual([[], [], []]);
+  });
+
   it('his own message to the people it was to, Bcc staying Bcc', () => {
     const own = {
       direction: 'out' as const,

@@ -5,6 +5,7 @@ import type { PullStatus } from './ingest/puller.ts';
 import type { Log } from './log.ts';
 import type { MailReader } from './mail/reader.ts';
 import type { Resolve } from './net/public-address.ts';
+import type { SendMarkers } from './outbox/markers.ts';
 import type { PushSend } from './push/send.ts';
 
 export type Deps = {
@@ -22,6 +23,8 @@ export type Deps = {
   pull?: PullStatus;
   /** The server is going down: what would stay open ends. */
   stop?: AbortSignal;
+  /** Sending, where the server is set up for it: what it takes, and the bucket's notes. */
+  send?: { markers: SendMarkers; limits: { bytes: number; recipients: number } };
   /** Web Push, where the server is set up for it: its public key and how it sends. */
   push?: { publicKey: string; send: PushSend; resolve: Resolve };
   /** How often open event streams look and speak; tests make both short. */

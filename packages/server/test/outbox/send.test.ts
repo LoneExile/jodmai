@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { acceptInbound } from '../../src/ingest/accept.ts';
 import { lockOwner } from '../../src/ingest/derived.ts';
 import { indexDelivery } from '../../src/ingest/index-message.ts';
+import { act } from '../../src/mail/actions.ts';
+import { latestSeq } from '../../src/mail/changes.ts';
 import { sweepBlobs } from '../../src/mail/sweep.ts';
 import { cancelSend, confirmSend, discardSend, resendSend } from '../../src/outbox/actions.ts';
 import { enqueueSend, SendError } from '../../src/outbox/enqueue.ts';
@@ -364,6 +366,17 @@ describe('once', () => {
     expect((await outgoing()).map((m) => m.id)).toEqual([sent.messageId]);
   });
 
+  it('does not take another press of Send while a send is unknown', async () => {
+    const made = await draft();
+    await enqueueSend(queuer(), owner, made.id, made.version);
+    pass(8);
+    fake.faults.send = 'unknown-after-accept';
+    await sendNext(sender());
+    await expect(enqueueSend(queuer(), owner, made.id, made.version)).rejects.toMatchObject({
+      code: 'unconfirmed',
+    });
+  });
+
   it('asks before it takes "unknown" for a failure', async () => {
     const { outboxId, messageId } = await queue();
     pass(8);
@@ -420,6 +433,98 @@ describe('when it cannot go', () => {
     pass(HOURS);
     await sendNext(sender());
     expect((await row(outboxId)).state).toBe('sent');
+  });
+
+  it('still goes when the bucket stored the note and answered with an error', async () => {
+    const { outboxId } = await queue();
+    pass(8);
+    let lost = true;
+    const flaky: ObjectStore = {
+      ...store,
+      put: async (key, bytes, meta) => {
+        await store.put(key, bytes, meta);
+        if (lost) {
+          lost = false;
+          throw new Error('socket timeout');
+        }
+      },
+    };
+    await sendNext(sender({ markers: sendMarkers(flaky) }));
+    expect((await row(outboxId)).state).toBe('queued');
+    pass(HOURS);
+    await sendNext(sender());
+    expect((await row(outboxId)).state).toBe('sent');
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it('is failed, with its draft open, when the provider reached nobody', async () => {
+    const { outboxId, draftId, messageId } = await queue({ cc: [{ address: 'bo@example.net' }] });
+    pass(8);
+    await sendNext(
+      sender({
+        outbound: {
+          send: async () => ({
+            kind: 'accepted',
+            providerMessageId: 'id@example.org',
+            recipients: [
+              { address: 'ann@example.com', state: 'suppressed' },
+              { address: 'bo@example.net', state: 'bounced' },
+            ],
+          }),
+        },
+      }),
+    );
+    expect(await row(outboxId)).toMatchObject({ state: 'failed', code: 'unreached' });
+    expect(await drafts()).toContainEqual({ id: draftId });
+    expect(await known('ann@example.com')).toBe(false);
+    expect(await problems()).toEqual([{ message_id: messageId, kind: 'send_problem' }]);
+    const states = await server.db
+      .selectFrom('outbox_recipients')
+      .select('state')
+      .orderBy('address')
+      .execute();
+    expect(states.map((s) => s.state)).toEqual(['suppressed', 'bounced']);
+  });
+
+  it('does not go after its mail was deleted for good', async () => {
+    const { outboxId, messageId } = await queue();
+    const thread = await server.db
+      .selectFrom('messages')
+      .select('thread_id')
+      .where('id', '=', messageId as string)
+      .executeTakeFirstOrThrow();
+    const does = async (action: 'trash' | 'purge', folder: 'sent' | 'trash') =>
+      act(server.db, owner, {
+        action,
+        target: { threadId: thread.thread_id, folder },
+        upTo: await latestSeq(server.db, owner),
+      });
+    await does('trash', 'sent');
+    const purged = await does('purge', 'trash');
+    expect(purged?.cancelled).toEqual([outboxId]);
+    pass(60);
+    expect(await sendNext(sender())).toBe(false);
+    expect((await row(outboxId)).state).toBe('cancelled');
+    expect(fake.sent).toHaveLength(0);
+  });
+
+  it('records an answer that comes after the send was called unknown', async () => {
+    const { outboxId, draftId } = await queue();
+    pass(8);
+    await sendNext(
+      sender({
+        outbound: {
+          send: async (m) => {
+            // Another start of the server, meanwhile.
+            await recoverSending(sender());
+            return fake.outbound.send(m);
+          },
+        },
+      }),
+    );
+    expect((await row(outboxId)).state).toBe('sent');
+    expect(await drafts()).not.toContainEqual({ id: draftId });
+    expect(await resendSend(actor(), owner, outboxId)).toBeNull();
   });
 
   it('tries again later, and gives up after a day with word of it', async () => {

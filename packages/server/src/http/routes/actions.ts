@@ -1,6 +1,7 @@
 import { ACTIONS, type Action, FOLDERS, type Target } from '@jodmai/core/api';
 import { Hono } from 'hono';
 import type { Deps } from '../../deps.ts';
+import { fault } from '../../ingest/derived.ts';
 import { act } from '../../mail/actions.ts';
 import { jsonBody } from '../body.ts';
 import type { Env } from '../env.ts';
@@ -30,7 +31,7 @@ function target(value: unknown): Target | null {
   return sound ? { messageIds: ids as string[] } : null;
 }
 
-export function actionRoutes({ db }: Deps): Hono<Env> {
+export function actionRoutes({ db, send, log, clock }: Deps): Hono<Env> {
   const routes = new Hono<Env>();
 
   routes.post('/actions', async (c) => {
@@ -49,7 +50,15 @@ export function actionRoutes({ db }: Deps): Hono<Env> {
     }
     const request = { target: chosen, action, upTo, ...(label && { labelId: label }) };
     const done = await act(db, c.var.user.id, request);
-    return done ? c.json(done) : c.json({ error: 'no such label' }, 404);
+    if (!done) return c.json({ error: 'no such label' }, 404);
+    const { cancelled, ...answer } = done;
+    // For a database put back from before: it would send what was deleted.
+    for (const outboxId of cancelled) {
+      await send?.markers.write(outboxId, 'cancelled', clock()).catch((error) => {
+        log.error(`a deleted send could not be noted in the mail bucket: ${fault(error)}`);
+      });
+    }
+    return c.json(answer);
   });
 
   return routes;

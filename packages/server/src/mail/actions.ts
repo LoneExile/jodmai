@@ -79,7 +79,12 @@ async function mark(
  * Removes messages from the bin for good. The record of each delivery stays, so that no copy
  * of it comes back; its bytes are dropped a month later (see `sweep.ts`).
  */
-async function purge(trx: Db, ownerId: string, chosen: Chosen[]): Promise<string[]> {
+async function purge(
+  trx: Db,
+  ownerId: string,
+  chosen: Chosen[],
+  cancelled: string[],
+): Promise<string[]> {
   const bin = await systemLabel(trx, ownerId, { system: 'trash' });
   const binned = await trx
     .selectFrom('message_labels')
@@ -105,6 +110,15 @@ async function purge(trx: Db, ownerId: string, chosen: Chosen[]): Promise<string
     .where('message_ref', 'in', ids)
     .where('state', '!=', 'indexed')
     .execute();
+  // A send still waiting goes with its mail: what is deleted for good must not go out after.
+  const waiting = await trx
+    .updateTable('outbox')
+    .set({ state: 'cancelled' })
+    .where('message_id', 'in', ids)
+    .where('state', '=', 'queued')
+    .returning('id')
+    .execute();
+  cancelled.push(...waiting.map((send) => send.id));
   await removeMail(trx, ownerId, ids);
   await sql`
     update blobs b set unused_since = now()
@@ -120,7 +134,13 @@ function latest(chosen: Chosen[], direction?: 'in'): string[] {
   return mails.slice(-1).map((m) => m.id);
 }
 
-async function apply(trx: Db, ownerId: string, request: ActionRequest, chosen: Chosen[]) {
+async function apply(
+  trx: Db,
+  ownerId: string,
+  request: ActionRequest,
+  chosen: Chosen[],
+  cancelled: string[],
+) {
   const all = chosen.map((m) => m.id);
   const incoming = chosen.filter((m) => m.direction === 'in').map((m) => m.id);
   const of = (system: System) => systemLabel(trx, ownerId, { system });
@@ -169,11 +189,14 @@ async function apply(trx: Db, ownerId: string, request: ActionRequest, chosen: C
     case 'unlabel':
       return remove(trx, request.labelId as string, all);
     case 'purge':
-      return purge(trx, ownerId, chosen);
+      return purge(trx, ownerId, chosen, cancelled);
   }
 }
 
-/** Null when the label named is not one of the owner's own. */
+/**
+ * Null when the label named is not one of the owner's own. `cancelled` are sends that were
+ * waiting on mail now deleted for good.
+ */
 export function act(db: Db, ownerId: string, request: ActionRequest) {
   return db.transaction().execute(async (trx) => {
     await lockOwner(trx, ownerId);
@@ -188,9 +211,10 @@ export function act(db: Db, ownerId: string, request: ActionRequest) {
       if (!own) return null;
     }
     const chosen = await choose(trx, ownerId, request);
+    const cancelled: string[] = [];
     const changed =
-      chosen.length > 0 ? [...new Set(await apply(trx, ownerId, request, chosen))] : [];
+      chosen.length > 0 ? [...new Set(await apply(trx, ownerId, request, chosen, cancelled))] : [];
     for (const id of changed) await change(trx, ownerId, id);
-    return { changed, seq: await latestSeq(trx, ownerId) };
+    return { changed, seq: await latestSeq(trx, ownerId), cancelled };
   });
 }

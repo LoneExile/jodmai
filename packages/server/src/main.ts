@@ -40,7 +40,20 @@ try {
   const stop = new AbortController();
   const keys = await vapidKeys(db, config.appKey, log);
   const send = pushSender(keys, config.appUrl);
+  const sending = config.mail?.send && openSending(config.mail, config.mail.send);
+  const capabilities = sending && (await sending.provider.capabilities());
+  const outgoing =
+    sending && capabilities
+      ? {
+          markers: sending.markers,
+          limits: {
+            bytes: capabilities.maxOutboundBytes,
+            recipients: capabilities.maxRecipients,
+          },
+        }
+      : undefined;
   const app = createApp({
+    ...(outgoing && { send: outgoing }),
     db,
     config,
     setupCode,
@@ -63,7 +76,6 @@ try {
   const notifier = runNotifier({ db, log, clock, send }, stop.signal);
   const puller =
     source && pull && runPuller({ db, blobs, reader, log, source, status: pull }, stop.signal);
-  const sending = config.mail?.send && openSending(config.mail, config.mail.send);
   const sender =
     sending &&
     runSender(

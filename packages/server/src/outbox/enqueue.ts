@@ -16,6 +16,8 @@ const MOST_UNDO_SECONDS = 60;
 export type Refusal =
   | 'gone'
   | 'stale'
+  /** Its last send may have gone: the owner says which before anything more is sent. */
+  | 'unconfirmed'
   | 'no_recipients'
   | 'too_many_recipients'
   | 'too_large'
@@ -91,11 +93,12 @@ export async function enqueueSend(
     await lockOwner(trx, ownerId);
     const standing = await trx
       .selectFrom('outbox')
-      .select(['id', 'message_id', 'send_after'])
+      .select(['id', 'message_id', 'send_after', 'state'])
       .where('owner_id', '=', ownerId)
       .where('draft_id', '=', draftId)
       .where('state', 'in', ['queued', 'sending', 'sent', 'unknown'])
       .executeTakeFirst();
+    if (standing?.state === 'unknown') throw new SendError('unconfirmed');
     if (standing) {
       return {
         outboxId: standing.id,

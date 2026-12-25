@@ -34,7 +34,7 @@ const BROKEN_MS = 5_000;
 
 const UNREACHABLE = 'the mail bucket cannot be reached';
 const STOPPED = 'the server stopped while sending; the mail may have gone';
-const RESTORED = 'the server was put back from a backup; the mail may have gone before';
+const NOTED = 'an earlier try of this mail is noted in the mail bucket; it may have gone then';
 
 type Taken = Send & { recipients: string[] };
 
@@ -113,8 +113,7 @@ async function apply(trx: Db, send: Send, outcome: Outcome, now: Date): Promise<
   const each = (state: 'failed') =>
     trx.updateTable('outbox_recipients').set({ state }).where('outbox_id', '=', send.id).execute();
   switch (outcome.kind) {
-    case 'accepted':
-      await sent(trx, send, 'accept', now, outcome.providerMessageId);
+    case 'accepted': {
       for (const { address, state } of outcome.recipients) {
         await trx
           .updateTable('outbox_recipients')
@@ -123,13 +122,20 @@ async function apply(trx: Db, send: Send, outcome: Outcome, now: Date): Promise<
           .where('address', '=', address)
           .execute();
       }
-      if (
-        send.message_id &&
-        outcome.recipients.some((one) => one.state === 'bounced' || one.state === 'suppressed')
-      ) {
+      const missed = outcome.recipients.filter(
+        (one) => one.state === 'bounced' || one.state === 'suppressed',
+      );
+      // Nobody has it: it failed, and its draft stays open to be put right.
+      if (missed.length > 0 && missed.length === outcome.recipients.length) {
+        const reason = 'no recipient could be reached';
+        return notSent(trx, send, 'refuse', now, { code: 'unreached', reason });
+      }
+      await sent(trx, send, 'accept', now, outcome.providerMessageId);
+      if (missed.length > 0 && send.message_id) {
         await queueProblem(trx, send.owner_id, send.message_id, now);
       }
       return;
+    }
     case 'refused':
       await each('failed');
       return notSent(trx, send, 'refuse', now, outcome);
@@ -157,6 +163,10 @@ async function settle(
       await db.transaction().execute(async (trx) => {
         const send = await held(trx, ownerId, id);
         if (send?.state === 'sending') await apply(trx, send, outcome, clock());
+        // Another start of the server called it unknown meanwhile: the answer still stands.
+        else if (send?.state === 'unknown' && outcome.kind === 'accepted') {
+          await sent(trx, send, 'confirm', clock(), outcome.providerMessageId);
+        }
       });
       return;
     } catch (error) {
@@ -170,16 +180,26 @@ async function settle(
 async function attempt(deps: SenderDeps, send: Taken, signal?: AbortSignal): Promise<void> {
   const { blobs, outbound, markers, log, clock } = deps;
   const finish = (outcome: Outcome) => settle(deps, send, outcome, signal);
+  // Takes back the note where the provider was not asked: left behind, the next try would
+  // take it for that of an earlier send.
+  const unnote = () =>
+    markers.remove(send.id).catch((error) => {
+      log.error(`the note of a send could not be taken back: ${fault(error)}`);
+    });
   let marker: Marker | null;
   let mime: Uint8Array;
+  let writing = false;
   try {
     marker = await markers.read(send.id);
     if (marker === 'cancelled') return finish({ kind: 'withdrawn' });
-    if (marker) return finish({ kind: 'unknown', reason: RESTORED });
+    if (marker) return finish({ kind: 'unknown', reason: NOTED });
     mime = stripBcc(await blobs.get(send.blob));
+    writing = true;
     await markers.write(send.id, 'sending', clock());
   } catch (error) {
     log.error(`a mail waits: ${fault(error)}`);
+    // The note may stand though writing it was answered with an error.
+    if (writing) await unnote();
     return finish({ kind: 'retry', reason: UNREACHABLE });
   }
   let outcome: SendResult;
@@ -189,12 +209,8 @@ async function attempt(deps: SenderDeps, send: Taken, signal?: AbortSignal): Pro
     log.error(`sending failed without an answer: ${fault(error)}`);
     outcome = { kind: 'unknown', reason: 'the connection failed while the mail was being sent' };
   }
-  if (outcome.kind === 'retry') {
-    // Provably not sent. Left behind, the note would make it unknown at the next try.
-    await markers.remove(send.id).catch((error) => {
-      log.error(`the note of a send could not be taken back: ${fault(error)}`);
-    });
-  }
+  // Provably not sent.
+  if (outcome.kind === 'retry') await unnote();
   await finish(outcome);
 }
 

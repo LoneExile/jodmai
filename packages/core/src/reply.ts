@@ -81,9 +81,14 @@ function recipients({ target, me, mode }: ReplyInput): [Addr[], Addr[], Addr[]] 
   const author = target.from ? [target.from] : [];
   const post = target.listPost ? postAddress(target.listPost) : null;
   if (post && mode === 'all') return [[post], [], []];
-  // A list often names itself in Reply-To, so "the author only" of a list mail is its From.
-  const answer =
-    target.replyTo.length > 0 && !(post && author.length > 0) ? target.replyTo : author;
+  const listed = (one: Addr) => !!post && addressKey(one.address) === addressKey(post.address);
+  // A list often names itself in Reply-To, so "the author only" of a list mail is its From;
+  // but one that writes itself in From leaves the author in Reply-To, beside itself.
+  const answer = author.some(listed)
+    ? target.replyTo.filter((one) => !listed(one))
+    : target.replyTo.length > 0 && !(post && author.length > 0)
+      ? target.replyTo
+      : author;
   // Blind-copied (or reached some other way): the others do not learn of him from his answer.
   const named = mode === 'all' && [...target.to, ...target.cc].some(mine);
   const to = named ? [...answer, ...target.to] : answer;
