@@ -412,8 +412,11 @@ test('a stranger goes by his address, somebody written to before by name', async
   // Whatever name a stranger is given here, or gives himself, it is the address that is said.
   await expect(toast(page)).toContainText('Sending to theodora@mar.example in');
   await expect(toast(page)).toHaveCount(0, { timeout: 15_000 });
+  // She is somebody written to once it has gone, not while it waits.
+  await expect.poll(async () => (await sent('First')).length, { timeout: 25_000 }).toBe(1);
   await folder(page, 'Sent');
-  await expect(page.getByRole('list', { name: 'Conversations' })).toContainText('First');
+  await read(page, 'First');
+  await expect(page.getByRole('main').getByText(/Being sent|Waiting to be sent/)).toHaveCount(0);
   const second = await write(page, '"Theodora Vale" <theodora@mar.example>', 'Second', 'Again.');
   await second.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(toast(page)).toContainText('Sending to Theodora Vale in');
