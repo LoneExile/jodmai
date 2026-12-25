@@ -290,6 +290,21 @@ test('a delivery and a bounce are told on the screen', async () => {
     .toBe(true);
 });
 
+test('a mail the other side puts off reads as not delivered yet', async () => {
+  // Seen only where mail is turned away for longer than the news of it takes to arrive.
+  test.skip(!settings.events || settings.retryMs < 90_000, 'no delivery events, or too short');
+  const subject = `put off ${RUN}`;
+  await write(settings.defer, subject, 'Not yet.');
+  await expect(async () => {
+    expect(await states(subject)).toEqual({ defer: 'deferred' });
+  }).toPass(WAIT);
+  await arrived(subject, 'sent');
+  const told = `Not delivered yet to ${settings.defer}.`;
+  await expect
+    .poll(async () => (await page.getByRole('main').innerText()).includes(told))
+    .toBe(true);
+});
+
 test('a mail turned away is tried again, and recognised as the same mail', async () => {
   test.setTimeout(settings.waitMs * 2 + settings.retryMs);
   const subject = `deferred ${RUN}`;
