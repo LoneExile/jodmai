@@ -145,7 +145,7 @@ export function Failures() {
       <button
         type="button"
         onClick={() => compose.open(draft.key)}
-        className="min-w-0 flex-1 text-left"
+        className="min-w-0 flex-1 text-left break-words"
       >
         {draft.state === 'failed' ? 'Could not send to ' : 'May not have been sent to '}
         {name(draft)}

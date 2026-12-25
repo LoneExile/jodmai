@@ -35,7 +35,8 @@ export function UndoToast({ pending, onUndo, onGone }: Props) {
   return (
     <div role="status" className={`${TOAST} bottom-32 md:bottom-4`}>
       <Send className="size-4 shrink-0" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">
+      {/* Never cut short: an address shown in part may be another one's. */}
+      <span className="min-w-0 flex-1 break-words">
         Sending to {pending.to} in {seconds} s
       </span>
       <button type="button" onClick={onUndo} className="h-9 font-semibold underline">

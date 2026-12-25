@@ -42,7 +42,7 @@ import { Alert } from './Alert.tsx';
 import { Button } from './Button.tsx';
 import { useCompose } from './ComposeProvider.tsx';
 import { asHtml, isFormatted, RichText } from './Editor.tsx';
-import { addAddresses, called, Recipients, readAddresses } from './Recipients.tsx';
+import { addAddresses, inWords, Recipients, readAddresses } from './Recipients.tsx';
 import { SendPanel } from './SendState.tsx';
 import type { Pending } from './UndoToast.tsx';
 import { why } from './why.ts';
@@ -272,11 +272,15 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
       const queued = await sendDraft(id, version);
       saver.stop();
       await localDrafts.delete(id);
-      const names = [...all.to, ...all.cc, ...all.bcc].map(called);
+      const known = new Set(queued.known);
       onSent({
         outboxId: queued.outboxId,
         draftId: id,
-        to: names.length > 2 ? `${names[0]} and ${names.length - 1} others` : names.join(' and '),
+        to: inWords(
+          [...all.to, ...all.cc, ...all.bcc].map((one) =>
+            known.has(one.address.toLowerCase()) ? { ...one, known: true } : one,
+          ),
+        ),
         until: Date.now() + queued.seconds * 1000,
       });
     } catch (error) {

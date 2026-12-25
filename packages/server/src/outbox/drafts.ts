@@ -11,6 +11,7 @@ import { holdBlob } from '../blobs/hold.ts';
 import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
 import { lockOwner } from '../ingest/derived.ts';
+import { knownMarks } from '../mail/queries.ts';
 import { takeBack, unused } from './settle.ts';
 import { sendStates } from './state.ts';
 
@@ -330,10 +331,11 @@ export async function listDrafts(db: Db, ownerId: string): Promise<DraftListed[]
       order by d.updated_at desc
       limit ${LIST}
   `.execute(db);
+  const marked = await knownMarks(db, ownerId);
   return rows.map((row) => ({
     id: row.id,
     subject: row.subject,
-    to: row.to_list,
+    to: marked(row.to_list),
     threadId: row.thread_id,
     updatedAt: row.updated_at.toISOString(),
     preview: row.preview,

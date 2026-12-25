@@ -156,7 +156,14 @@ export type Draft = {
   updatedAt: string;
 };
 
-export type DraftListed = Pick<Draft, 'id' | 'subject' | 'to' | 'threadId' | 'updatedAt'> & {
+/** A recipient, marked if the owner knows the address: only then may a name stand alone. */
+export type Recipient = Addr & { known?: true };
+
+/** A send that was queued: the seconds left to undo it, and which recipients he knows. */
+export type QueuedSend = { outboxId: string; sendAfter: string; seconds: number; known: string[] };
+
+export type DraftListed = Pick<Draft, 'id' | 'subject' | 'threadId' | 'updatedAt'> & {
+  to: Recipient[];
   preview: string;
   state: SendState['state'] | null;
 };

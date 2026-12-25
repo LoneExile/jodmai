@@ -1,4 +1,5 @@
 /** What the pages read. Every query is of one owner's mail and nobody else's. */
+import { addressKey } from '@jodmai/core/address';
 import type {
   Action,
   Folder,
@@ -11,7 +12,7 @@ import type {
   ThreadView,
 } from '@jodmai/core/api';
 import { hasFailed, impersonationSigns, listName, nameKeys, sameName } from '@jodmai/core/sender';
-import type { Verdict } from '@jodmai/core/types';
+import type { Addr, Verdict } from '@jodmai/core/types';
 import { type RawBuilder, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import type { Derived, ParticipantRole } from '../db/schema.ts';
@@ -170,6 +171,17 @@ async function acquaintances(db: Db, ownerId: string) {
 }
 
 type Acquaintances = Awaited<ReturnType<typeof acquaintances>>;
+
+/** Marks the recipients whose address the owner knows, or that are his own. */
+export async function knownMarks(db: Db, ownerId: string) {
+  const owner = await acquaintances(db, ownerId);
+  return <T extends Addr>(list: T[]): (T & { known?: true })[] =>
+    list.map((one) =>
+      owner.knows(addressKey(one.address)) || owner.mine(one.address)
+        ? { ...one, known: true }
+        : one,
+    );
+}
 
 /** A recipient as named, unless the name is an address or the owner's and theirs is not. */
 function addressee(person: Person, owner: Acquaintances): Person {

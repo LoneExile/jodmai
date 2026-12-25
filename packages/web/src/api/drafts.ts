@@ -1,4 +1,4 @@
-import type { Draft, DraftListed, DraftMode } from '@jodmai/core/api';
+import type { Draft, DraftListed, DraftMode, QueuedSend } from '@jodmai/core/api';
 import { ApiError, del, get, post, request } from './client.ts';
 
 /** What he writes of a draft. */
@@ -20,10 +20,7 @@ const at = (method: string, version: number, body?: unknown): RequestInit => ({
 export const updateDraft = (id: string, version: number, fields: Partial<Fields>) =>
   request<Draft>(`/drafts/${id}`, at('PUT', version, fields));
 export const sendDraft = (id: string, version: number) =>
-  request<{ outboxId: string; sendAfter: string; seconds: number }>(
-    `/drafts/${id}/send`,
-    at('POST', version),
-  );
+  request<QueuedSend>(`/drafts/${id}/send`, at('POST', version));
 /** Refused when the draft has changed since `version`: another device's words are not deleted. */
 export const deleteDraft = (id: string, version: number) =>
   request<void>(`/drafts/${id}`, at('DELETE', version));

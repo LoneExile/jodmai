@@ -1,6 +1,6 @@
 /** Drafts and Send as the page uses them. */
 import { randomUUID } from 'node:crypto';
-import type { Draft, DraftListed, ThreadView } from '@jodmai/core/api';
+import type { Draft, DraftListed, QueuedSend, ThreadView } from '@jodmai/core/api';
 import { parseMail, readParts } from '@jodmai/core/mime';
 import { createFakeProvider, type FakeProvider } from '@jodmai/providers/fake';
 import { memoryObjectStore } from '@jodmai/providers/object-store';
@@ -170,6 +170,22 @@ describe('a reply', () => {
     expect((await reply(asked, 'sender')).to).toEqual([
       { address: 'ann@example.com', name: 'Ann' },
     ]);
+  });
+
+  it('says whom he has written to before: only those may go by name alone', async () => {
+    await send(await fresh({ to: [{ address: 'bo@example.net', name: 'Bo' }] }));
+    await deliverDue();
+    const next = await fresh({
+      to: [
+        { address: 'bo@example.net', name: 'Bo' },
+        { address: 'new@example.net', name: 'Your Bank' },
+      ],
+    });
+    expect((await jsonOf<DraftListed[]>(await browser.request('/api/drafts')))[0]?.to).toEqual([
+      { address: 'bo@example.net', name: 'Bo', known: true },
+      { address: 'new@example.net', name: 'Your Bank' },
+    ]);
+    expect((await jsonOf<QueuedSend>(await send(next))).known).toEqual(['bo@example.net']);
   });
 
   it('leaves behind a name that reads as another address than the one it goes to', async () => {

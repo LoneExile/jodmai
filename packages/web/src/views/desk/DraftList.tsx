@@ -32,7 +32,7 @@ export function DraftList() {
                 className={`flex w-full flex-col gap-0.5 rounded-md px-3 py-2.5 text-left ${compose.writing === draft.key ? 'bg-bg-selected' : 'hover:bg-bg-hover'}`}
               >
                 <span className="flex items-baseline gap-2">
-                  <span className="min-w-0 flex-1 truncate">{to || 'No recipients yet'}</span>
+                  <span className="min-w-0 flex-1 break-words">{to || 'No recipients yet'}</span>
                   {draft.updatedAt && (
                     <span className="shrink-0 text-caption text-text-muted">
                       {shortTime(draft.updatedAt)}

@@ -2,6 +2,7 @@
 import type { Addr } from '@jodmai/core/types';
 import { type Context, Hono } from 'hono';
 import type { Deps } from '../../deps.ts';
+import { knownMarks } from '../../mail/queries.ts';
 import {
   addFile,
   createDraft,
@@ -188,7 +189,14 @@ export function draftRoutes({ db, blobs, reader, clock, send }: Deps): Hono<Env>
       const { outboxId, sendAfter } = queued;
       // Counted here, so that a wrong clock on his device cannot take the time to undo.
       const seconds = Math.max(0, Math.ceil((sendAfter.getTime() - clock().getTime()) / 1000));
-      return c.json({ outboxId, sendAfter: sendAfter.toISOString(), seconds });
+      const to = await db
+        .selectFrom('outbox_recipients')
+        .select('address')
+        .where('outbox_id', '=', outboxId)
+        .execute();
+      const marked = await knownMarks(db, c.var.user.id);
+      const known = marked(to).flatMap((one) => (one.known ? [one.address.toLowerCase()] : []));
+      return c.json({ outboxId, sendAfter: sendAfter.toISOString(), seconds, known });
     } catch (error) {
       return refused(c, error, { limit: send.limits.bytes });
     }

@@ -346,8 +346,11 @@ test('after a reload, a lost answer is still not another device', async ({ page 
   await expect(panel.getByRole('status')).toContainText('Offline');
   await panel.getByRole('textbox', { name: 'Message' }).fill('One. Two. Three.');
   await page.reload();
-  await page.unroute('**/api/drafts/*');
   const again = composer(page);
+  // Only once the page stands: taking the route away while it loads can leave a request of
+  // its own unanswered.
+  await expect(again).toBeVisible();
+  await page.unroute('**/api/drafts/*');
   await expect(again.getByRole('status')).toContainText('Draft saved', { timeout: 15_000 });
   await expect(again).not.toContainText('changed on another device');
   await expect(again.getByRole('textbox', { name: 'Message' })).toHaveValue('One. Two. Three.');
@@ -366,4 +369,19 @@ test('an address is whole and in sight however long the name before it', async (
   expect((inner?.x ?? 0) + (inner?.width ?? 0)).toBeLessThanOrEqual(
     (outer?.x ?? 0) + (outer?.width ?? 0),
   );
+});
+
+test('a stranger goes by his address, somebody written to before by name', async ({ page }) => {
+  await open(page);
+  const first = await write(page, '"Theodora Vale" <theodora@mar.example>', 'First', 'Hello.');
+  await first.getByRole('button', { name: 'Send', exact: true }).click();
+  // Whatever name a stranger is given here, or gives himself, it is the address that is said.
+  await expect(toast(page)).toContainText('Sending to theodora@mar.example in');
+  await expect(toast(page)).toHaveCount(0, { timeout: 15_000 });
+  await folder(page, 'Sent');
+  await expect(page.getByRole('list', { name: 'Conversations' })).toContainText('First');
+  const second = await write(page, '"Theodora Vale" <theodora@mar.example>', 'Second', 'Again.');
+  await second.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(toast(page)).toContainText('Sending to Theodora Vale in');
+  await toast(page).getByRole('button', { name: 'Undo' }).click();
 });

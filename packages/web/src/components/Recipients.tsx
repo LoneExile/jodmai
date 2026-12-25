@@ -1,5 +1,6 @@
 /** A line of addresses being written: each one a chip once it reads as an address. */
 import { parseAddress } from '@jodmai/core/address';
+import type { Recipient } from '@jodmai/core/api';
 import type { Addr } from '@jodmai/core/types';
 import { X } from 'lucide-react';
 import { type ClipboardEvent, type KeyboardEvent, type Ref, useId } from 'react';
@@ -34,11 +35,20 @@ export function readAddresses(input: string): { found: Addr[]; rest: string } {
 }
 
 /**
- * What a line of text calls an address: the name it came with, unless that reads as an
- * address itself. A full-width @ reads as one too.
+ * What a line of text calls a recipient: somebody the owner knows by name, anyone else by
+ * address, for a name is whatever its bearer chose. A name that reads as an address (a
+ * full-width @ reads as one too) never stands for one.
  */
-export const called = (one: Addr) =>
-  one.name && !one.name.normalize('NFKC').includes('@') ? one.name : one.address;
+export const called = (one: Recipient) =>
+  one.known && one.name && !one.name.normalize('NFKC').includes('@') ? one.name : one.address;
+
+/** Who a mail is for, in a few words. Strangers come first, so that it is not they who are "others". */
+export function inWords(list: Recipient[]): string {
+  const names = [...list.filter((one) => !one.known), ...list.filter((one) => one.known)].map(
+    called,
+  );
+  return names.length > 2 ? `${names[0]} and ${names.length - 1} others` : names.join(' and ');
+}
 
 /** The list with those added that are not in it yet. */
 export function addAddresses(list: Addr[], more: Addr[]): Addr[] {
