@@ -50,6 +50,8 @@ export const s3Client = (options: {
   endpoint?: string;
   accessKeyId: string;
   secretAccessKey: string;
+  /** For temporary credentials, which a store refuses without it. */
+  sessionToken?: string;
 }) =>
   new S3Client({
     // By default a connection that falls silent is waited for without end.
@@ -59,6 +61,7 @@ export const s3Client = (options: {
     credentials: {
       accessKeyId: options.accessKeyId,
       secretAccessKey: options.secretAccessKey,
+      ...(options.sessionToken && { sessionToken: options.sessionToken }),
     },
   });
 

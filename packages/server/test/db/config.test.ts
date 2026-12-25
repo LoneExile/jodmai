@@ -77,6 +77,10 @@ describe('loadConfig', () => {
     const bucket = { MAIL_BUCKET: 'b', MAIL_ACCESS_KEY_ID: 'k', MAIL_SECRET_ACCESS_KEY: 's' };
     expect(loadConfig(env)).toMatchObject({ sendDailyLimit: 200 });
     expect(loadConfig({ ...env, ...bucket }).mail?.send).toBeUndefined();
+    expect(loadConfig({ ...env, ...bucket }).mail).not.toHaveProperty('sessionToken');
+    expect(loadConfig({ ...env, ...bucket, MAIL_SESSION_TOKEN: 'st' }).mail).toMatchObject({
+      sessionToken: 'st',
+    });
     const sending = { ...env, ...bucket, MAIL_SEND_TOKEN: 't', MAIL_ACCOUNT_ID: 'a' };
     expect(loadConfig({ ...sending, SEND_DAILY_LIMIT: '50' })).toMatchObject({
       sendDailyLimit: 50,

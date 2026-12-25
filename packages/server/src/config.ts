@@ -35,6 +35,8 @@ export type Config = {
     endpoint?: string;
     accessKeyId: string;
     secretAccessKey: string;
+    /** With temporary credentials only. */
+    sessionToken?: string;
     /** Sending through Email Sending; without it the app only receives. */
     send?: { accountId: string; sendToken: string; apiUrl?: string };
   };
@@ -173,6 +175,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
         ...(env.MAIL_ENDPOINT && { endpoint: env.MAIL_ENDPOINT }),
         accessKeyId: required('MAIL_ACCESS_KEY_ID'),
         secretAccessKey: required('MAIL_SECRET_ACCESS_KEY'),
+        ...(env.MAIL_SESSION_TOKEN && { sessionToken: env.MAIL_SESSION_TOKEN }),
         ...(env.MAIL_SEND_TOKEN && {
           send: {
             accountId: required('MAIL_ACCOUNT_ID'),

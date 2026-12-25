@@ -35,7 +35,7 @@ export const settings = {
   bounce: need('LOOP_BOUNCE').toLowerCase(),
   defer: need('LOOP_DEFER').toLowerCase(),
   account: need('LOOP_ACCOUNT_ID'),
-  /** Set for a stand-in only. */
+  /** Where sends go if not to Cloudflare itself: a stand-in, or a relay that holds the token. */
   apiUrl: process.env.LOOP_API_URL || undefined,
   /** What Jodmai itself sends and fetches with. */
   sendToken: need('LOOP_SEND_TOKEN'),
@@ -44,6 +44,7 @@ export const settings = {
     endpoint: need('LOOP_ENDPOINT'),
     accessKeyId: need('LOOP_ACCESS_KEY_ID'),
     secretAccessKey: need('LOOP_SECRET_ACCESS_KEY'),
+    sessionToken: process.env.LOOP_SESSION_TOKEN || undefined,
   },
   peerToken: need('LOOP_PEER_SEND_TOKEN'),
   peerBucket: {
@@ -51,6 +52,7 @@ export const settings = {
     endpoint: need('LOOP_PEER_ENDPOINT'),
     accessKeyId: need('LOOP_PEER_ACCESS_KEY_ID'),
     secretAccessKey: need('LOOP_PEER_SECRET_ACCESS_KEY'),
+    sessionToken: process.env.LOOP_PEER_SESSION_TOKEN || undefined,
     prefix: need('LOOP_PEER_PREFIX'),
   },
   /** Whether delivery events reach the app: they need a queue subscribed at the provider. */

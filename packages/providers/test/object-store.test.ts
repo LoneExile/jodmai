@@ -1,3 +1,6 @@
+import { once } from 'node:events';
+import { createServer, type IncomingHttpHeaders } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
   CopyObjectCommand,
   DeleteObjectCommand,
@@ -9,7 +12,7 @@ import {
   PutObjectCommand,
   type S3Client,
 } from '@aws-sdk/client-s3';
-import { memoryObjectStore, s3ObjectStore } from '@jodmai/providers/object-store';
+import { memoryObjectStore, s3Client, s3ObjectStore } from '@jodmai/providers/object-store';
 import type { ObjectStore } from '@jodmai/providers/types';
 import { describe, expect, it } from 'vitest';
 
@@ -114,5 +117,40 @@ describe.each(stores)('%s object store', (_name, create) => {
     await store.delete('done/x y#1.eml');
     expect(await store.list('done/', 10)).toEqual([]);
     await expect(store.move('inbound/none', 'done/none')).rejects.toThrow();
+  });
+});
+
+describe('s3Client', () => {
+  /** What one listing asked of a store on this machine. */
+  async function asked(sessionToken?: string): Promise<IncomingHttpHeaders> {
+    let headers: IncomingHttpHeaders = {};
+    const server = createServer((request, response) => {
+      headers = request.headers;
+      response.writeHead(200, { 'content-type': 'application/xml' });
+      response.end('<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>');
+    }).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const client = s3Client({
+      region: 'auto',
+      endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      accessKeyId: 'id',
+      secretAccessKey: 'secret',
+      ...(sessionToken && { sessionToken }),
+    });
+    try {
+      await s3ObjectStore(client, 'bucket').list('inbound/', 1);
+    } finally {
+      client.destroy();
+      server.close();
+    }
+    return headers;
+  }
+
+  it('sends the session token of temporary credentials, and none without one', async () => {
+    const temporary = await asked('a-session-token');
+    expect(temporary['x-amz-security-token']).toBe('a-session-token');
+    // Signed too, or the store would not take it.
+    expect(temporary.authorization).toContain('x-amz-security-token');
+    expect(await asked()).not.toHaveProperty('x-amz-security-token');
   });
 });

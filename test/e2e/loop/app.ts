@@ -27,6 +27,7 @@ Object.assign(process.env, {
   MAIL_ENDPOINT: settings.bucket.endpoint,
   MAIL_ACCESS_KEY_ID: settings.bucket.accessKeyId,
   MAIL_SECRET_ACCESS_KEY: settings.bucket.secretAccessKey,
+  ...(settings.bucket.sessionToken && { MAIL_SESSION_TOKEN: settings.bucket.sessionToken }),
   ...(settings.apiUrl && { MAIL_API_URL: settings.apiUrl }),
   PORT: String(PORT),
   SETUP_CODE,
