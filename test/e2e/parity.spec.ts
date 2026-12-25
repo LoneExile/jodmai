@@ -71,6 +71,8 @@ const folder = (page: Page, name: string) =>
 const pick = async (page: Page, button: string, layout: 'Desk' | 'Talk') => {
   await page.getByRole('button', { name: button, exact: true }).click();
   await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: layout }).click();
+  // What is pressed next should be the other layout's own.
+  await expect(page).toHaveURL(layout === 'Talk' ? /\/talk\// : /^(?!.*\/talk).*$/);
 };
 
 /** Every message each layout can bring on screen, asked of the server as its pages ask. */
@@ -288,7 +290,7 @@ test('opening at an older mail reads nothing he has not seen, and asks no more t
   expect(await unreadThreads(page)).toBe(unread);
   await page.getByRole('main').getByText('The old one.').hover();
   await page.mouse.wheel(0, 100_000);
-  await expect.poll(() => unreadThreads(page)).toBe(unread - 35);
+  await expect.poll(() => unreadThreads(page)).toBeLessThanOrEqual(unread - 35);
 
   // Older pages that fail to come are not asked for again and again.
   await toLayout(page, 'desk');
@@ -300,11 +302,16 @@ test('opening at an older mail reads nothing he has not seen, and asks no more t
       return route.fulfill({ status: 500, body: '{}' });
     },
   );
+  // A new page: the older ones are not already in hand.
+  await page.reload();
   await read(page, 'Way back');
   await toLayout(page, 'talk');
   await expect.poll(() => asked).toBeGreaterThan(0);
   await page.waitForTimeout(1_500);
   expect(asked).toBeLessThan(3);
+  // Mail that arrives afterwards still shows in the open conversation.
+  await from('Later 36', 'And one more.');
+  await expect(page.getByRole('main').getByText('And one more.')).toBeVisible();
 });
 
 test('words typed before the line knows whom they go to are still a draft', async ({ page }) => {

@@ -88,7 +88,10 @@ export function LayoutProvider({ path, children }: { path: string; children: Rea
     const place = neither(path) ? null : await across(to, path);
     // Both at once, so the old layout is never shown the new address.
     setPicked(to);
-    if (place) navigate(place.path, { replace: true, at: place.at });
+    // Where he went meanwhile is where he is, and that is what gets carried over.
+    if (place && window.location.pathname === path) {
+      navigate(place.path, { replace: true, at: place.at });
+    }
     setFailed('');
     saveLayout(to).then(
       () => queries.setQueryData<Settings>(['settings'], (was) => was && { ...was, layout: to }),

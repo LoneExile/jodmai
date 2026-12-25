@@ -70,10 +70,13 @@ export function ChatPane({
   const missing = !!at && !messages.some((message) => message.id === at);
   const pages = chat.data?.pages.length ?? 0;
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = chat;
-  const seeking = missing && pages > 0 && pages < SOUGHT_PAGES && hasNextPage;
+  // One failure ends the search: asked again it would cut short every later refresh.
+  const gaveUp = useRef(false);
+  if (chat.isFetchNextPageError) gaveUp.current = true;
+  const seeking = !gaveUp.current && missing && pages > 0 && pages < SOUGHT_PAGES && hasNextPage;
   useEffect(() => {
-    if (seeking && !chat.isFetchNextPageError && !isFetchingNextPage) void fetchNextPage();
-  }, [seeking, chat.isFetchNextPageError, isFetchingNextPage, fetchNextPage]);
+    if (seeking && !isFetchingNextPage) void fetchNextPage({ cancelRefetch: false });
+  }, [seeking, isFetchingNextPage, fetchNextPage]);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [menu, setMenu] = useState(false);
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -85,11 +88,11 @@ export function ChatPane({
   const upTo = view?.seq;
   // Opened at an older mail, what came after it has not been on the screen until he is at the end.
   const [above, setAbove] = useState(!!at);
+  // Not found and no longer looked for, the view stands at the end.
+  const there = messages.findIndex((message) => message.id === at);
   const behind =
     above &&
-    (seeking ||
-      messages.findIndex((message) => message.id === at) <
-        messages.findLastIndex((message) => !message.seen));
+    (seeking || (there >= 0 && there < messages.findLastIndex((message) => !message.seen)));
   const unread = !behind && messages.some((message) => !message.seen);
   useEffect(() => {
     if (!unread || upTo === undefined) return;
