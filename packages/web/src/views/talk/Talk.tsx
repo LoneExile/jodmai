@@ -222,7 +222,7 @@ export function Talk({ me }: { me: Me }) {
         ) : lane === 'updates' ? (
           <Updates onOpen={(chat) => go({ view: 'updates', id: chat })} />
         ) : lane === 'new' ? (
-          <NewSenders onOpen={(chat) => go({ view: 'new', id: chat })} />
+          <NewSenders onOpen={(chat) => go({ view: 'new', id: chat })} onBlocked={setDone} />
         ) : (
           <p className="p-8 text-text-muted">
             {view === 'drafts'

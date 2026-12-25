@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { addressKey } from '@jodmai/core/address';
-import type { NotifyChoice } from '@jodmai/core/api';
+import type { Blocked, NotifyChoice } from '@jodmai/core/api';
 import { sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import { assignThread, bounded, refreshChats } from '../ingest/chats.ts';
@@ -228,13 +228,52 @@ export async function blockPerson(trx: Db, ownerId: string, personId: string): P
   await trx.updateTable('people').set({ blocked: true }).where('id', '=', personId).execute();
   const junk = await labelId(trx, ownerId, { system: 'junk' });
   await sql`
-    insert into message_labels (message_id, label_id, owner_id)
-      select m.id, ${junk}, m.owner_id from messages m
+    insert into message_labels (message_id, label_id, owner_id, by_block)
+      select m.id, ${junk}, m.owner_id, true from messages m
         where m.owner_id = ${ownerId} and m.direction = 'in' and m.from_key = any(${keys}::text[])
     on conflict do nothing
   `.execute(trx);
   await told(trx, ownerId, keys);
   return true;
+}
+
+/**
+ * The owner lets them in again. What their being blocked had put in junk goes back to where
+ * it was; what was spam anyway, or he reported himself, stays. False when they are not his.
+ */
+export async function unblockPerson(trx: Db, ownerId: string, personId: string): Promise<boolean> {
+  await lockOwner(trx, ownerId);
+  if (!(await personOf(trx, ownerId, personId))) return false;
+  await trx.updateTable('people').set({ blocked: false }).where('id', '=', personId).execute();
+  const keys = await addressesOf(trx, personId);
+  await sql`
+    delete from message_labels l using messages m
+      where l.message_id = m.id and l.by_block
+        and m.owner_id = ${ownerId} and m.from_key = any(${keys}::text[])
+  `.execute(trx);
+  await told(trx, ownerId, keys);
+  return true;
+}
+
+/** Everybody he has blocked, by name. */
+export async function blockedPeople(db: Db, ownerId: string): Promise<Blocked[]> {
+  const rows = await db
+    .selectFrom('people as p')
+    .innerJoin('person_addresses as a', 'a.person_id', 'p.id')
+    .select(['p.id', 'p.name', 'a.address'])
+    .where('p.owner_id', '=', ownerId)
+    .where('p.blocked', '=', true)
+    .orderBy('a.address')
+    .execute();
+  const people = new Map<string, Blocked>();
+  for (const { id, name, address } of rows) {
+    const person = people.get(id);
+    if (person) person.addresses.push(address);
+    else people.set(id, { id, name, addresses: [address] });
+  }
+  return [...people.values()].sort((a, b) =>
+    (a.name || a.addresses[0] || '').localeCompare(b.name || b.addresses[0] || ''),
+  );
 }
 
 /**

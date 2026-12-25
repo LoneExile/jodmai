@@ -60,6 +60,13 @@ async function noteDeliveredTo(trx: Db, ownerId: string, envelopeTo: string): Pr
     .execute();
 }
 
+/** Mail of somebody he blocked is kept like any, in junk. */
+async function junkIfBlocked(trx: Db, ownerId: string, messageId: string): Promise<void> {
+  if (await fromBlocked(trx, ownerId, messageId)) {
+    await addLabel(trx, ownerId, messageId, { system: 'junk' }, true);
+  }
+}
+
 async function fromBlocked(trx: Db, ownerId: string, messageId: string): Promise<boolean> {
   const found = await trx
     .selectFrom('messages as m')
@@ -77,13 +84,20 @@ async function fromBlocked(trx: Db, ownerId: string, messageId: string): Promise
 }
 
 /** Returns whether the message did not carry the label before. */
-async function addLabel(trx: Db, ownerId: string, messageId: string, label: Folder) {
+async function addLabel(
+  trx: Db,
+  ownerId: string,
+  messageId: string,
+  label: Folder,
+  byBlock = false,
+) {
   const added = await trx
     .insertInto('message_labels')
     .values({
       message_id: messageId,
       label_id: await labelId(trx, ownerId, label),
       owner_id: ownerId,
+      by_block: byBlock,
     })
     .onConflict((conflict) => conflict.columns(['message_id', 'label_id']).doNothing())
     .returning('message_id')
@@ -240,8 +254,7 @@ async function insert(
   await writeParts(trx, ownerId, id, prepared, mine);
   const label = intended(delivery);
   if (label) await addLabel(trx, ownerId, id, label);
-  // Mail of somebody he blocked is kept like any, in junk.
-  if (await fromBlocked(trx, ownerId, id)) await addLabel(trx, ownerId, id, { system: 'junk' });
+  await junkIfBlocked(trx, ownerId, id);
   await placeMail(trx, ownerId, id);
   if (delivery.import_id) await leaveAs(trx, delivery.id, id);
   return id;
@@ -383,6 +396,7 @@ async function listBare(
     .execute();
   const label = intended(delivery);
   if (label) await addLabel(trx, ownerId, id, label);
+  await junkIfBlocked(trx, ownerId, id);
   if (delivery.import_id) await leaveAs(trx, delivery.id, id);
   return id;
 }

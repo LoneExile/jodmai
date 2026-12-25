@@ -219,6 +219,8 @@ export type Attachment = {
 export type NotifyChoice = 'always' | 'never';
 /** A sender he has made a choice about. */
 export type Chosen = { id: string; name: string; address: string; notify: NotifyChoice };
+/** Somebody whose mail goes to junk on the owner's word. */
+export type Blocked = { id: string; name: string; addresses: string[] };
 /** What this device is told of a mail. */
 export type PushSettings = { preview: 'full' | 'minimal'; showCodes: boolean };
 

@@ -3,7 +3,7 @@ import type { ChatMember, ChatView, NotifyChoice as Choice } from '@jodmai/core/
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Download, EyeOff, Paperclip, X } from 'lucide-react';
 import { useState } from 'react';
-import { acceptPerson, blockPerson, changeChat, fetchChatFiles } from '../../api/chats.ts';
+import { acceptPerson, changeChat, fetchChatFiles } from '../../api/chats.ts';
 import { explain } from '../../api/errors.ts';
 import { refresh } from '../../api/live.ts';
 import { chooseNotify } from '../../api/push.ts';
@@ -14,6 +14,8 @@ import { why } from '../../components/why.ts';
 import { Avatar } from '../desk/Avatar.tsx';
 import { fileSize, shortTime } from '../desk/format.ts';
 import { Address, NotTheirs, personName } from '../desk/Sender.tsx';
+import type { Undoable } from '../desk/Undo.tsx';
+import { block } from './block.ts';
 import { FileCard } from './FileCard.tsx';
 import { shortName } from './naming.ts';
 
@@ -70,9 +72,11 @@ function Files({ chat }: { chat: ChatView }) {
 function Member({
   member,
   onDone,
+  onBlock,
 }: {
   member: ChatMember;
   onDone(what: () => Promise<unknown>): void;
+  onBlock(id: string, name: string): void;
 }) {
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronDown : ChevronRight;
@@ -119,7 +123,7 @@ function Member({
             variant="link"
             onClick={() => {
               const sure = `Block ${name}? Their mail then goes to spam.`;
-              if (window.confirm(sure)) onDone(() => blockPerson(member.personId as string));
+              if (window.confirm(sure)) onBlock(member.personId as string, name);
             }}
           >
             <EyeOff className="size-4" aria-hidden="true" />
@@ -136,11 +140,13 @@ export function PersonPanel({
   panel,
   onShow,
   onClose,
+  onBlocked,
 }: {
   chat: ChatView;
   panel: Panel;
   onShow(panel: Panel): void;
   onClose(): void;
+  onBlocked(done: Undoable): void;
 }) {
   const queries = useQueryClient();
   const [problem, setProblem] = useState('');
@@ -197,7 +203,12 @@ export function PersonPanel({
               <h3 className="mb-1 text-small font-semibold">People</h3>
               <ul>
                 {chat.members.map((member) => (
-                  <Member key={member.personId ?? member.address} member={member} onDone={does} />
+                  <Member
+                    key={member.personId ?? member.address}
+                    member={member}
+                    onDone={does}
+                    onBlock={(id, name) => does(() => block(queries, id, name).then(onBlocked))}
+                  />
                 ))}
               </ul>
             </section>

@@ -300,7 +300,12 @@ export interface DB {
     color: string | null;
     system: SystemLabel | null;
   };
-  message_labels: { message_id: string; label_id: string; owner_id: string };
+  message_labels: {
+    message_id: string;
+    label_id: string;
+    owner_id: string;
+    by_block: Generated<boolean>;
+  };
   attachments: {
     id: Generated<string>;
     message_id: string;

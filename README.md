@@ -194,10 +194,12 @@ and styles that would do the same are ignored.
 On a dark screen a mail that sets no colour of its own is dark too, with a button to read it on
 white. One that sets any colour is shown on white, as sent.
 
+Mail from a sender you block is still taken in and kept, in Spam. You can undo it at once, or later
+under Settings, Blocked senders.
+
 ## Known limits
 
 - One account.
-- A blocked sender cannot be unblocked yet: their mail goes to Spam from then on.
 - No address suggestions while writing, and a picture goes as an attached file, not in the text.
 - Notifications are sorted by fixed English and Thai word lists; what they miss stays unread in the
   list. There is no offline reading yet.

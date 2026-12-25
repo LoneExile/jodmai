@@ -530,3 +530,34 @@ test('what is chosen while a draft is being opened is what stands', async ({ pag
   const [mail] = await sent('Newer matter');
   expect(mail?.mime_message).not.toMatch(/^(In-Reply-To|References):/im);
 });
+
+test('a blocked sender can be let in again, at once and later from Settings', async ({ page }) => {
+  await open(page);
+  await arrive('Cheap watches', 'Buy now.', 'Pest Seller <pest@block.example>');
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.goto('/talk/new');
+  const card = page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ hasText: 'pest@block.example' });
+  const block = () => card.getByRole('button', { name: 'Block' }).click();
+  await block();
+  await expect(card).toHaveCount(0);
+  const toast = page.getByRole('status').filter({ hasText: 'Blocked Pest Seller.' });
+  await toast.getByRole('button', { name: 'Undo' }).click();
+  await expect(card).toHaveCount(1);
+
+  await block();
+  await expect(card).toHaveCount(0);
+  await page.goto('/settings/blocked');
+  const row = page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ hasText: 'pest@block.example' });
+  await expect(row).toContainText('Pest Seller');
+  await row.getByRole('button', { name: 'Unblock Pest Seller' }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByRole('main')).toContainText('Nobody is blocked.');
+  await page.goto('/talk/new');
+  await expect(card).toContainText('Cheap watches');
+});

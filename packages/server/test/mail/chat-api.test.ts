@@ -322,6 +322,36 @@ describe('where a conversation goes, and who is who', () => {
     expect([before.id, after.id]).not.toContain(undefined);
   });
 
+  it('lists who is blocked, and unblocking puts back what blocking had put away', async () => {
+    const subjects = async (folder: string) =>
+      (await get<{ items: ThreadView[] }>(`/api/threads?folder=${folder}`)).items
+        .map((thread) => thread.subject)
+        .sort();
+    await arrive({ from: 'Pest <pest@example.net>', subject: 'Before' });
+    const spam = await arrive({ from: 'pest@example.net', subject: 'Offer' });
+    const [chat] = (await list('new')).items;
+    const id = chat?.members[0]?.personId as string;
+    await act('junk', { messageIds: [spam.id] }, (await view(chat?.id as string)).seq);
+
+    expect((await browser.post(`/api/people/${id}/block`)).status).toBe(204);
+    await arrive({ from: 'pest@example.net', subject: 'While' });
+    expect(await get('/api/people/blocked')).toEqual([
+      { id, name: 'Pest', addresses: ['pest@example.net'] },
+    ]);
+    expect(await subjects('inbox')).toEqual([]);
+
+    const seq = (await get<{ seq: number }>('/api/changes?since=0')).seq;
+    expect((await browser.post(`/api/people/${id}/unblock`)).status).toBe(204);
+    expect(await get('/api/people/blocked')).toEqual([]);
+    // What he had reported himself stays where he put it.
+    expect(await subjects('inbox')).toEqual(['Before', 'While']);
+    expect(await subjects('junk')).toEqual(['Offer']);
+    // Open pages hear of it.
+    expect((await get<{ seq: number }>('/api/changes?since=0')).seq).toBeGreaterThan(seq);
+    await arrive({ from: 'pest@example.net', subject: 'After' });
+    expect(await subjects('inbox')).toEqual(['After', 'Before', 'While']);
+  });
+
   it('makes one person of two addresses and two again', async () => {
     await arrive({ from: 'Ann <ann@example.com>' });
     await arrive({ from: 'Ann <ann@work.example>' });
@@ -349,6 +379,9 @@ describe('where a conversation goes, and who is who', () => {
     }
     expect((await patch(`/api/chats/${chat?.id}`, { notify: 'never' })).status).toBe(404);
     expect((await browser.post(`/api/people/${person}/block`)).status).toBe(404);
+    await server.db.updateTable('people').set({ blocked: true }).execute();
+    expect((await browser.post(`/api/people/${person}/unblock`)).status).toBe(404);
+    expect(await get('/api/people/blocked')).toEqual([]);
     expect((await patch(`/api/chats/${chat?.id}`, { lane: 'new' })).status).toBe(400);
     expect((await patch(`/api/chats/${chat?.id}`, {})).status).toBe(400);
     expect((await browser.request('/api/chats?lane=spam')).status).toBe(400);

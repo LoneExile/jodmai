@@ -291,7 +291,13 @@ export function ChatPane({
         )}
       </div>
       {panel && view && (
-        <PersonPanel chat={view} panel={panel} onShow={setPanel} onClose={() => setPanel(null)} />
+        <PersonPanel
+          chat={view}
+          panel={panel}
+          onShow={setPanel}
+          onClose={() => setPanel(null)}
+          onBlocked={onDone}
+        />
       )}
     </div>
   );

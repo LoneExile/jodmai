@@ -4,12 +4,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Archive, Check, Newspaper, ShieldBan, TriangleAlert, User } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { act } from '../../api/actions.ts';
-import { acceptPerson, blockPerson, changeChat } from '../../api/chats.ts';
+import { acceptPerson, changeChat } from '../../api/chats.ts';
 import { refresh } from '../../api/live.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { why } from '../../components/why.ts';
 import { hasThai, shortTime } from '../desk/format.ts';
+import type { Undoable } from '../desk/Undo.tsx';
+import { block } from './block.ts';
 import { ChatAvatar } from './ChatAvatar.tsx';
 import { More, useChats } from './ChatList.tsx';
 import { chatTitle } from './naming.ts';
@@ -151,12 +153,15 @@ function Judge({
   seq,
   does,
   onOpen,
+  onBlocked,
 }: {
   chat: ChatListed;
   seq: number;
   does(what: () => Promise<unknown>): void;
   onOpen(): void;
+  onBlocked(done: Undoable): void;
 }) {
+  const queries = useQueryClient();
   const people = chat.members.flatMap((member) => (member.personId ? [member.personId] : []));
   const only = chat.members.length === 1 ? chat.members[0] : undefined;
   const failed = chat.kind === 'unverified';
@@ -220,7 +225,10 @@ function Judge({
               variant="link"
               onClick={() => {
                 const sure = `Block ${chatTitle(chat)}? Their mail then goes to spam.`;
-                if (window.confirm(sure)) does(() => blockPerson(only.personId as string));
+                if (window.confirm(sure)) {
+                  const id = only.personId as string;
+                  does(() => block(queries, id, chatTitle(chat)).then(onBlocked));
+                }
               }}
             >
               <ShieldBan className="size-4" aria-hidden="true" />
@@ -233,7 +241,13 @@ function Judge({
   );
 }
 
-export function NewSenders({ onOpen }: { onOpen(id: string): void }) {
+export function NewSenders({
+  onOpen,
+  onBlocked,
+}: {
+  onOpen(id: string): void;
+  onBlocked(done: Undoable): void;
+}) {
   const list = useChats('new');
   const chats = list.data?.pages.flatMap((page) => page.items) ?? [];
   const seq = list.data?.pages[0]?.seq ?? 0;
@@ -249,7 +263,14 @@ export function NewSenders({ onOpen }: { onOpen(id: string): void }) {
       {list.data && chats.length === 0 && <p className="text-text-muted">Nobody new.</p>}
       <ul aria-label="New senders" className="flex flex-col gap-3">
         {chats.map((chat) => (
-          <Judge key={chat.id} chat={chat} seq={seq} does={does} onOpen={() => onOpen(chat.id)} />
+          <Judge
+            key={chat.id}
+            chat={chat}
+            seq={seq}
+            does={does}
+            onOpen={() => onOpen(chat.id)}
+            onBlocked={onBlocked}
+          />
         ))}
       </ul>
       <More list={list} />

@@ -1,4 +1,5 @@
 import type {
+  Blocked,
   ChatFile,
   ChatList,
   ChatView,
@@ -27,6 +28,8 @@ export const changeChat = (
 ) => patch(`/chats/${id}`, change);
 export const acceptPerson = (id: string) => post(`/people/${id}/accept`);
 export const blockPerson = (id: string) => post(`/people/${id}/block`);
+export const unblockPerson = (id: string) => post(`/people/${id}/unblock`);
+export const fetchBlocked = () => get<Blocked[]>('/people/blocked');
 /** Whom an answer to a message goes to, asked before a word of it is written. */
 export const fetchReplyAddress = (messageId: string, mode: ReplyMode) =>
   get<ReplyAddress>(`/replies?messageId=${messageId}&mode=${mode}`);

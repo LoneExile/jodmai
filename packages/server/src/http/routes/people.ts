@@ -3,7 +3,14 @@ import type { Chosen } from '@jodmai/core/api';
 import { type Context, Hono } from 'hono';
 import type { Db } from '../../db/client.ts';
 import type { Deps } from '../../deps.ts';
-import { acceptPerson, blockPerson, mergePeople, splitAddress } from '../../mail/people.ts';
+import {
+  acceptPerson,
+  blockedPeople,
+  blockPerson,
+  mergePeople,
+  splitAddress,
+  unblockPerson,
+} from '../../mail/people.ts';
 import { jsonBody } from '../body.ts';
 import type { Env } from '../env.ts';
 import { isId } from '../params.ts';
@@ -28,24 +35,18 @@ export function peopleRoutes({ db }: Deps): Hono<Env> {
     return c.json(chosen satisfies Chosen[]);
   });
 
+  routes.get('/people/blocked', async (c) => c.json(await blockedPeople(db, c.var.user.id)));
+
   routes.patch('/people/:id', async (c) => {
     const id = c.req.param('id');
-    const { notify, blocked } = await jsonBody(c);
-    const rings = notify === 'always' || notify === 'never' || notify === null;
-    // Only undone here: blocking has more to do than to mark them.
-    if ((notify !== undefined && !rings) || (blocked !== undefined && blocked !== false)) {
-      return c.json({ error: 'notify is always, never or null; blocked is false' }, 400);
-    }
-    if (notify === undefined && blocked === undefined) {
-      return c.json({ error: 'nothing to change' }, 400);
+    const { notify } = await jsonBody(c);
+    if (notify !== 'always' && notify !== 'never' && notify !== null) {
+      return c.json({ error: 'notify is always, never or null' }, 400);
     }
     const changed = isId(id)
       ? await db
           .updateTable('people')
-          .set({
-            ...(rings && { notify: notify as Chosen['notify'] | null }),
-            ...(blocked === false && { blocked }),
-          })
+          .set({ notify })
           .where('owner_id', '=', c.var.user.id)
           .where('id', '=', id)
           .returning('id')
@@ -53,6 +54,10 @@ export function peopleRoutes({ db }: Deps): Hono<Env> {
       : undefined;
     return changed ? c.body(null, 204) : missing(c);
   });
+
+  routes.post('/people/:id/unblock', (c) =>
+    does(c, (trx, ownerId, id) => unblockPerson(trx, ownerId, id)),
+  );
 
   routes.post('/people/:id/accept', (c) =>
     does(c, (trx, ownerId, id) => acceptPerson(trx, ownerId, id)),
