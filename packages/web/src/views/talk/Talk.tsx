@@ -11,6 +11,7 @@ import {
   type LucideIcon,
   Newspaper,
   PenLine,
+  Search,
   Send,
   Settings as SettingsIcon,
   ShieldAlert,
@@ -21,16 +22,19 @@ import { useCallback, useState } from 'react';
 import type { Me } from '../../api/auth.ts';
 import { explain } from '../../api/errors.ts';
 import { useLive } from '../../api/live.ts';
+import { searchFor, useSearch } from '../../api/search.ts';
 import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
 import { LayoutButton } from '../../components/LayoutButton.tsx';
 import { Wordmark } from '../../components/Logo.tsx';
+import { focusSearch, SearchField } from '../../components/SearchField.tsx';
 import { useDrafts } from '../../components/SendState.tsx';
 import { navigate } from '../../navigate.ts';
 import { Conversation } from '../desk/Desk.tsx';
 import { DraftList } from '../desk/DraftList.tsx';
 import { useKeys } from '../desk/keys.ts';
 import { Account, NAMES } from '../desk/Rail.tsx';
+import { type Opened, SearchResults } from '../desk/SearchResults.tsx';
 import { ThreadList, useThreads } from '../desk/ThreadList.tsx';
 import { Undo, type Undoable } from '../desk/Undo.tsx';
 import { ChatList, useChats } from './ChatList.tsx';
@@ -56,6 +60,15 @@ export function Talk({ me }: { me: Me }) {
   const [more, setMore] = useState(false);
   const [done, setDone] = useState<Undoable | null>(null);
   const forget = useCallback(() => setDone(null), []);
+  const q = useSearch();
+  /** Counts the results opened, so that a conversation already open goes to the mail again. */
+  const [sought, setSought] = useState(0);
+  const openFound = ({ threadId, chatId, messageId, place }: Opened) => {
+    if (place) return go({ view: place === 'spam' ? 'junk' : 'trash', id: threadId });
+    if (!chatId) return go({ view: 'archive', id: threadId });
+    navigate(`/talk/people/${chatId}`, { at: messageId ?? '' });
+    setSought((n) => n + 1);
+  };
   const undo = () => {
     if (!done) return;
     forget();
@@ -70,7 +83,14 @@ export function Talk({ me }: { me: Me }) {
   const threads = useThreads(folder ?? 'inbox');
   const show = (to: TalkView) => {
     setMore(false);
+    searchFor('');
     go({ view: to });
+  };
+  /** The tab of a phone: the list, with the field ready. */
+  const toSearch = () => {
+    setMore(false);
+    go({ view: 'people' });
+    requestAnimationFrame(focusSearch);
   };
 
   /** Opens the conversation below or above the open one; with none open, the first. */
@@ -88,6 +108,7 @@ export function Talk({ me }: { me: Me }) {
     'g i': () => show('people'),
     z: undo,
     c: () => compose.write(),
+    '/': focusSearch,
   });
 
   const settings = (
@@ -115,13 +136,15 @@ export function Talk({ me }: { me: Me }) {
   const drafted = drafts.data?.length;
   /** On a phone, an open thing or the menu takes the whole screen. */
   const full = !!id || more;
+  /** Tabs whose cards are beside their names, on a phone below them; not while searching. */
+  const carded = !q && (lane === 'updates' || lane === 'new');
 
   return (
     <div className="flex h-full flex-col md:flex-row">
       <section
         aria-label={lane ? 'Conversations' : view === 'drafts' ? 'Drafts' : NAMES[folder as Folder]}
         // On a phone the tabs of updates and new senders are only its top: their cards are below.
-        className={`min-h-0 flex-col border-line bg-bg-subtle md:flex md:w-85 md:shrink-0 md:flex-none md:border-r ${full ? 'hidden' : 'flex'} ${lane === 'updates' || lane === 'new' ? '' : 'flex-1'}`}
+        className={`min-h-0 flex-col border-line bg-bg-subtle md:flex md:w-85 md:shrink-0 md:flex-none md:border-r ${full ? 'hidden' : 'flex'} ${carded ? '' : 'flex-1'}`}
       >
         <header className="flex h-14 shrink-0 items-center gap-1 px-3">
           <Wordmark className="mr-auto max-md:hidden" />
@@ -135,7 +158,16 @@ export function Talk({ me }: { me: Me }) {
             New
           </Button>
         </header>
-        {lane ? (
+        <SearchField label="Search people and mail" />
+        {q ? (
+          <div className="flex min-h-0 flex-1 flex-col bg-bg">
+            <SearchResults
+              open={id}
+              onOpen={openFound}
+              onPerson={(chat) => go({ view: 'people', id: chat })}
+            />
+          </div>
+        ) : lane ? (
           <>
             <Lanes current={lane} unread={unread} onPick={show} />
             <div
@@ -199,11 +231,11 @@ export function Talk({ me }: { me: Me }) {
       )}
 
       <main
-        className={`min-h-0 min-w-0 flex-1 overflow-y-auto ${more ? 'hidden md:block' : id || lane === 'updates' || lane === 'new' ? 'block' : 'hidden md:block'}`}
+        className={`min-h-0 min-w-0 flex-1 overflow-y-auto ${more ? 'hidden md:block' : id || carded ? 'block' : 'hidden md:block'}`}
       >
         {lane && id ? (
           <ChatPane
-            key={id}
+            key={`${id} ${sought}`}
             id={id}
             letter={letter}
             onBack={() => go({ view })}
@@ -238,6 +270,7 @@ export function Talk({ me }: { me: Me }) {
         <nav aria-label="Sections" className="flex border-t border-line md:hidden">
           {tab('People', Users, !more && view === 'people', () => show('people'))}
           {tab('Updates', Newspaper, !more && view === 'updates', () => show('updates'))}
+          {tab('Search', Search, false, toSearch)}
           {tab('Write', PenLine, false, compose.write)}
           {tab('More', Ellipsis, more, () => setMore(true))}
         </nav>

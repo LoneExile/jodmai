@@ -1,0 +1,113 @@
+/** Search in both layouts: words inside Thai, what is opened, the filters, Spam said as such. */
+import { expect, type Page, test } from '@playwright/test';
+import { eml, receive, signIn } from './mail.ts';
+
+test.describe.configure({ mode: 'serial' });
+
+const results = (page: Page) => page.getByRole('list', { name: 'Search results' });
+const field = (page: Page) => page.getByRole('searchbox');
+
+const sent = (subject: string, body: string, from = 'Ann <ann@example.com>') =>
+  receive(eml(subject, body, { from }), /<(.+)>/.exec(from)?.[1]);
+
+/** Arrived once, however often a test is run again. */
+let brought = false;
+
+async function open(page: Page) {
+  await signIn(page);
+  if (!brought) {
+    brought = true;
+    await sent('Seek one', 'ลองดูต้นมะม่วงหลังบ้านสิ zebrafinch');
+    await sent(
+      'Seek two',
+      `${'Nothing here. '.repeat(60)}At the end: zebrafinch.`,
+      'Zeb <zeb@seek.example>',
+    );
+    for (let i = 0; i < 2; i++) await sent('Seek two', `later ${i}`, 'Zeb <zeb@seek.example>');
+    await sent('Seek junk', 'zebrafinch prize', 'Pest <pest@seek.example>');
+  }
+  await page.goto('/inbox');
+  await expect(results(page).or(page.getByRole('list', { name: 'Conversations' }))).toBeVisible();
+}
+
+test('words are found inside Thai, the mail is opened at them, and Esc leaves', async ({
+  page,
+}) => {
+  await open(page);
+  await page.keyboard.press('/');
+  await expect(field(page)).toBeFocused();
+  await field(page).fill('มะม่วง zebra');
+  await expect(results(page).getByRole('button')).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: '1 conversation' })).toBeVisible();
+  await results(page).getByRole('button').click();
+  await expect(page.getByRole('heading', { level: 2, name: 'Seek one' })).toBeVisible();
+
+  await field(page).fill('seek zebrafinch');
+  const two = results(page).getByRole('button').filter({ hasText: 'Seek two' });
+  await expect(two).toContainText('At the end: zebrafinch');
+  await two.click();
+  const main = page.getByRole('main');
+  await expect(main.getByText('At the end: zebrafinch')).toBeInViewport();
+
+  // Back to the list, and the search stays through a reload.
+  await page.reload();
+  await expect(field(page)).toHaveValue('seek zebrafinch');
+  await expect(results(page).getByRole('button')).toHaveCount(3);
+  await field(page).press('Escape');
+  await expect(page.getByRole('list', { name: 'Conversations' })).toBeVisible();
+});
+
+test('mail in Spam is left out, said to be there, and marked when shown', async ({ page }) => {
+  await open(page);
+  await page.getByRole('list', { name: 'Conversations' }).getByText('Seek junk').click();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('button', { name: 'Report spam' }).click();
+  await field(page).fill('zebrafinch');
+  await expect(results(page).getByRole('button')).toHaveCount(2);
+  await expect(results(page)).not.toContainText('Seek junk');
+  await expect(page.getByText('1 mail in Spam or Bin matches too.')).toBeVisible();
+  await page.getByRole('button', { name: 'Show', exact: true }).click();
+  const junk = results(page).getByRole('button').filter({ hasText: 'Seek junk' });
+  await expect(junk).toContainText('Spam');
+  await expect(page.getByText('Spam and Bin are included.')).toBeVisible();
+  await junk.click();
+  await expect(page).toHaveURL(/\/junk\//);
+  await expect(page.getByRole('main').getByText('zebrafinch prize')).toBeVisible();
+});
+
+test('the filters write themselves into the field', async ({ page }) => {
+  await open(page);
+  await field(page).fill('zebrafinch');
+  await page.getByRole('button', { name: 'From', exact: true }).click();
+  await expect(field(page)).toHaveValue('zebrafinch from:');
+  await field(page).pressSequentially('zeb@');
+  await expect(results(page).getByRole('button')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Has files' }).click();
+  await expect(page.getByText('No mail matches. Try fewer words.')).toBeVisible();
+  await page.getByRole('button', { name: 'Everything' }).click();
+  await expect(field(page)).toHaveValue('zebrafinch');
+  await page.getByRole('button', { name: 'Date', exact: true }).click();
+  await page.getByLabel('From day').fill('2027-01-01');
+  await expect(field(page)).toHaveValue('zebrafinch after:2027-01-01');
+});
+
+test('Talk finds the person and opens the conversation at the mail', async ({ page }) => {
+  await open(page);
+  await field(page).fill('zeb@seek');
+  await page.keyboard.press('Tab');
+  await page.locator('body').click({ position: { x: 700, y: 5 } });
+  await page.keyboard.press('g');
+  await page.keyboard.press('l');
+  // The same search, as Talk lists it.
+  await expect(field(page)).toHaveValue('zeb@seek');
+  await page.getByRole('list', { name: 'People found' }).getByRole('button').click();
+  await expect(page).toHaveURL(/\/talk\/people\//);
+  await field(page).fill('end: zebrafinch');
+  await results(page).getByRole('button').first().click();
+  // So long a mail is a letter here, of which the conversation shows the beginning.
+  await expect(
+    page.getByRole('main').getByRole('article', { name: /^Letter from Zeb/ }),
+  ).toBeInViewport();
+  await page.keyboard.press('g');
+  await page.keyboard.press('l');
+});

@@ -15,6 +15,7 @@ import { placeForged } from './chats.ts';
 import type { IndexDeps } from './index-message.ts';
 import { INDEX_VERSION, prepare } from './prepare.ts';
 import { ensurePeople } from './records.ts';
+import { searchDoc } from './search-doc.ts';
 import { placeMail } from './thread.ts';
 
 export type Delivery = Selectable<DB['deliveries']>;
@@ -176,6 +177,17 @@ export async function writeParts(
       )
       .execute();
   }
+  await trx
+    .updateTable('messages')
+    .set({
+      search: searchDoc(
+        message,
+        participants,
+        attachments.map((a) => a.filename),
+      ),
+    })
+    .where('id', '=', messageId)
+    .execute();
 }
 
 type Message = {

@@ -116,6 +116,8 @@ export interface DB {
     date_text: string | null;
     received_at: Date;
     body_text: string;
+    /** Everything of it that is searched; see `searchDoc`. */
+    search: Generated<string>;
     preview: string;
     quote_start: number | null;
     signature_start: number | null;

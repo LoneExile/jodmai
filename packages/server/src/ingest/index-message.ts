@@ -29,6 +29,7 @@ import {
 } from './derived.ts';
 import { prepare } from './prepare.ts';
 import { ensurePeople, labelId } from './records.ts';
+import { searchDoc } from './search-doc.ts';
 import type { Folder } from './sources.ts';
 import { newThread, placeMail } from './thread.ts';
 
@@ -392,6 +393,12 @@ async function listBare(
       failing_since: sql`now()`,
       index_version: 0,
       created_seq: seq,
+      search: searchDoc({
+        subject: said(mail?.subject, 2000) ?? '',
+        from_name: said(mail?.from?.name, 200),
+        from_addr: said(mail?.from?.address ?? delivery.envelope_from, 320),
+        body_text: '',
+      }),
     })
     .execute();
   const label = intended(delivery);

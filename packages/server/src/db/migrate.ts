@@ -6,6 +6,7 @@ import * as push from './migrations/0003_push.ts';
 import * as send from './migrations/0004_send.ts';
 import * as chats from './migrations/0005_chats.ts';
 import * as blocked from './migrations/0006_blocked.ts';
+import * as search from './migrations/0007_search.ts';
 
 /** Forward only, in this order. A released migration is never edited. */
 const MIGRATIONS: { name: string; up: (db: Kysely<unknown>) => Promise<void> }[] = [
@@ -15,6 +16,7 @@ const MIGRATIONS: { name: string; up: (db: Kysely<unknown>) => Promise<void> }[]
   { name: '0004_send', up: send.up },
   { name: '0005_chats', up: chats.up },
   { name: '0006_blocked', up: blocked.up },
+  { name: '0007_search', up: search.up },
 ];
 
 export class NewerDatabaseError extends Error {

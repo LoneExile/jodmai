@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { type Me, signOut, signOutOtherDevices } from '../../api/auth.ts';
 import { explain } from '../../api/errors.ts';
+import { searchFor } from '../../api/search.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { LayoutButton } from '../../components/LayoutButton.tsx';
@@ -107,6 +108,7 @@ export function Account({ me, inSettings = false }: { me: Me; inSettings?: boole
       if (kept && !window.confirm(lost)) return false;
       await signOut();
       await localDrafts.clear().catch(() => {});
+      searchFor('');
       return true;
     },
     onSuccess: (left) => (left ? queryClient.resetQueries() : undefined),

@@ -129,6 +129,14 @@ can be tried again. When the answer was lost on the way, it says that it may or 
 ask the other side, then send it again or mark it as arrived. Jodmai never sends that one again by
 itself.
 
+## Search
+
+Type in **Search mail** (or press `/`). Every word must be found, anywhere in the mail and inside
+other words, so Thai is found without spaces. `from:`, `to:`, `subject:`, `label:`,
+`has:attachment`, `is:unread`, `before:2026-12-31` and `after:2026-12-01` narrow it; quotes keep
+words together. Spam and Bin are left out, and you are told when they hold a match;
+`in:spam`, `in:bin` or `in:anywhere` looks there.
+
 ## Notifications
 
 Turn them on per device under Settings, Notifications. Browsers allow them only over HTTPS (or on

@@ -113,6 +113,43 @@ export type Listed = {
   marks: Marks;
 };
 
+/** Where a mail a search found lies, when not among the ordinary ones. */
+export type Aside = 'spam' | 'bin' | null;
+
+/** The newest mail of a conversation that answers a search; `id` is its thread's. */
+export type Found = Listed & {
+  messageId: string;
+  /** The conversation of Talk it is in. */
+  chatId: string | null;
+  place: Aside;
+};
+
+/** A file whose name answers a search. */
+export type FoundFile = {
+  id: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  threadId: string;
+  chatId: string | null;
+  from: Person;
+  at: string;
+  place: Aside;
+};
+
+/** Somebody whose name or address answers a search, and the conversation of Talk with them. */
+export type FoundPerson = { personId: string; person: Person; chatId: string };
+
+export type SearchPage = {
+  items: Found[];
+  /** These two and `away` come with the first page only. */
+  files: FoundFile[];
+  people: FoundPerson[];
+  /** How many mails in Spam and Bin match and were not looked at. */
+  away: number;
+  next: string | null;
+};
+
 /** Where the sending of a mail of his stands. */
 export type SendState = {
   outboxId: string;

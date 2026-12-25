@@ -3,7 +3,7 @@ import { htmlToText } from '@jodmai/core/html-text';
 import { BREAK, unspacedBreaker } from '@jodmai/core/line-breaks';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileText, ImageIcon, TriangleAlert } from 'lucide-react';
-import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { explain } from '../../api/errors.ts';
 import { fetchMessage } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
@@ -403,8 +403,24 @@ function Opened({ message, onShown }: { message: MessageView; onShown: () => voi
   );
 }
 
-export function Message({ summary, first }: { summary: Summary; first: boolean }) {
+export function Message({
+  summary,
+  first,
+  sought,
+}: {
+  summary: Summary;
+  first: boolean;
+  /** The mail a search came here for: opened, and brought into sight. */
+  sought?: boolean;
+}) {
   const [open, setOpen] = useState(first || !summary.seen);
+  const article = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (sought) setOpen(true);
+  }, [sought]);
+  useEffect(() => {
+    if (sought && open) article.current?.scrollIntoView({ block: 'start' });
+  }, [sought, open]);
   // The body of a mail that may be a trick comes without its targets: asked for anew as
   // soon as that judgement changes, never shown from what was kept.
   const message = useQuery({
@@ -423,7 +439,7 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
 
   if (!open) {
     return (
-      <article className="border-b border-line">
+      <article ref={article} className="border-b border-line">
         <button
           type="button"
           aria-expanded="false"
@@ -451,7 +467,7 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
     );
   }
   return (
-    <article className="border-b border-line py-4 last:border-0">
+    <article ref={article} className="border-b border-line py-4 last:border-0">
       <header className="mb-3 flex items-start gap-3">
         <Avatar name={name} warn={summary.marks.suspicious} />
         <div className="min-w-0 flex-1">

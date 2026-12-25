@@ -1,6 +1,7 @@
 /** Folders, the conversations of one, and the one being read. A phone shows one at a time. */
 import type { Action, Folder } from '@jodmai/core/api';
 import type { ReplyMode } from '@jodmai/core/reply';
+import { parseQuery } from '@jodmai/core/search';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -11,6 +12,7 @@ import {
   PenLine,
   Reply,
   ReplyAll,
+  Search,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { act } from '../../api/actions.ts';
@@ -18,22 +20,30 @@ import type { Me } from '../../api/auth.ts';
 import { explain } from '../../api/errors.ts';
 import { refresh, useLive } from '../../api/live.ts';
 import { fetchThread, fetchUnread } from '../../api/mail.ts';
+import { searchFor, useSearch } from '../../api/search.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
 import { Wordmark } from '../../components/Logo.tsx';
+import { Marked } from '../../components/Marked.tsx';
+import { focusSearch, SearchField } from '../../components/SearchField.tsx';
 import { useDrafts } from '../../components/SendState.tsx';
+import { navigate } from '../../navigate.ts';
 import { DraftList } from './DraftList.tsx';
 import { hasThai } from './format.ts';
 import { useKeys } from './keys.ts';
 import { Message } from './Message.tsx';
 import { Account, Folders, NAMES } from './Rail.tsx';
 import { useRoute, type View } from './route.ts';
+import { type Opened, SearchResults } from './SearchResults.tsx';
 import { ThreadList, useThreads } from './ThreadList.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { Undo, type Undoable } from './Undo.tsx';
 
 /** The actions that take a conversation out of sight, what is then said, and the way back. */
+/** How many pages back a mail that was asked for is looked for. */
+export const SOUGHT_PAGES = 10;
+
 const LEAVES: Partial<Record<Action, { said: string; back: Action } | null>> = {
   archive: { said: 'Archived', back: 'inbox' },
   inbox: { said: 'Moved to the inbox', back: 'archive' },
@@ -93,6 +103,21 @@ export function Conversation({
   });
   const newest = thread.data?.pages[0];
   const subject = newest?.subject ?? '';
+  const q = useSearch();
+  /** The mail a search came here for; it may be some pages back. */
+  const at = (window.history.state as { at?: string } | null)?.at ?? '';
+  const pages = thread.data?.pages.length ?? 0;
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = thread;
+  const seeking =
+    !!at &&
+    pages > 0 &&
+    pages < SOUGHT_PAGES &&
+    hasNextPage &&
+    !isFetchNextPageError &&
+    !thread.data?.pages.some((page) => page.messages.some((message) => message.id === at));
+  useEffect(() => {
+    if (seeking && !isFetchingNextPage) void fetchNextPage({ cancelRefetch: false });
+  }, [seeking, isFetchingNextPage, fetchNextPage]);
   // Each page is oldest first, and each next page is older than the one before it.
   const messages = thread.data?.pages.toReversed().flatMap((page) => page.messages) ?? [];
   const incoming = messages.findLast((message) => !message.marks.you);
@@ -204,7 +229,7 @@ export function Conversation({
         {thread.data && (
           <>
             <h2 lang={hasThai(subject) ? 'th' : undefined} className="mb-4 text-title font-bold">
-              {subject || '(no subject)'}
+              <Marked text={subject || '(no subject)'} words={parseQuery(q).words} />
             </h2>
             {thread.hasNextPage && (
               <div className="flex justify-center border-b border-line pb-2">
@@ -218,7 +243,12 @@ export function Conversation({
               </div>
             )}
             {messages.map((message, i) => (
-              <Message key={message.id} summary={message} first={i === messages.length - 1} />
+              <Message
+                key={message.id}
+                summary={message}
+                first={i === messages.length - 1}
+                sought={message.id === at}
+              />
             ))}
             {target && (
               <div className="mt-4 flex flex-wrap gap-2 max-md:hidden">
@@ -271,6 +301,7 @@ export function Conversation({
 export function Desk({ me }: { me: Me }) {
   const compose = useCompose();
   const [route, go] = useRoute();
+  const q = useSearch();
   const [more, setMore] = useState(false);
   const [done, setDone] = useState<Undoable | null>(null);
   const forget = useCallback(() => setDone(null), []);
@@ -285,9 +316,20 @@ export function Desk({ me }: { me: Me }) {
   const drafts = useDrafts();
   const show = (folder: View) => {
     setMore(false);
+    searchFor('');
     go({ folder, thread: null });
   };
   const { folder, thread } = route;
+  const openFound = ({ threadId, messageId, place }: Opened) =>
+    navigate(`/${place === 'spam' ? 'junk' : place === 'bin' ? 'trash' : 'inbox'}/${threadId}`, {
+      at: messageId,
+    });
+  /** The tab of a phone: the list, with the field ready. */
+  const toSearch = () => {
+    setMore(false);
+    go({ folder, thread: null });
+    requestAnimationFrame(focusSearch);
+  };
   /** The folder of mail on screen; none while the drafts are. */
   const mail = folder === 'drafts' ? null : folder;
   const list = useThreads(mail ?? 'inbox');
@@ -301,6 +343,7 @@ export function Desk({ me }: { me: Me }) {
   useKeys({
     j: () => step(1),
     k: () => step(-1),
+    '/': focusSearch,
     'g i': () => show('inbox'),
     z: undo,
     c: () => compose.write(),
@@ -349,7 +392,10 @@ export function Desk({ me }: { me: Me }) {
       <section
         className={`min-h-0 flex-col border-line md:flex md:w-[390px] md:shrink-0 md:border-r ${thread || more ? 'hidden' : 'flex flex-1 md:flex-none'}`}
       >
-        {mail ? (
+        <SearchField label="Search mail" className="mt-3 bg-bg-subtle" />
+        {q ? (
+          <SearchResults open={thread} onOpen={openFound} />
+        ) : mail ? (
           <ThreadList
             folder={mail}
             open={thread}
@@ -384,6 +430,7 @@ export function Desk({ me }: { me: Me }) {
         <nav aria-label="Sections" className="flex border-t border-line md:hidden">
           {tab('Inbox', Inbox, !more && folder === 'inbox', () => show('inbox'))}
           {tab('Updates', Newspaper, !more && folder === 'updates', () => show('updates'))}
+          {tab('Search', Search, false, toSearch)}
           {tab('Write', PenLine, false, compose.write)}
           {tab('More', Ellipsis, more, () => setMore(true))}
         </nav>

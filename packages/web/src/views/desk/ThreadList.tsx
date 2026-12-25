@@ -20,7 +20,18 @@ const EMPTY: Record<Folder, string> = {
   trash: 'The bin is empty.',
 };
 
-function Row({ item, open, onOpen }: { item: Listed; open: boolean; onOpen: () => void }) {
+export function Row({
+  item,
+  open,
+  onOpen,
+  tag,
+}: {
+  item: Listed;
+  open: boolean;
+  onOpen: () => void;
+  /** Where it lies, when that needs saying. */
+  tag?: string | undefined;
+}) {
   const people = item.people.map((p) => (p.you ? 'You' : personName(p)));
   const first = people[0] ?? 'Unknown sender';
   const { marks } = item;
@@ -77,6 +88,11 @@ function Row({ item, open, onOpen }: { item: Listed; open: boolean; onOpen: () =
               <CircleAlert className="size-4 shrink-0 text-danger" aria-label="Needs attention" />
             )}
             <span className="truncate">{subject}</span>
+            {tag && (
+              <span className="shrink-0 rounded-sm bg-bg-subtle px-1 text-caption text-text-muted">
+                {tag}
+              </span>
+            )}
             {marks.newInThread && (
               <span className="shrink-0 rounded-sm bg-warn-soft px-1 text-caption text-warn">
                 new here

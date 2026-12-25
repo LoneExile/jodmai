@@ -10,6 +10,7 @@ import { explain } from '../../api/errors.ts';
 import { refresh } from '../../api/live.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
+import { SOUGHT_PAGES } from '../desk/Desk.tsx';
 import { hasThai } from '../desk/format.ts';
 import { useKeys } from '../desk/keys.ts';
 import type { Undoable } from '../desk/Undo.tsx';
@@ -33,7 +34,6 @@ const headButton =
   'flex h-9 min-w-9 items-center justify-center gap-2 rounded-md px-2 text-text-muted hover:bg-bg-hover hover:text-text pointer-coarse:h-11 pointer-coarse:min-w-11';
 
 /** As far back as a mail named from outside is looked for. */
-const SOUGHT_PAGES = 10;
 
 export function ChatPane({
   id,
