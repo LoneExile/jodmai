@@ -13,6 +13,11 @@
   // secret to both: `wrangler secret put POKE_SECRET`.
   // "vars": { "POKE_URL": "https://mail.example.org/api/poke" },
 
+  // To hear what became of what you send, subscribe a queue to your domain's Email Sending events
+  // and let the Worker take them:
+  // "queues": { "consumers": [{ "queue": "jodmai-events", "max_retries": 100,
+  //   "dead_letter_queue": "jodmai-events-dead" }] },
+
   // To be written to when mail waits too long (the app is down), at a verified destination:
   // "send_email": [{ "name": "ALERT", "destination_address": "you@example.net" }],
   // and in "vars": "ALERT_TO": "you@example.net", "ALERT_FROM": "jodmai@example.org"

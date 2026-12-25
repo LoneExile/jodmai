@@ -1,8 +1,8 @@
 # Jodmai
 
-A mail app you host yourself, for your own mail. Import the mail you have, receive new mail through
-Cloudflare, and read both on a computer or a phone, in Thai as well as English. Sending, and AWS
-SES, come next.
+A mail app you host yourself, for your own mail. Import the mail you have, receive and send through
+Cloudflare, and read and write on a computer or a phone, in Thai as well as English. AWS SES comes
+next.
 
 You need Docker with Compose, and a browser that supports passkeys.
 
@@ -97,6 +97,38 @@ ten minutes. Two extras, both off until you set them up in `packages/worker/wran
 - **A mail to you when your server is down.** If something has waited half an hour, the Worker
   writes to an address you have verified in Email Routing.
 
+## Send mail through Cloudflare
+
+Sending needs the mail bucket of the section above: each send is noted there before it goes, so that
+nothing is sent twice, even after a restore. To write to anyone, your Cloudflare account needs the
+Workers Paid plan; on the free one Cloudflare delivers only to addresses you have verified.
+
+1. In the dashboard, under Email, turn on Email Sending for your domain and let it add its DNS
+   records.
+2. Make an API token with the permission **Email Sending: Edit** for your account.
+3. Set `MAIL_SEND_TOKEN` and `MAIL_ACCOUNT_ID` in `.env`, then `docker compose up -d --wait`.
+   `SEND_DAILY_LIMIT` caps how many recipients the server writes to in 24 hours.
+
+Sending and receiving use two keys, and neither can do the other's work: the R2 key reaches the one
+bucket, the sending token has the Email Sending permission and nothing else. Both stay in `.env` on
+your server.
+
+To be told what became of each mail (delivered, bounced), make a queue named `jodmai-events` in the
+dashboard, subscribe it to your sending domain's Email Sending events, uncomment the `queues` line
+in `packages/worker/wrangler.jsonc` and deploy the Worker again. Without it a mail counts as sent
+once Cloudflare has accepted it.
+
+## Writing and sending
+
+**Write**, **Reply**, **Reply all** and **Forward** open a draft, which is saved as you type: in the
+browser at once, and on the server when you pause. If another device changed it meanwhile, you are
+asked which words stay.
+
+After **Send** you have a few seconds to undo. A mail that did not go says why, stays in Drafts and
+can be tried again. When the answer was lost on the way, it says that it may or may not have gone:
+ask the other side, then send it again or mark it as arrived. Jodmai never sends that one again by
+itself.
+
 ## Notifications
 
 Turn them on per device under Settings, Notifications. Browsers allow them only over HTTPS (or on
@@ -133,6 +165,10 @@ If you receive through Cloudflare, mail that arrived after the backup comes back
 app starts, from the copies the bucket keeps for 30 days. `docker compose exec app jodmai resync`
 does the same at any time.
 
+A mail that was waiting to be sent when the backup was taken, and went after it, is not sent again:
+it shows as one that may or may not have gone. Mail you wrote and sent after the backup is not in
+Sent after a restore.
+
 ## Update
 
 Back up first (above), then:
@@ -142,7 +178,8 @@ git pull
 docker compose up -d --build --wait
 ```
 
-The database is brought up to date when the app starts.
+The database is brought up to date when the app starts. If `/healthz` or the log says that the mail
+worker is older than the app expects, deploy it again (`pnpm run deploy` in `packages/worker`).
 
 ## What it does with a mail
 
@@ -158,10 +195,12 @@ white. One that sets any colour is shown on white, as sent.
 
 ## Known limits
 
-- No sending yet. One account.
+- One account.
+- No address suggestions while writing, and a picture goes as an attached file, not in the text.
 - Notifications are sorted by fixed English and Thai word lists; what they miss stays unread in the
   list. There is no offline reading yet.
-- Receiving has been tested against a simulation of Cloudflare, not yet with real mail.
+- Receiving and sending have been tested against a simulation of Cloudflare, not yet with real
+  mail.
 - The compose file keeps messages on a disk volume. Keeping them in S3 is not wired in or tried yet.
 - A conversation holds 200 messages; later ones start a new one.
 - A reply that names no earlier message is joined by its subject. After a large import of old mail
@@ -183,8 +222,10 @@ white. One that sets any colour is shown on white, as sent.
   its own address stands beside the name.
 - A damaged stored message is reported; importing it again does not repair it. A server killed while
   storing can leave a `.tmp` file in the data folder, which is safe to delete.
-- `/healthz` tells whoever can reach it the version, how many messages wait to be read and, when
-  mail is received, when it was last fetched.
+- `/healthz` tells whoever can reach it the version, how many messages wait to be read, how long a
+  mail has been waiting to be sent and, when mail is received, when it was last fetched. There is no
+  daily test mail to yourself yet: a monitor sees that the server runs and fetches, not that mail
+  still reaches the bucket.
 - The container image is built on Alpine Linux, whose tools keep their own licences, GPL-2.0 among them.
 
 ## Security
