@@ -196,6 +196,7 @@ export interface DB {
     id: Generated<string>;
     owner_id: string;
     draft_id: string;
+    draft_version: number;
     message_id: string | null;
     blob: string;
     from_address: string;

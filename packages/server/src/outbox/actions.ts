@@ -57,6 +57,7 @@ export async function resendSend(
       .values({
         owner_id: ownerId,
         draft_id: send.draft_id,
+        draft_version: send.draft_version,
         message_id: send.message_id,
         blob: send.blob,
         from_address: send.from_address,

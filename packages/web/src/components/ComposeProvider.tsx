@@ -13,7 +13,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { actOnSend, startReply } from '../api/drafts.ts';
+import { ApiError } from '../api/client.ts';
+import { actOnSend, fetchDraft, startReply } from '../api/drafts.ts';
 import { startDraft, syncDrafts } from '../drafts/open.ts';
 import { Composer } from './Composer.tsx';
 import { Failures } from './SendState.tsx';
@@ -22,6 +23,8 @@ import { why } from './why.ts';
 
 export type Compose = {
   write(): void;
+  /** A send was queued from outside the composer: its time to undo is shown. */
+  sent(pending: Pending): void;
   reply(messageId: string, mode: ReplyMode): void;
   open(key: string): void;
   undo(outboxId: string, draftId: string): void;
@@ -65,7 +68,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
   const count = useRef(0);
   const busy = useRef(false);
   /** Saves and closes what is open, before something else takes its place. */
-  const closer = useRef<(() => Promise<void>) | null>(null);
+  const closer = useRef<(() => Promise<boolean>) | null>(null);
   const current = useRef(writing);
   current.current = writing;
 
@@ -89,7 +92,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
 
   const open = async (key: string, fresh = false) => {
     if (current.current?.key === key) return;
-    await closer.current?.();
+    if ((await closer.current?.()) === false) return;
     setWriting({ instance: ++count.current, key, fresh });
   };
 
@@ -108,22 +111,31 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
   };
 
   const undo = async (outboxId: string, draftId: string) => {
-    setPending((now) => (now?.outboxId === outboxId ? null : now));
+    setFailed('');
+    const over = () => setPending((now) => (now?.outboxId === outboxId ? null : now));
     try {
       await actOnSend(outboxId, 'cancel');
-      await open(draftId);
     } catch (error) {
-      setFailed(
-        error instanceof Error && error.message === 'not now'
-          ? 'Too late to undo: it is on its way.'
-          : `Not undone. ${why(error)}`,
-      );
+      // Unheard, the button stays for another try while there is time.
+      if (!(error instanceof ApiError)) return setFailed(`Not undone yet. ${why(error)}`);
+      // "Not now" can also answer a second press, when the first one's answer was lost.
+      const draft = await fetchDraft(draftId).catch(() => null);
+      if (!draft || draft.send) {
+        over();
+        return setFailed('Too late to undo: it is on its way.');
+      }
     }
+    over();
+    await open(draftId);
     lists();
   };
 
   const compose: Compose = {
     write: () => void begin(startDraft),
+    sent: (queued) => {
+      setPending(queued);
+      lists();
+    },
     reply: (messageId, mode) => void begin(async () => (await startReply(messageId, mode)).id),
     open: (key) => void open(key),
     undo: (outboxId, draftId) => void undo(outboxId, draftId),
@@ -161,7 +173,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
       )}
       <Failures />
       {failed && (
-        <div className="fixed inset-x-3 bottom-32 z-40 mx-auto max-w-sm rounded-lg bg-text p-3 text-small text-bg shadow-lg md:bottom-6">
+        <div className="fixed inset-x-3 top-3 z-40 mx-auto max-w-sm rounded-lg bg-text p-3 text-small text-bg shadow-lg">
           <p role="alert" className="flex items-center gap-3">
             <span className="min-w-0 flex-1">{failed}</span>
             <button type="button" onClick={() => setFailed('')} className="font-semibold underline">

@@ -16,7 +16,7 @@ import { explain } from '../../api/errors.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Licences } from '../../components/Licences.tsx';
-import { syncDrafts } from '../../drafts/open.ts';
+import { isBlank, syncDrafts } from '../../drafts/open.ts';
 import { localDrafts } from '../../drafts/store.ts';
 import { navigate } from '../../navigate.ts';
 import { forgetDevice } from '../../pwa/push.ts';
@@ -102,7 +102,8 @@ export function Account({ me }: { me: Me }) {
       await syncDrafts(null).catch(() => {});
       const only = await localDrafts.all().catch(() => []);
       const lost = 'Some of what you wrote is only in this browser and would be lost. Sign out?';
-      if (only.some((draft) => draft.changed) && !window.confirm(lost)) return false;
+      const kept = only.some((draft) => draft.changed || !isBlank(draft.fields));
+      if (kept && !window.confirm(lost)) return false;
       await signOut();
       await localDrafts.clear().catch(() => {});
       return true;

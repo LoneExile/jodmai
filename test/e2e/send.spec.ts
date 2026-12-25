@@ -199,3 +199,127 @@ test('words changed on another device are never written over unasked', async ({ 
   await panel.getByRole('button', { name: 'Take the other' }).click();
   await expect(panel.getByRole('textbox', { name: 'Message' })).toHaveValue('From the phone');
 });
+
+/** What the page's other window or device does, through the same server. */
+async function elsewhere(page: Page, subject: string) {
+  const headers = { origin: new URL(page.url()).origin };
+  const list = await (await page.request.get('/api/drafts')).json();
+  const { id } = list.find((draft: { subject: string }) => draft.subject === subject);
+  const at = async () => {
+    const { version } = await (await page.request.get(`/api/drafts/${id}`)).json();
+    return { ...headers, 'if-match': `"${version}"` };
+  };
+  return {
+    id: id as string,
+    write: async (data: object) =>
+      expect(
+        (await page.request.put(`/api/drafts/${id}`, { headers: await at(), data })).status(),
+      ).toBe(200),
+    send: async () =>
+      expect(
+        (await page.request.post(`/api/drafts/${id}/send`, { headers: await at() })).status(),
+      ).toBe(200),
+  };
+}
+
+test('closing a window that wrote nothing leaves what another device wrote in it', async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Write' }).first().click();
+  await expect(composer(page).getByLabel('To', { exact: true })).toBeFocused();
+  const phone = await elsewhere(page, '');
+  await phone.write({ subject: 'From the phone', text: 'Written there' });
+  await composer(page).getByRole('button', { name: 'Close' }).click();
+  await expect(composer(page)).toHaveCount(0);
+  expect((await page.request.get(`/api/drafts/${phone.id}`)).status()).toBe(200);
+});
+
+test('nothing can be typed into a mail while it is being sent', async ({ page }) => {
+  await open(page);
+  await page.route('**/api/drafts/*/send', async (route) => {
+    await new Promise((wait) => setTimeout(wait, 2_000));
+    await route.continue();
+  });
+  const panel = await write(page, 'bo@example.net', 'Slow one', 'First part.');
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(panel.getByRole('textbox', { name: 'Message' })).toBeDisabled();
+  await expect(panel.getByLabel('Subject')).toBeDisabled();
+  // Closing waits too: the window stays until the send has been taken.
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await expect(panel).toBeVisible();
+  await expect(composer(page)).toHaveCount(0, { timeout: 10_000 });
+  await expect.poll(async () => (await sent('Slow one')).length, { timeout: 25_000 }).toBe(1);
+});
+
+test('a save whose answer is lost is not taken for another device', async ({ page }) => {
+  await open(page);
+  const panel = await write(page, 'bo@example.net', 'Flaky line', 'Start.');
+  await expect(panel.getByRole('status')).toContainText('Draft saved');
+  let lose = true;
+  await page.route('**/api/drafts/*', async (route) => {
+    if (route.request().method() !== 'PUT' || !lose) return route.continue();
+    lose = false;
+    await route.fetch();
+    await route.abort();
+  });
+  const words = panel.getByRole('textbox', { name: 'Message' });
+  await words.fill('Start. Second.');
+  await expect(panel.getByRole('status')).toContainText('Offline');
+  await words.fill('Start. Second. Third.');
+  await expect(panel.getByRole('status')).toContainText('Draft saved', { timeout: 15_000 });
+  await expect(panel).not.toContainText('changed on another device');
+  const { id } = await elsewhere(page, 'Flaky line');
+  expect((await (await page.request.get(`/api/drafts/${id}`)).json()).text).toBe(
+    'Start. Second. Third.',
+  );
+});
+
+test('a window left behind does not pass off what another one sent as its own', async ({
+  page,
+}) => {
+  await open(page);
+  const panel = await write(page, 'bo@example.net', 'Two windows', 'Laptop words');
+  await expect(panel.getByRole('status')).toContainText('Draft saved');
+  const phone = await elsewhere(page, 'Two windows');
+  await phone.write({ text: 'Phone words' });
+  await phone.send();
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(panel).toContainText('It was sent from another window');
+  await panel.getByRole('button', { name: 'Keep these words as a new draft' }).click();
+  await expect(composer(page).getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Laptop words',
+  );
+  await expect.poll(async () => (await sent('Two windows')).length, { timeout: 25_000 }).toBe(1);
+  expect((await sent('Two windows'))[0]?.mime_message).toContain('Phone words');
+});
+
+test('an undo the server did not hear can be pressed again', async ({ page }) => {
+  await open(page);
+  await page.route('**/api/outbox/*/cancel', (route) => route.abort());
+  const panel = await write(page, 'bo@example.net', 'Held back', 'Wait.');
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  await toast(page).getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Not undone yet' })).toBeVisible();
+  await page.unroute('**/api/outbox/*/cancel');
+  await toast(page).getByRole('button', { name: 'Undo' }).click();
+  await expect(composer(page).getByLabel('Subject')).toHaveValue('Held back');
+  await page.waitForTimeout(10_000);
+  expect(await sent('Held back')).toHaveLength(0);
+});
+
+test('looking at a reply does not rewrite it, and unused it goes', async ({ page }) => {
+  await open(page);
+  await receive(eml('Just looking', 'Nothing to say.'));
+  await read(page, 'Just looking');
+  await page.getByRole('button', { name: 'Reply', exact: true }).first().click();
+  await expect(composer(page).getByRole('textbox', { name: 'Message' })).toContainText(
+    'Nothing to say.',
+  );
+  const { id } = await elsewhere(page, 'Re: Just looking');
+  await page.waitForTimeout(1_500);
+  expect((await (await page.request.get(`/api/drafts/${id}`)).json()).version).toBe(1);
+  await composer(page).getByRole('button', { name: 'Close' }).click();
+  await expect(composer(page)).toHaveCount(0);
+  await expect.poll(async () => (await page.request.get(`/api/drafts/${id}`)).status()).toBe(404);
+});

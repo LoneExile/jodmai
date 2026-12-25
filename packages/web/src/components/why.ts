@@ -13,6 +13,7 @@ const REFUSALS: Record<string, string> = {
   locked: 'It is being sent already.',
   gone: 'It is not there any more: sent or deleted elsewhere.',
   stale: 'It was changed elsewhere.',
+  sent_elsewhere: 'It was sent from another window, as it stood there. What is here has not gone.',
   'not now': 'It has moved on since. Look where it stands.',
   'sending is not set up on this server': 'Sending is not set up on this server.',
 };

@@ -17,16 +17,18 @@ export const fieldsOf = ({ from, to, cc, bcc, subject, text, html }: Fields): Fi
   html,
 });
 
+/**
+ * What goes to the server: of formatted words the HTML, from which it writes the plain ones;
+ * and no address while none is chosen, so that the server's choice stands.
+ */
+function written({ from, text, html, ...rest }: Partial<Fields>): Partial<Fields> {
+  const plain = !html;
+  return { ...rest, html, ...(from && { from }), ...(plain && { text }) };
+}
+
 const remote: Remote = {
-  create: (fields) => createDraft(fields),
-  // No address of its own yet leaves the server's choice standing.
-  // Of formatted words the server takes the HTML, and writes the plain ones from it.
-  update: (id, version, { from, text, ...rest }) =>
-    updateDraft(id, version, {
-      ...rest,
-      ...(from && { from }),
-      ...(rest.html === null && { text }),
-    }),
+  create: (fields) => createDraft(written(fields)),
+  update: (id, version, fields) => updateDraft(id, version, written(fields)),
 };
 
 /** A new mail: on the server if it can be reached, else in the browser until it can. */
@@ -81,7 +83,7 @@ export async function openDraft(key: string, onKey: (key: string) => void): Prom
   );
   if (conflict) {
     // His words are shown, the other device's are offered, and nothing is saved until he says.
-    saver.theirs = { ...fieldsOf(conflict), version: conflict.version };
+    saver.theirs = { ...fieldsOf(conflict), version: conflict.version, files: conflict.files };
     saver.state = 'conflict';
   }
   return { saver, server };

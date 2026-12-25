@@ -121,11 +121,19 @@ export function Failures() {
     sessionStorage.setItem(SEEN, JSON.stringify(all));
     setDismissed(all);
   };
-  /** The failed send left the draft open: it goes again as it stands. */
+  /** The failed send left the draft open: it goes again as it stands, with time to undo. */
   const retry = async () => {
+    // Words only this browser has would be left out: they are looked at first.
+    if (draft.here) return compose.open(draft.key);
     try {
       const { version } = await fetchDraft(draft.key);
-      await sendDraft(draft.key, version);
+      const queued = await sendDraft(draft.key, version);
+      compose.sent({
+        outboxId: queued.outboxId,
+        draftId: draft.key,
+        to: name(draft),
+        until: Date.now() + queued.seconds * 1000,
+      });
     } catch {
       compose.open(draft.key);
     }

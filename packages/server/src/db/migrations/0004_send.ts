@@ -46,6 +46,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       owner_id uuid not null references users on delete cascade,
       -- No foreign key: a second press of Send finds what was done after the draft is gone.
       draft_id uuid not null,
+      -- The draft as it was when Send was pressed: a window that has seen less is told so.
+      draft_version integer not null,
       message_id uuid references messages on delete set null,
       -- The message as built, with its Bcc header.
       blob text not null references blobs,

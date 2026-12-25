@@ -3,6 +3,7 @@
  * when typing pauses; what changes the draft there runs one at a time, each on the version
  * the last one made. A change made elsewhere is never written over without his word.
  */
+import type { DraftFile } from '@jodmai/core/api';
 import { ApiError } from '../api/client.ts';
 import type { Fields } from '../api/drafts.ts';
 
@@ -42,7 +43,20 @@ export type SaveState =
   /** The server would not take it as it is. */
   | 'refused';
 
-export type Theirs = Fields & { version: number };
+export type Theirs = Fields & { version: number; files?: DraftFile[] };
+
+const line = (list: Fields['to']) =>
+  JSON.stringify(list.map((one) => [one.address, one.name ?? '']));
+
+/** Whether the server holds these words. Of formatted ones it writes the plain ones itself. */
+const holds = (server: Fields, words: Fields) =>
+  server.subject === words.subject &&
+  server.html === words.html &&
+  (words.html !== null || server.text === words.text) &&
+  (!words.from || server.from === words.from) &&
+  line(server.to) === line(words.to) &&
+  line(server.cc) === line(words.cc) &&
+  line(server.bcc) === line(words.bcc);
 
 const only = ({ from, to, cc, bcc, subject, text, html }: Fields): Fields => ({
   from,
@@ -61,6 +75,10 @@ export class DraftSaver {
   theirs: Theirs | null = null;
   /** How often the server has taken the words since it was opened. */
   saves = 0;
+  /** The server's draft, when its version was taken over because it held this window's words. */
+  rebased: Theirs | null = null;
+  /** The words the server last took, and those sent since whose answer never came. */
+  private ours: Fields[] = [];
   private record: LocalDraft;
   private readonly remote: Remote;
   private readonly store: Store;
@@ -76,6 +94,7 @@ export class DraftSaver {
     this.remote = remote;
     this.store = store;
     this.options = options;
+    if (record.id !== null && !record.changed) this.ours = [record.fields];
     if (record.changed) {
       this.state = 'unsaved';
       this.schedule(0);
@@ -140,25 +159,11 @@ export class DraftSaver {
     const { fields } = this.record;
     this.say('saving');
     try {
-      if (this.record.id === null) {
-        const { from, ...rest } = fields;
-        const made = await this.remote.create(from ? fields : rest);
-        const old = this.record.key;
-        // Begun without the server, it takes the address the server picks.
-        const named = this.record.fields.from || (made.from ?? '');
-        this.record = {
-          ...this.record,
-          id: made.id,
-          key: made.id,
-          version: made.version,
-          fields: { ...this.record.fields, from: named },
-        };
-        await this.store.delete(old);
-        this.options.onKey?.(made.id);
-      } else {
-        const { version } = await this.remote.update(this.record.id, this.record.version, fields);
-        this.record = { ...this.record, version };
-      }
+      await this.write(fields).catch((error) => {
+        // An answer was lost and the server is ahead by this window's own write: go on.
+        if (!this.ahead(error)) throw error;
+        return this.write(fields);
+      });
     } catch (error) {
       this.failed(error);
       throw error;
@@ -173,6 +178,42 @@ export class DraftSaver {
       this.say('unsaved');
       this.schedule(this.options.delayMs ?? 800);
     }
+  }
+
+  private async write(fields: Fields): Promise<void> {
+    if (this.record.id === null) {
+      const { from, ...rest } = fields;
+      const made = await this.remote.create(from ? fields : rest);
+      const old = this.record.key;
+      // Begun without the server, it takes the address the server picks.
+      const named = this.record.fields.from || (made.from ?? '');
+      this.record = {
+        ...this.record,
+        id: made.id,
+        key: made.id,
+        version: made.version,
+        fields: { ...this.record.fields, from: named },
+      };
+      this.ours = [fields];
+      await this.store.delete(old);
+      this.options.onKey?.(made.id);
+    } else {
+      this.ours.push(fields);
+      const { version } = await this.remote.update(this.record.id, this.record.version, fields);
+      this.record = { ...this.record, version };
+      this.ours = [fields];
+    }
+  }
+
+  private ahead(error: unknown): boolean {
+    if (!(error instanceof ApiError && error.status === 409 && error.message === 'stale')) {
+      return false;
+    }
+    const server = error.body.draft as Theirs;
+    if (!this.ours.some((words) => holds(server, words))) return false;
+    this.record = { ...this.record, version: server.version };
+    this.rebased = server;
+    return true;
   }
 
   private failed(error: unknown) {
@@ -235,6 +276,12 @@ export class DraftSaver {
   /** The network is back. */
   retry() {
     if (this.state === 'offline') this.schedule(0);
+  }
+
+  /** No save of its own until the next change; resolves when the one under way is done. */
+  hold(): Promise<unknown> {
+    clearTimeout(this.timer);
+    return this.queue;
   }
 
   /** Stops the timers; what is unsaved stays in the browser for the next time. */

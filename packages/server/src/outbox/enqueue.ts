@@ -18,6 +18,8 @@ const MOST_UNDO_SECONDS = 60;
 export type Refusal =
   | 'gone'
   | 'stale'
+  /** A send of it stands, made from a version this page has not seen. */
+  | 'sent_elsewhere'
   /** Its last send may have gone: the owner says which before anything more is sent. */
   | 'unconfirmed'
   | 'no_recipients'
@@ -113,13 +115,15 @@ export async function enqueueSend(
     await lockOwner(trx, ownerId);
     const standing = await trx
       .selectFrom('outbox')
-      .select(['id', 'message_id', 'send_after', 'state'])
+      .select(['id', 'draft_version', 'message_id', 'send_after', 'state'])
       .where('owner_id', '=', ownerId)
       .where('draft_id', '=', draftId)
       .where('state', 'in', ['queued', 'sending', 'sent', 'unknown'])
       .executeTakeFirst();
     if (standing?.state === 'unknown') throw new SendError('unconfirmed');
     if (standing) {
+      // Pressed from other words than those that went, or are going.
+      if (standing.draft_version !== version) throw new SendError('sent_elsewhere');
       return {
         outboxId: standing.id,
         messageId: standing.message_id,
@@ -198,6 +202,7 @@ export async function enqueueSend(
       .values({
         owner_id: ownerId,
         draft_id: draftId,
+        draft_version: version,
         message_id: messageId,
         blob: stored.sha256,
         from_address: built.from,

@@ -73,6 +73,7 @@ export function version(c: Context): number | null {
 const STATUS = {
   gone: 404,
   stale: 409,
+  sent_elsewhere: 409,
   locked: 409,
   unconfirmed: 409,
   too_large: 413,
@@ -132,9 +133,12 @@ export function draftRoutes({ db, blobs, reader, clock, send }: Deps): Hono<Env>
 
   routes.delete('/drafts/:id', async (c) => {
     const id = c.req.param('id');
+    const at = version(c);
     if (!isId(id)) return c.json({ error: 'gone' }, 404);
+    // Only what the page has seen is deleted: another device may have written since.
+    if (at === null) return c.json({ error: 'the version is needed' }, 400);
     try {
-      await deleteDraft(db, c.var.user.id, id, clock());
+      await deleteDraft(db, c.var.user.id, id, at, clock());
       return c.body(null, 204);
     } catch (error) {
       return refused(c, error);

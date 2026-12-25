@@ -28,7 +28,10 @@ type Props = {
 
 export function RichText({ html, focus, formatting, disabled, onChange }: Props) {
   const editor = useEditor({
-    extensions: [StarterKit.configure({ link: { openOnClick: false }, heading: false })],
+    // No trailing paragraph of the editor's own: opening a draft must not rewrite it.
+    extensions: [
+      StarterKit.configure({ link: { openOnClick: false }, heading: false, trailingNode: false }),
+    ],
     content: html,
     autofocus: focus,
     editorProps: {

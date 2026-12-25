@@ -149,9 +149,15 @@ export async function updateDraft(
   });
 }
 
-export async function deleteDraft(db: Db, ownerId: string, id: string, now: Date): Promise<void> {
+export async function deleteDraft(
+  db: Db,
+  ownerId: string,
+  id: string,
+  version: number,
+  now: Date,
+): Promise<void> {
   await db.transaction().execute(async (trx) => {
-    await open(trx, ownerId, id);
+    await open(trx, ownerId, id, version);
     // A failed send of it is given up with it.
     const failed = await trx
       .selectFrom('outbox')

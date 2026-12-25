@@ -114,6 +114,11 @@ const send = (draft: Pick<Draft, 'id' | 'version'>, b = browser) =>
     method: 'POST',
     headers: { 'if-match': `"${draft.version}"` },
   });
+const remove = (draft: Pick<Draft, 'id' | 'version'>, b = browser) =>
+  b.request(`/api/drafts/${draft.id}`, {
+    method: 'DELETE',
+    headers: { 'if-match': `"${draft.version}"` },
+  });
 const upload = (id: string, name: string, bytes: Uint8Array, type = 'text/plain') =>
   browser.request(`/api/drafts/${id}/files`, {
     method: 'POST',
@@ -337,6 +342,24 @@ describe('a reply', () => {
 });
 
 describe('drafts', () => {
+  it('a window that has not seen the latest words neither deletes nor sends them', async () => {
+    const draft = await fresh();
+    const newer = await jsonOf<Draft>(await put(draft, { text: 'From the phone' }));
+    expect((await remove(draft)).status).toBe(409);
+    expect((await browser.request(`/api/drafts/${draft.id}`, { method: 'DELETE' })).status).toBe(
+      400,
+    );
+    expect((await jsonOf<Draft>(await get(draft.id))).text).toBe('From the phone');
+    expect((await send(newer)).status).toBe(200);
+    // Pressed again from the same words, it answers as before; from older ones it says so.
+    expect((await send(newer)).status).toBe(200);
+    const stale = await send(draft);
+    expect([stale.status, await jsonOf(stale)]).toMatchObject([409, { error: 'sent_elsewhere' }]);
+    await deliverDue();
+    expect((await send(draft)).status).toBe(409);
+    expect((await send(newer)).status).toBe(200);
+  });
+
   it('a change names the version it was made on; a second device cannot write over it', async () => {
     const draft = await fresh();
     expect((await put(draft, { subject: 'One' })).status).toBe(200);
@@ -355,9 +378,7 @@ describe('drafts', () => {
     await send(draft);
     expect((await put(draft, { subject: 'x' })).status).toBe(409);
     expect((await upload(draft.id, 'a.txt', new Uint8Array(1))).status).toBe(409);
-    expect((await browser.request(`/api/drafts/${draft.id}`, { method: 'DELETE' })).status).toBe(
-      409,
-    );
+    expect((await remove(draft)).status).toBe(409);
     expect((await jsonOf<Draft>(await get(draft.id))).send).toMatchObject({ state: 'queued' });
     expect(await jsonOf<DraftListed[]>(await browser.request('/api/drafts'))).toEqual([]);
     await deliverDue();
@@ -400,9 +421,7 @@ describe('drafts', () => {
     const draft = await fresh();
     await send(draft);
     await deliverDue('refused');
-    expect((await browser.request(`/api/drafts/${draft.id}`, { method: 'DELETE' })).status).toBe(
-      204,
-    );
+    expect((await remove(draft)).status).toBe(204);
     expect(await server.db.selectFrom('messages').select('id').execute()).toEqual([]);
   });
 

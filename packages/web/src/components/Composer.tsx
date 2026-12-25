@@ -28,6 +28,7 @@ import {
 import { ApiError, get } from '../api/client.ts';
 import {
   actOnSend,
+  createDraft,
   deleteDraft,
   type Fields,
   fetchDraft,
@@ -40,6 +41,7 @@ import { localDrafts } from '../drafts/store.ts';
 import { fileSize, hasThai } from '../views/desk/format.ts';
 import { Alert } from './Alert.tsx';
 import { Button } from './Button.tsx';
+import { useCompose } from './ComposeProvider.tsx';
 import { asHtml, isFormatted, RichText } from './Editor.tsx';
 import { addAddresses, Recipients, readAddresses } from './Recipients.tsx';
 import { SendPanel } from './SendState.tsx';
@@ -61,7 +63,8 @@ type Props = {
   draftKey: string;
   /** Made just now: closed with nothing written, it goes. */
   fresh: boolean;
-  closer: RefObject<(() => Promise<void>) | null>;
+  /** Saves before the composer goes; false when it cannot go now. */
+  closer: RefObject<(() => Promise<boolean>) | null>;
   onKey(key: string): void;
   onClose(): void;
   onSent(sent: Pending): void;
@@ -105,6 +108,17 @@ export function Composer(props: Props) {
 
 type Upload = { id: number; name: string; part: number };
 
+/** What Send that did not come through says. */
+function notSent(error: unknown, asked: boolean): string {
+  if (error instanceof ApiError && error.status === 409 && error.message === 'locked') {
+    return 'It is on its way already.';
+  }
+  if (error instanceof ApiError) return `Not sent. ${why(error)}`;
+  return asked
+    ? 'The server did not answer, so this may not have been sent. Your draft is kept, and pressing Send again never sends it twice.'
+    : 'Not sent: the server cannot be reached. Your draft is kept.';
+}
+
 function title(mode: Draft['mode'], subject: string) {
   if (mode === 'new') return 'New message';
   if (mode === 'forward') return 'Forward';
@@ -129,12 +143,22 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
   const [problem, setProblem] = useState('');
   const [askFile, setAskFile] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** Set at once when a send begins, before anything can close or change what is going. */
+  const sending = useRef(false);
+  /** Another window sent this draft as it stood there. */
+  const [elsewhere, setElsewhere] = useState(false);
   const [dragging, setDragging] = useState(false);
   const to = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const pictures = useRef<HTMLInputElement>(null);
   const uploadCount = useRef(0);
+  const compose = useCompose();
+  const rebased = saver.rebased;
+  // The server moved on by itself (an answer was lost): its files are the ones that go.
+  useEffect(() => {
+    if (rebased?.files) setFiles(rebased.files);
+  }, [rebased]);
   const savedAt = useRef('');
   if (saver.state === 'saved' && saver.saves > 0) {
     savedAt.current = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -158,14 +182,15 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
 
   const attached = files.filter((file) => !file.inline);
 
-  /** Removes it for good, here and on the server. */
+  /** Removes it for good, here and on the server; refused when it has changed elsewhere. */
   const forget = async () => {
-    saver.stop();
+    await saver.hold();
     if (saver.id) {
-      await deleteDraft(saver.id).catch((error) => {
+      await deleteDraft(saver.id, saver.version).catch((error) => {
         if (!(error instanceof ApiError && error.status === 404)) throw error;
       });
     }
+    saver.stop();
     await localDrafts.delete(saver.key);
   };
 
@@ -186,17 +211,19 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
     return left.to || left.cc || left.bcc;
   };
 
-  const close = async () => {
+  const close = async (): Promise<boolean> => {
+    // While it is being sent it stays: nothing may delete or replace it under the send.
+    if (sending.current) return false;
     settle();
-    const untouched = (fresh && !saver.touched) || isBlank(saver.fields);
-    // Nothing of his in it: it does not stay to clutter the drafts.
-    if (untouched && !files.length && !uploads.length && !send) {
-      await forget().catch(() => {});
-    } else {
-      // Unsaved words stay in the browser and go when the server can be reached.
-      await saver.flush().catch(() => {});
-    }
+    const empty = !files.length && !uploads.length && !send;
+    const untouched = empty && fresh && !saver.touched;
+    // Unsaved words stay in the browser and go when the server can be reached.
+    if (!untouched) await saver.flush().catch(() => {});
+    // Nothing of his in it: it does not clutter the drafts. Written elsewhere since, it stays.
+    if (untouched || (empty && isBlank(saver.fields))) await forget().catch(() => {});
+    return true;
   };
+  const leave = () => void close().then((left) => left && onClose());
   // Only while it is open: a closed composer is never asked to close again.
   useEffect(() => {
     closer.current = close;
@@ -206,17 +233,20 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
   });
 
   const discard = async () => {
+    if (sending.current) return;
     if (!isBlank(saver.fields) && !window.confirm('Discard this draft?')) return;
     try {
       await forget();
       onClose();
     } catch (error) {
       setProblem(`Not discarded. ${why(error)}`);
+      // Saving again shows what was written elsewhere.
+      if (error instanceof ApiError && error.message === 'stale') saver.edit({});
     }
   };
 
   const submit = async (anyway = false) => {
-    if (busy || uploads.length) return;
+    if (sending.current || uploads.length || elsewhere) return;
     setProblem('');
     const bad = settle();
     if (bad) return setProblem(`“${bad}” is not a whole address.`);
@@ -231,9 +261,13 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
       return setAskFile(true);
     }
     setAskFile(false);
+    sending.current = true;
     setBusy(true);
+    // Whether the request to send was made: only then can it have gone.
+    let asked = false;
     try {
       const { id, version } = await saver.flush();
+      asked = true;
       const queued = await sendDraft(id, version);
       saver.stop();
       await localDrafts.delete(id);
@@ -245,20 +279,30 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
         until: Date.now() + queued.seconds * 1000,
       });
     } catch (error) {
-      // The panel says what a conflict is about.
-      if (saver.state !== 'conflict') {
-        setProblem(
-          error instanceof ApiError
-            ? `Not sent. ${why(error)}`
-            : 'The server did not answer, so this may not have been sent. Your draft is kept, and pressing Send again never sends it twice.',
-        );
-      }
-      if (error instanceof ApiError && error.message === 'stale') saver.edit({});
+      // The panels say what a conflict or a send from elsewhere is about.
+      const code = error instanceof ApiError ? error.message : '';
+      if (code === 'sent_elsewhere') setElsewhere(true);
+      else if (saver.state !== 'conflict') setProblem(notSent(error, asked));
+      if (code === 'stale' || code === 'gone') saver.edit({});
       if (error instanceof ApiError && saver.id) {
         setSend((await fetchDraft(saver.id).catch(() => null))?.send ?? send);
       }
     } finally {
+      sending.current = false;
       setBusy(false);
+    }
+  };
+
+  /** The words of a draft that is gone elsewhere, kept as a new one. */
+  const keepAsNew = async () => {
+    try {
+      const made = await createDraft(saver.fields);
+      saver.stop();
+      await localDrafts.delete(saver.key);
+      onClose();
+      compose.open(made.id);
+    } catch (error) {
+      setProblem(`Not kept yet. ${why(error)}`);
     }
   };
 
@@ -283,6 +327,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
   };
 
   const attach = (chosen: FileList | null) => {
+    if (frozen) return;
     for (const file of chosen ?? []) {
       const upload = { id: ++uploadCount.current, name: file.name, part: 0 };
       setUploads((now) => [...now, upload]);
@@ -308,12 +353,14 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
   };
 
   const plain = () => {
+    if (frozen) return;
     const html = fields.html ?? '';
     if (isFormatted(html) && !window.confirm('The formatting will be removed. Go on?')) return;
     saver.edit({ html: null, text: htmlToText(html) });
     setGeneration((n) => n + 1);
   };
   const rich = () => {
+    if (frozen) return;
     saver.edit({ html: asHtml(fields.text), text: fields.text });
     setGeneration((n) => n + 1);
   };
@@ -330,7 +377,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
       !event.nativeEvent.isComposing
     ) {
       event.stopPropagation();
-      void close().then(onClose);
+      leave();
     }
   };
   const dragged = (event: DragEvent) => {
@@ -340,8 +387,10 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
     if (event.type === 'drop') attach(event.dataTransfer.files);
   };
 
-  // While a send of it stands, or before he says which words stay, it is not written in.
+  // While a send of it stands it is not written in, and while one is being made nothing
+  // changes: what is typed then would be in neither the mail nor the draft.
   const locked = send?.state === 'queued' || send?.state === 'sending' || send?.state === 'unknown';
+  const frozen = locked || busy;
   const stands = send?.state === 'queued' || send?.state === 'sending';
   const kept = stands
     ? 'Being sent'
@@ -357,7 +406,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
       }[saver.state];
   const name = title(mode, fields.subject);
   const sendButton = (
-    <Button disabled={busy || uploads.length > 0 || locked} onClick={() => void submit()}>
+    <Button disabled={frozen || uploads.length > 0 || elsewhere} onClick={() => void submit()}>
       <Send className="size-4" aria-hidden="true" />
       Send
     </Button>
@@ -386,7 +435,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
       className={`${PANEL} ${wide ? 'md:h-[calc(100dvh-2rem)] md:w-[min(900px,calc(100vw-3rem))]' : 'md:h-[min(670px,calc(100dvh-2rem))] md:w-[600px]'} ${dragging ? 'outline-2 outline-accent' : ''}`}
     >
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-2 md:h-12 md:px-4">
-        {icon('Close', X, () => void close().then(onClose), 'md:hidden')}
+        {icon('Close', X, leave, 'md:hidden')}
         <h2 className="min-w-0 flex-1 truncate text-ui font-semibold">
           <span className="md:hidden">{mode === 'new' ? 'New message' : name.split(' ')[0]}</span>
           <span className="max-md:hidden">{name}</span>
@@ -402,7 +451,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
           () => setWide(!wide),
           'max-md:hidden',
         )}
-        {icon('Close', X, () => void close().then(onClose), 'max-md:hidden')}
+        {icon('Close', X, leave, 'max-md:hidden')}
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -412,7 +461,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
             label="To"
             value={fields.to}
             typed={typed.to}
-            disabled={locked}
+            disabled={frozen}
             short={!more}
             onChange={(list, text) => {
               setTyped((now) => ({ ...now, to: text }));
@@ -436,7 +485,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
               label={line === 'cc' ? 'Cc' : 'Bcc'}
               value={fields[line]}
               typed={typed[line]}
-              disabled={locked}
+              disabled={frozen}
               onChange={(list, text) => {
                 setTyped((now) => ({ ...now, [line]: text }));
                 if (list !== fields[line]) saver.edit({ [line]: list });
@@ -449,7 +498,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
             <select
               aria-label="From"
               value={fields.from}
-              disabled={locked}
+              disabled={frozen}
               onChange={(event) => saver.edit({ from: event.target.value })}
               className="h-9 min-w-0 bg-transparent text-body"
             >
@@ -467,7 +516,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
           <span className="w-14 shrink-0 text-small text-text-muted">Subject</span>
           <input
             value={fields.subject}
-            disabled={locked}
+            disabled={frozen}
             lang={hasThai(fields.subject) ? 'th' : undefined}
             onChange={(event) => saver.edit({ subject: event.target.value })}
             className="h-10 min-w-0 flex-1 bg-transparent text-body font-semibold outline-none"
@@ -480,7 +529,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
             ref={body}
             aria-label="Message"
             value={fields.text}
-            disabled={locked}
+            disabled={frozen}
             onChange={(event) => saver.edit({ text: event.target.value, html: null })}
             className="field-sizing-content min-h-48 w-full resize-none bg-transparent px-4 py-3 font-mail text-body outline-none"
           />
@@ -490,7 +539,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
             html={fields.html}
             focus={startIn === 'body' ? 'start' : false}
             formatting={formatting}
-            disabled={locked}
+            disabled={frozen}
             onChange={(html, text) => saver.edit({ html, text })}
           />
         )}
@@ -517,7 +566,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
                 <span className="block truncate text-small font-semibold">{file.filename}</span>
                 <span className="text-caption text-text-muted">{fileSize(file.size)}</span>
               </span>
-              {!locked && icon(`Remove ${file.filename}`, X, () => detach(file))}
+              {!frozen && icon(`Remove ${file.filename}`, X, () => detach(file))}
             </li>
           ))}
           {uploads.map((upload) => (
@@ -540,25 +589,37 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
           <p className="font-semibold">This draft was changed on another device</p>
           <p className="mt-1">Nothing is saved until you say which words stay.</p>
           <div className="mt-2 flex gap-2">
-            <Button variant="secondary" onClick={() => void saver.keepMine().catch(() => {})}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setFiles(saver.theirs?.files ?? files);
+                void saver.keepMine().catch(() => {});
+              }}
+            >
               Keep these
             </Button>
             <Button
               variant="link"
-              onClick={() =>
-                void saver.takeTheirs().then(() => {
-                  setGeneration((n) => n + 1);
-                })
-              }
+              onClick={() => {
+                setFiles(saver.theirs?.files ?? files);
+                void saver.takeTheirs().then(() => setGeneration((n) => n + 1));
+              }}
             >
               Take the other
             </Button>
           </div>
         </div>
       )}
-      {saver.state === 'gone' && (
+      {(saver.state === 'gone' || elsewhere) && (
         <div role="alert" className="mx-4 mb-3 rounded-lg bg-warn-soft p-4 text-small">
-          <p>This draft was sent or deleted elsewhere. Copy what you need before closing.</p>
+          <p>
+            {elsewhere
+              ? why(new ApiError(409, 'sent_elsewhere'))
+              : 'This draft was sent or deleted elsewhere.'}
+          </p>
+          <Button variant="secondary" className="mt-2" onClick={() => void keepAsNew()}>
+            Keep these words as a new draft
+          </Button>
         </div>
       )}
       {askFile && (

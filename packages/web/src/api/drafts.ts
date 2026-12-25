@@ -24,7 +24,9 @@ export const sendDraft = (id: string, version: number) =>
     `/drafts/${id}/send`,
     at('POST', version),
   );
-export const deleteDraft = (id: string) => del(`/drafts/${id}`);
+/** Refused when the draft has changed since `version`: another device's words are not deleted. */
+export const deleteDraft = (id: string, version: number) =>
+  request<void>(`/drafts/${id}`, at('DELETE', version));
 export const removeFile = (id: string, fileId: string) =>
   del<{ version: number }>(`/drafts/${id}/files/${fileId}`);
 
