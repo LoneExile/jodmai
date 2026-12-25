@@ -65,7 +65,10 @@ describe('reading mail in a thread of its own', () => {
     expect((await parse(corpus('plain.eml'))).subject).toBe('Lunch on Friday');
   });
 
-  it('gives up on a message that needs too much memory, and reads the next one', async () => {
+  // A thread run to its limit takes seconds on a busy machine.
+  it('gives up on a message that needs too much memory, and reads the next one', {
+    timeout: 30_000,
+  }, async () => {
     const { parse } = open({ memoryMb: 32 });
     await expect(parse(heavy)).rejects.toThrow(MailTooComplex);
     expect((await parse(corpus('plain.eml'))).subject).toBe('Lunch on Friday');

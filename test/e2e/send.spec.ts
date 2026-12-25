@@ -381,9 +381,9 @@ test('after a reload, a lost answer is still not another device', async ({ page 
   await panel.getByRole('textbox', { name: 'Message' }).fill('One. Two. Three.');
   await page.reload();
   const again = composer(page);
-  // Only once the page stands: taking the route away while it loads can leave a request of
+  // Only once the draft is open: taking the route away while it loads can leave a request of
   // its own unanswered.
-  await expect(again).toBeVisible();
+  await expect(again.getByRole('textbox', { name: 'Message' })).toBeVisible();
   await page.unroute('**/api/drafts/*');
   await expect(again.getByRole('status')).toContainText('Draft saved', { timeout: 15_000 });
   await expect(again).not.toContainText('changed on another device');
