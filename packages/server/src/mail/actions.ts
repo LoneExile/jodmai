@@ -9,9 +9,9 @@ import { change, lockOwner } from '../ingest/derived.ts';
 import { labelId as systemLabel } from '../ingest/records.ts';
 import { removeMail } from '../ingest/thread.ts';
 import { latestSeq } from './changes.ts';
-import { folders } from './queries.ts';
+import { folders, shownOfThread } from './queries.ts';
 
-type Chosen = { id: string; direction: string; blob: string; away: boolean };
+type Chosen = { id: string; direction: string };
 type System = 'inbox' | 'junk' | 'trash';
 
 async function choose(
@@ -23,14 +23,10 @@ async function choose(
     'messageIds' in target
       ? sql<boolean>`m.id = any(${target.messageIds}::uuid[])`
       : 'threadId' in target
-        ? sql<boolean>`m.thread_id = ${target.threadId}`
+        ? await shownOfThread(trx, ownerId, target.threadId, target.folder, upTo)
         : (await folders(trx, ownerId)).shows.updates;
   const { rows } = await sql<Chosen>`
-    select m.id, m.direction, m.blob, exists (
-        select 1 from message_labels ml join labels l on l.id = ml.label_id
-          where ml.message_id = m.id and l.system in ('trash', 'junk')
-      ) as away
-    from messages m
+    select m.id, m.direction from messages m
       where m.owner_id = ${ownerId} and m.created_seq <= ${upTo} and ${where}
       order by m.received_at, m.id
       for update
@@ -118,11 +114,10 @@ async function purge(trx: Db, ownerId: string, chosen: Chosen[]): Promise<string
   return ids;
 }
 
-/** The latest mail of a conversation: of those not in the bin or junk, while there is one. */
+/** The latest mail of those chosen. */
 function latest(chosen: Chosen[], direction?: 'in'): string[] {
   const mails = direction ? chosen.filter((m) => m.direction === direction) : chosen;
-  const here = mails.filter((m) => !m.away);
-  return (here.length > 0 ? here : mails).slice(-1).map((m) => m.id);
+  return mails.slice(-1).map((m) => m.id);
 }
 
 async function apply(trx: Db, ownerId: string, request: ActionRequest, chosen: Chosen[]) {
@@ -147,10 +142,11 @@ async function apply(trx: Db, ownerId: string, request: ActionRequest, chosen: C
     // Out of the bin, back to where it was.
     case 'restore':
       return remove(trx, await of('trash'), all);
-    case 'junk': {
-      const changed = await add(trx, ownerId, await of('junk'), incoming);
-      return [...changed, ...(await remove(trx, await of('inbox'), incoming))];
-    }
+    // Junk is shown nowhere else, so where it was stays: `unjunk` puts it back exactly.
+    case 'junk':
+      return add(trx, ownerId, await of('junk'), incoming);
+    case 'unjunk':
+      return remove(trx, await of('junk'), incoming);
     case 'notJunk': {
       const changed = await remove(trx, await of('junk'), incoming);
       return [...changed, ...(await add(trx, ownerId, await of('inbox'), changed))];

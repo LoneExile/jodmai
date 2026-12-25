@@ -43,13 +43,17 @@ export const ACTIONS = [
   'trash',
   'restore',
   'junk',
+  // Takes the junk mark off and no more: the way back from `junk`, which moves nothing.
+  'unjunk',
   'notJunk',
   'label',
   'unlabel',
   'purge',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
-export type Target = { messageIds: string[] } | { threadId: string } | { lane: 'updates' };
+/** A conversation is named with the folder it is seen in: only what is on screen there is meant. */
+export type Target =
+  { messageIds: string[] } | { threadId: string; folder: Folder } | { lane: 'updates' };
 export type ActionRequest = {
   target: Target;
   action: Action;

@@ -7,7 +7,7 @@ export default defineConfig({
       {
         test: {
           name: 'unit',
-          include: ['packages/{core,providers}/test/**/*.test.ts'],
+          include: ['packages/{core,providers,web}/test/**/*.test.ts'],
           exclude: ['packages/core/test/complexity.test.ts'],
         },
       },

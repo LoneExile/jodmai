@@ -26,14 +26,20 @@ const LEAVES: Partial<Record<Action, { said: string; back: Action } | null>> = {
   inbox: { said: 'Moved to the inbox', back: 'archive' },
   trash: { said: 'Moved to the bin', back: 'restore' },
   restore: { said: 'Restored', back: 'trash' },
-  junk: { said: 'Marked as spam', back: 'notJunk' },
+  junk: { said: 'Marked as spam', back: 'unjunk' },
   notJunk: { said: 'Moved to the inbox', back: 'junk' },
   unread: null,
   purge: null,
 };
 
 /** Marks the open conversation read once it is in front of the reader. */
-function useRead(id: string, upTo: number | undefined, unread: boolean, held: () => boolean) {
+function useRead(
+  id: string,
+  folder: Folder,
+  upTo: number | undefined,
+  unread: boolean,
+  held: () => boolean,
+) {
   const queries = useQueryClient();
   const holding = useRef(held);
   holding.current = held;
@@ -43,7 +49,7 @@ function useRead(id: string, upTo: number | undefined, unread: boolean, held: ()
       if (document.visibilityState !== 'visible' || holding.current()) return;
       document.removeEventListener('visibilitychange', read);
       // Not marked, it stays bold and is marked the next time it is opened.
-      act({ action: 'read', target: { threadId: id }, upTo }).then(
+      act({ action: 'read', target: { threadId: id, folder }, upTo }).then(
         () => refresh(queries),
         () => {},
       );
@@ -51,7 +57,7 @@ function useRead(id: string, upTo: number | undefined, unread: boolean, held: ()
     document.addEventListener('visibilitychange', read);
     read();
     return () => document.removeEventListener('visibilitychange', read);
-  }, [id, upTo, unread, queries]);
+  }, [id, folder, upTo, unread, queries]);
 }
 
 function Conversation({
@@ -82,6 +88,7 @@ function Conversation({
   const leaving = useRef(false);
   useRead(
     id,
+    folder,
     newest?.seq,
     messages.some((message) => !message.seen),
     () => leaving.current,
@@ -92,7 +99,7 @@ function Conversation({
     const after = LEAVES[action];
     leaving.current = after !== undefined;
     try {
-      const target = { threadId: id };
+      const target = { threadId: id, folder };
       const done = await act({ action, target, upTo: newest.seq, ...(labelId && { labelId }) });
       setFailed('');
       refresh(queries);
@@ -102,7 +109,7 @@ function Conversation({
         const back = { action: after.back, target: { messageIds: done.changed }, upTo: done.seq };
         onDone({
           said: after.said,
-          undo: () => void act(back).then(() => refresh(queries)),
+          undo: () => act(back).then(() => refresh(queries)),
         });
       }
     } catch (error) {
@@ -178,6 +185,12 @@ export function Desk({ me }: { me: Me }) {
   const [more, setMore] = useState(false);
   const [done, setDone] = useState<Undoable | null>(null);
   const forget = useCallback(() => setDone(null), []);
+  /** Takes back what was last done; a way back that fails is said, and stays to be tried. */
+  const undo = () => {
+    if (!done) return;
+    forget();
+    done.undo().catch((error) => setDone({ ...done, said: `Not undone. ${explain(error)}` }));
+  };
   useLive();
   const counts = useQuery({ queryKey: ['unread'], queryFn: fetchUnread });
   const show = (folder: Folder) => {
@@ -197,10 +210,7 @@ export function Desk({ me }: { me: Me }) {
     j: () => step(1),
     k: () => step(-1),
     'g i': () => show('inbox'),
-    z: () => {
-      done?.undo();
-      forget();
-    },
+    z: undo,
   });
   const unread = folder === 'inbox' || folder === 'updates' ? counts.data?.[folder] : undefined;
 
@@ -261,7 +271,7 @@ export function Desk({ me }: { me: Me }) {
         )}
       </main>
 
-      {done && <Undo done={done} onDone={forget} />}
+      {done && <Undo done={done} onUndo={undo} onDone={forget} />}
 
       {!thread && (
         <nav aria-label="Sections" className="flex border-t border-line md:hidden">

@@ -37,6 +37,20 @@ test('arriving mail appears on the open page, and reading it marks it read', asy
     .toBe(false);
 });
 
+test('new mail still shows after the live stream was refused once', async ({ page }) => {
+  await open(page);
+  // As a proxy answers while the server restarts: the browser gives such a stream up.
+  let asked = 0;
+  await page.route('**/api/events', (route) =>
+    asked++ === 0 ? route.fulfill({ status: 502 }) : route.continue(),
+  );
+  await page.reload();
+  await expect(row(page, 'Ferry times')).toBeVisible();
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  await receive(eml('Tide table', 'Low water at noon.'));
+  await expect(row(page, 'Tide table')).toBeVisible({ timeout: 20_000 });
+});
+
 test('archive, undo, star and bin hold after a reload', async ({ page }) => {
   await open(page);
   await receive(eml('Roof repair', 'The man can come on Monday.'));

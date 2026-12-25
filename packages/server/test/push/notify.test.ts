@@ -249,6 +249,15 @@ describe('what reaches the phone', () => {
     expect(await rings(alert)).toHaveLength(0);
   });
 
+  it('mail that could not be applied, and is listed as it is', async () => {
+    const { reader } = server.deps;
+    server.deps.reader = {
+      ...reader,
+      parse: async (...given) => ({ ...(await reader.parse(...given)), to: null as never }),
+    };
+    expect(await rings(() => arrive(mail('cy@example.net', 'Odd one')))).toHaveLength(1);
+  });
+
   it('mail that arrives after an import brought a copy of it', async () => {
     await wroteTo('bo@example.com');
     const moved = mail('bo@example.com', 'Sent to both');

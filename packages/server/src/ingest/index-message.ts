@@ -386,13 +386,16 @@ const setState = (
 
 /** Applying failed: the message is listed all the same, and the delivery tried again. */
 async function setAside(
-  { db }: IndexDeps,
+  { db, clock, log }: IndexDeps,
   deliveryId: string,
   reason: string,
   mail: ParsedMail | null,
 ): Promise<Indexed> {
+  /** The mail that arrived and was listed just now. */
+  let arrived: { id: string; at: Date } | null = null;
   const list = (headers: ParsedMail | null) =>
     db.transaction().execute(async (trx) => {
+      arrived = null;
       const delivery = await held(trx, deliveryId);
       if (!delivery || delivery.state === 'indexed') return done(delivery?.message_ref ?? null);
       const existing = await trx
@@ -408,14 +411,23 @@ async function setAside(
         if (claim && claim.state !== 'indexed') {
           messageId = await listBare(trx, claim, reason, headers);
           await setState(trx, claim.id, 'attention', reason, messageId);
+          if (claim.folder === null) arrived = { id: messageId, at: claim.received_at };
         }
       }
       await setState(trx, deliveryId, 'attention', reason, messageId);
       return { messageId, attention: true, unreadable: false };
     });
-  if (!mail) return list(null);
   // Should what the headers say be what cannot be stored, it is listed without them.
-  return list(mail).catch(() => list(null));
+  const listed = mail ? await list(mail).catch(() => list(null)) : await list(null);
+  // It is told of all the same. On its own: a mail is listed even where telling of it fails.
+  const bare = arrived as { id: string; at: Date } | null;
+  if (bare) {
+    await db
+      .transaction()
+      .execute((trx) => queueNotification(trx, bare.id, bare.at, clock?.() ?? new Date()))
+      .catch((error) => log.error(`telling of ${bare.id} failed: ${fault(error)}`));
+  }
+  return listed;
 }
 
 /** What came of it: what is not done yet is tried now, where this call is a reason to. */

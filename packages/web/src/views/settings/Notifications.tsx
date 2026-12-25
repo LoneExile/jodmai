@@ -2,11 +2,11 @@ import type { PushSettings } from '@jodmai/core/api';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, BellOff, Info, Send } from 'lucide-react';
 import { explain } from '../../api/errors.ts';
-import { changeSubscription, chooseNotify, fetchChosen, testPush } from '../../api/push.ts';
+import { chooseNotify, fetchChosen, testPush } from '../../api/push.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { NotifyChoice } from '../../components/NotifyChoice.tsx';
-import { deviceState, turnOff, turnOn } from '../../pwa/push.ts';
+import { choose, deviceState, turnOff, turnOn } from '../../pwa/push.ts';
 import { Avatar } from '../desk/Avatar.tsx';
 
 const PREVIEWS = [
@@ -41,7 +41,7 @@ function ThisDevice() {
   });
   const change = useMutation({
     mutationFn: ({ endpoint, ...settings }: Partial<PushSettings> & { endpoint: string }) =>
-      changeSubscription(endpoint, settings),
+      choose(endpoint, settings),
     onSettled: again,
   });
   const test = useMutation({ mutationFn: testPush });

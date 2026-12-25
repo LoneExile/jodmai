@@ -18,19 +18,22 @@ export async function resync(
   const kept = (await deps.source.kept?.()) ?? [];
   const received = await deps.db
     .selectFrom('deliveries')
-    .select(['source_key', 'blob'])
+    .select(['source_key', 'blob', 'state', 'message_ref'])
     .where('owner_id', '=', ownerId)
     .where('folder', 'is', null)
     .execute();
-  const known = new Map(received.map((delivery) => [delivery.source_key, delivery.blob]));
+  const known = new Map(received.map((delivery) => [delivery.source_key, delivery]));
   let restored = 0;
   let failed = 0;
   for (const { key, open } of kept) {
     if (signal?.aborted) break;
-    const blob = known.get(key);
+    const held = known.get(key);
+    // Mail the owner removed for good: its record stays so that no copy of it comes back,
+    // and its bytes least of all, once they are dropped.
+    if (held && held.state === 'indexed' && held.message_ref === null) continue;
     try {
       // A row from the backup whose bytes are gone gets them back.
-      if (blob && (await deps.blobs.has(blob))) continue;
+      if (held && (await deps.blobs.has(held.blob))) continue;
       await acceptInbound(deps, ownerId, await open());
       restored++;
     } catch (error) {

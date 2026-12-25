@@ -1,7 +1,9 @@
 /** What the owner does to mail, what he is told of changes, and what is dropped for good. */
 import type { Listed } from '@jodmai/core/api';
+import type { InboundSource } from '@jodmai/providers/types';
 import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { resync } from '../../src/cli/resync.ts';
 import { createApp } from '../../src/http/app.ts';
 import { acceptImport, acceptInbound } from '../../src/ingest/accept.ts';
 import { lockOwner } from '../../src/ingest/derived.ts';
@@ -191,6 +193,62 @@ describe('a read that mail arrives in the middle of', () => {
   });
 });
 
+/** A conversation as named from the inbox. */
+const inbox = (threadId: string) => ({ threadId, folder: 'inbox' });
+
+describe('a conversation acted on where it is seen', () => {
+  /** A conversation put away, then a new mail in it that lands in the inbox. */
+  async function putAway(action: 'junk' | 'trash') {
+    const old = await arrive(mail('plans'));
+    const thread = await threadOf(old);
+    await doing(action, inbox(thread));
+    const reply = await arrive(mail('Re: plans', ['In-Reply-To: <plans@example.com>']));
+    return { old, reply, thread };
+  }
+
+  it.each(['junk', 'trash'] as const)(
+    'leaves a new mail alone when the %s view bins or reads it',
+    async (action) => {
+      const { old, reply, thread } = await putAway(action);
+      const there = { threadId: thread, folder: action };
+      await doing('read', there);
+      expect([await state(old), await state(reply)]).toMatchObject([
+        { seen: true },
+        { seen: false },
+      ]);
+      await doing(action === 'junk' ? 'trash' : 'restore', there);
+      expect(await labels(reply)).toEqual(['inbox']);
+    },
+  );
+
+  it('archives and undoes without touching what is in the bin', async () => {
+    const { old, reply, thread } = await putAway('trash');
+    const done = await doing('archive', inbox(thread));
+    expect(done.changed).toEqual([reply]);
+    await doing('inbox', { messageIds: done.changed });
+    expect([await labels(old), await labels(reply)]).toEqual([['inbox', 'trash'], ['inbox']]);
+    await doing('restore', { threadId: thread, folder: 'trash' });
+    expect(await labels(old)).toEqual(['inbox']);
+  });
+
+  it('takes everything of a conversation that has nothing where it is named', async () => {
+    const old = await arrive(mail('plans'));
+    await doing('archive', inbox(await threadOf(old)));
+    const there = { threadId: await threadOf(old), folder: 'junk' };
+    expect((await doing('trash', there)).changed).toEqual([old]);
+  });
+
+  it('puts back exactly what it marked as spam, filed or not', async () => {
+    const filed = await arrive(mail('plans'));
+    const thread = await threadOf(filed);
+    await doing('archive', inbox(thread));
+    const fresh = await arrive(mail('Re: plans', ['In-Reply-To: <plans@example.com>']));
+    const done = await doing('junk', inbox(thread));
+    await doing('unjunk', { messageIds: done.changed });
+    expect([await labels(filed), await labels(fresh)]).toEqual([[], ['inbox']]);
+  });
+});
+
 describe('actions', () => {
   it('never touch mail that came after the change the page had seen', async () => {
     const first = await arrive(mail('plans'));
@@ -198,7 +256,7 @@ describe('actions', () => {
     const later = await arrive(mail('Re: plans', ['In-Reply-To: <plans@example.com>']));
     const response = await browser.post('/api/actions', {
       action: 'archive',
-      target: { threadId: await threadOf(first) },
+      target: { threadId: await threadOf(first), folder: 'inbox' },
       upTo,
     });
     expect((await jsonOf<Done>(response)).changed).toEqual([first]);
@@ -209,13 +267,13 @@ describe('actions', () => {
 
   it('bin and restore a conversation, his own mail staying out of the inbox', async () => {
     const { first, own, last, thread } = await conversation();
-    expect((await doing('trash', { threadId: thread })).changed.toSorted()).toEqual(
+    expect((await doing('trash', inbox(thread))).changed.toSorted()).toEqual(
       [first, own, last].toSorted(),
     );
     expect(await subjects('inbox')).toEqual([]);
     expect(await subjects('sent')).toEqual([]);
     expect(await subjects('trash')).toEqual(['Re: plans again']);
-    await doing('inbox', { threadId: thread });
+    await doing('inbox', { threadId: thread, folder: 'trash' });
     expect(await subjects('trash')).toEqual([]);
     expect(await labels(first)).toEqual(['inbox']);
     expect(await labels(own)).toEqual([]);
@@ -223,9 +281,9 @@ describe('actions', () => {
 
   it('restore from the bin to where each was, unlike moving to the inbox', async () => {
     const { first, own, thread } = await conversation();
-    await doing('archive', { threadId: thread });
-    await doing('trash', { threadId: thread });
-    await doing('restore', { threadId: thread });
+    await doing('archive', inbox(thread));
+    await doing('trash', { threadId: thread, folder: 'archive' });
+    await doing('restore', { threadId: thread, folder: 'trash' });
     expect([await labels(first), await labels(own)]).toEqual([[], []]);
     expect(await subjects('archive')).toEqual(['Re: plans again']);
   });
@@ -242,38 +300,40 @@ describe('actions', () => {
 
   it('mark junk only what came from others, and only notJunk undoes it', async () => {
     const { first, own, last, thread } = await conversation();
-    await doing('junk', { threadId: thread });
+    await doing('junk', inbox(thread));
+    // Junk is shown there and nowhere else, and keeps where it was.
     expect([await labels(first), await labels(own), await labels(last)]).toEqual([
-      ['junk'],
+      ['inbox', 'junk'],
       [],
-      ['junk'],
+      ['inbox', 'junk'],
     ]);
-    await doing('inbox', { threadId: thread });
-    expect(await labels(first)).toEqual(['junk']);
-    await doing('notJunk', { threadId: thread });
+    expect([await subjects('inbox'), await subjects('junk')]).toEqual([[], ['Re: plans again']]);
+    await doing('inbox', { threadId: thread, folder: 'junk' });
+    expect(await labels(first)).toEqual(['inbox', 'junk']);
+    await doing('notJunk', { threadId: thread, folder: 'junk' });
     expect([await labels(first), await labels(last)]).toEqual([['inbox'], ['inbox']]);
   });
 
   it('mark a conversation unread and starred by its latest mail', async () => {
     const { first, last, thread } = await conversation();
-    await doing('read', { threadId: thread });
-    await doing('unread', { threadId: thread });
-    await doing('star', { threadId: thread });
+    await doing('read', inbox(thread));
+    await doing('unread', inbox(thread));
+    await doing('star', inbox(thread));
     expect([await state(first), await state(last)]).toEqual([
       { seen: true, starred: false },
       { seen: false, starred: true },
     ]);
     expect((await doing('star', { messageIds: [last] })).changed).toEqual([]);
-    await doing('unstar', { threadId: thread });
+    await doing('unstar', inbox(thread));
     expect((await state(last)).starred).toBe(false);
   });
 
   it('pass over what is in the bin when marking a conversation by its latest mail', async () => {
     const { first, last, thread } = await conversation();
-    await doing('read', { threadId: thread });
+    await doing('read', inbox(thread));
     await doing('trash', { messageIds: [last] });
-    await doing('unread', { threadId: thread });
-    await doing('star', { threadId: thread });
+    await doing('unread', inbox(thread));
+    await doing('star', inbox(thread));
     // The star goes to the owner's answer, the latest that is still there.
     expect([await state(first), await state(last)]).toEqual([
       { seen: false, starred: false },
@@ -309,6 +369,10 @@ describe('actions', () => {
       { action: 'archive', target, labelId: theirs.id, upTo: 1 },
       { action: 'archive', target: { messageIds: ['x'] }, upTo: 1 },
       { action: 'archive', target: { threadId: message, lane: 'updates' }, upTo: 1 },
+      // A conversation is named with the folder it is seen in, and nothing else is.
+      { action: 'archive', target: { threadId: message }, upTo: 1 },
+      { action: 'archive', target: { threadId: message, folder: 'attic' }, upTo: 1 },
+      { action: 'archive', target: { ...target, folder: 'inbox' }, upTo: 1 },
       { action: 'archive', target: {}, upTo: 1 },
     ]) {
       const response = await browser.post('/api/actions', body);
@@ -423,6 +487,25 @@ describe('purge', () => {
     await indexDelivery(server.deps, copy);
     expect(await sweep(31)).toBe(0);
     expect(await server.deps.blobs.has(blob)).toBe(true);
+  });
+
+  it('is not undone by a resync once its bytes are gone', async () => {
+    const raw = new TextEncoder().encode(mail('plans'));
+    const held = {
+      key: `${++keys}.eml`,
+      from: 'bounce@example.com',
+      to: 'me@example.org',
+      receivedAt: new Date(Date.UTC(2026, 10, 1, 0, keys)),
+      raw: async () => raw,
+    };
+    const { deliveryId } = await acceptInbound(server.deps, owner, held);
+    const message = (await indexDelivery(server.deps, deliveryId)).messageId as string;
+    await doing('trash', { messageIds: [message] });
+    await doing('purge', { messageIds: [message] });
+    expect(await sweep(31)).toBe(1);
+    const source = { kept: async () => [{ key: held.key, open: async () => held }] };
+    const deps = { ...server.deps, source: source as unknown as InboundSource };
+    expect(await resync(deps, owner)).toEqual({ restored: 0, failed: 0 });
   });
 
   it('is not undone by a later try at taking the mail in', async () => {

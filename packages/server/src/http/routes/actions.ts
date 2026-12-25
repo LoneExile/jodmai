@@ -1,4 +1,4 @@
-import { ACTIONS, type Action, type Target } from '@jodmai/core/api';
+import { ACTIONS, type Action, FOLDERS, type Target } from '@jodmai/core/api';
 import { Hono } from 'hono';
 import type { Deps } from '../../deps.ts';
 import { act } from '../../mail/actions.ts';
@@ -11,13 +11,17 @@ const MOST = 500;
 
 function target(value: unknown): Target | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { messageIds, threadId, lane, ...rest } = value as Record<string, unknown>;
+  const { messageIds, threadId, folder, lane, ...rest } = value as Record<string, unknown>;
   const given = [messageIds, threadId, lane].filter((part) => part !== undefined);
   if (given.length !== 1 || Object.keys(rest).length > 0) return null;
-  if (lane !== undefined) return lane === 'updates' ? { lane } : null;
   if (threadId !== undefined) {
-    return typeof threadId === 'string' && isId(threadId) ? { threadId } : null;
+    const seen = FOLDERS.find((known) => known === folder);
+    return typeof threadId === 'string' && isId(threadId) && seen
+      ? { threadId, folder: seen }
+      : null;
   }
+  if (folder !== undefined) return null;
+  if (lane !== undefined) return lane === 'updates' ? { lane } : null;
   const ids = messageIds as unknown[];
   const sound =
     Array.isArray(ids) &&

@@ -1,6 +1,11 @@
 /** Notifications on this device: asking for them, keeping the server told, forgetting. */
 import type { PushSettings } from '@jodmai/core/api';
-import { dropSubscription, fetchPushKey, saveSubscription } from '../api/push.ts';
+import {
+  changeSubscription,
+  dropSubscription,
+  fetchPushKey,
+  saveSubscription,
+} from '../api/push.ts';
 
 export type DeviceState =
   | { state: 'unsupported' | 'blocked' | 'off' }
@@ -23,6 +28,29 @@ const base64url = (bytes: ArrayBuffer) =>
 const subscribeWith = async (publicKey: string) =>
   (await manager()).subscribe({ userVisibleOnly: true, applicationServerKey: publicKey });
 
+/**
+ * What the owner chose for this device is kept on it too: a server that has forgotten the
+ * device, after a recovery or with a new key, must not fall back to showing more.
+ */
+const KEPT = 'jodmai.notifications';
+const kept = (): Partial<PushSettings> => {
+  try {
+    const { preview, showCodes } = JSON.parse(localStorage.getItem(KEPT) ?? '{}');
+    return { preview, showCodes };
+  } catch {
+    return {};
+  }
+};
+const keep = (settings: PushSettings): PushSettings => {
+  localStorage.setItem(KEPT, JSON.stringify(settings));
+  return settings;
+};
+const save = async (subscription: PushSubscription) =>
+  keep(await saveSubscription({ ...subscription.toJSON(), ...kept() }));
+
+export const choose = async (endpoint: string, settings: Partial<PushSettings>) =>
+  keep(await changeSubscription(endpoint, settings));
+
 /** The browser's subscription for the server's present key, told to the server again. */
 async function told(): Promise<{ endpoint: string; settings: PushSettings } | null> {
   if (!canPush() || Notification.permission !== 'granted') return null;
@@ -34,8 +62,7 @@ async function told(): Promise<{ endpoint: string; settings: PushSettings } | nu
     await subscription.unsubscribe();
     subscription = await subscribeWith(publicKey);
   }
-  const settings = await saveSubscription(subscription.toJSON());
-  return { endpoint: subscription.endpoint, settings };
+  return { endpoint: subscription.endpoint, settings: await save(subscription) };
 }
 
 /** Each time the app opens: the server may have forgotten this device. */
@@ -54,7 +81,7 @@ export async function turnOn(): Promise<void> {
   if ((await Notification.requestPermission()) !== 'granted') return;
   await (await (await manager()).getSubscription())?.unsubscribe();
   const { publicKey } = await fetchPushKey();
-  await saveSubscription((await subscribeWith(publicKey)).toJSON());
+  await save(await subscribeWith(publicKey));
 }
 
 export async function turnOff(): Promise<void> {

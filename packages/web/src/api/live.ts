@@ -13,26 +13,40 @@ export function refresh(queries: QueryClient, messages?: string[]) {
   }
 }
 
+/** How long before a stream the browser has given up on is opened again. */
+const AGAIN_MS = 5_000;
+
 export function useLive() {
   const queries = useQueryClient();
   useEffect(() => {
-    const events = new EventSource('/api/events');
-    // What happened while it was closed is not told otherwise, so each opening asks again.
-    events.onopen = () => refresh(queries);
-    events.addEventListener('change', (event: MessageEvent<string>) => {
-      const changes = JSON.parse(event.data) as { ref: string }[];
-      refresh(
-        queries,
-        changes.map((change) => change.ref),
-      );
-    });
-    events.addEventListener('reload', () => refresh(queries));
-    // Closed for good means the server refused: the session has ended.
-    events.onerror = () => {
-      if (events.readyState === EventSource.CLOSED) {
+    let events: EventSource;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const open = () => {
+      events = new EventSource('/api/events');
+      // What happened while it was closed is not told otherwise, so each opening asks again.
+      events.onopen = () => refresh(queries);
+      events.addEventListener('change', (event: MessageEvent<string>) => {
+        const changes = JSON.parse(event.data) as { ref: string }[];
+        refresh(
+          queries,
+          changes.map((change) => change.ref),
+        );
+      });
+      events.addEventListener('reload', () => refresh(queries));
+      // The browser gives up for good on any answer but the stream: an ended session, or a
+      // proxy's 502 while the server restarts. Asking who we are tells which, and ends this
+      // where it is the session.
+      events.onerror = () => {
+        if (events.readyState !== EventSource.CLOSED) return;
         void queries.invalidateQueries({ queryKey: ['me'] });
-      }
+        clearTimeout(again);
+        again = setTimeout(open, AGAIN_MS);
+      };
     };
-    return () => events.close();
+    open();
+    return () => {
+      clearTimeout(again);
+      events.close();
+    };
   }, [queries]);
 }

@@ -422,6 +422,28 @@ function summary(
  * A page of a conversation, the newest first; what is in junk or the bin shows only when
  * read from there.
  */
+/**
+ * Which messages `m` of a conversation its view in a folder shows: the junk or the binned in
+ * those, in every other what is in neither, and all of it where none of it is so. What the
+ * owner does to the conversation there means these. `upTo` leaves out what came after.
+ */
+export async function shownOfThread(
+  db: Db,
+  ownerId: string,
+  threadId: string,
+  folder: Folder,
+  upTo?: number,
+): Promise<RawBuilder<boolean>> {
+  const { shows, away } = await folders(db, ownerId);
+  const here = folder === 'junk' || folder === 'trash' ? shows[folder] : sql`not ${away}`;
+  const came = upTo === undefined ? sql`true` : sql`m.created_seq <= ${upTo}`;
+  const mine = sql<boolean>`m.owner_id = ${ownerId} and m.thread_id = ${threadId} and ${came}`;
+  const { rows } = await sql<{ some: boolean }>`
+    select exists (select 1 from messages m where ${mine} and ${here}) as some
+  `.execute(db);
+  return rows[0]?.some ? sql<boolean>`${mine} and ${here}` : mine;
+}
+
 export async function threadView(
   db: Db,
   ownerId: string,
@@ -431,19 +453,13 @@ export async function threadView(
 ): Promise<ThreadView | null> {
   // Before the rows, as for a list.
   const seq = await latestSeq(db, ownerId);
-  const { shows, away } = await folders(db, ownerId);
-  const here = folder === 'junk' || folder === 'trash' ? shows[folder] : sql`not ${away}`;
-  const mine = sql`m.owner_id = ${ownerId} and m.thread_id = ${threadId}`;
-  // Where nothing of it belongs to this folder, the whole conversation is shown.
-  const { rows: found } = await sql<{ here: boolean }>`
-    select exists (select 1 from messages m where ${mine} and ${here}) as here
-  `.execute(db);
+  const shown = await shownOfThread(db, ownerId, threadId, folder);
   const older = before
     ? sql`and (m.received_at, m.id) < (${before.at}::timestamptz, ${before.id}::uuid)`
     : sql``;
   const { rows } = await sql<Row & { at: string }>`
     select ${columns}, m.received_at::text as at from messages m
-      where ${mine} ${found[0]?.here ? sql`and ${here}` : sql``} ${older}
+      where ${shown} ${older}
       order by m.received_at desc, m.id desc
       limit ${PAGE + 1}
   `.execute(db);
@@ -544,8 +560,12 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
       inBody: a.placed,
     })),
     picturesTooLarge: tooManyPictures(pictures.length, sum(pictures)),
-    // Whom a choice about notifications would be for; nobody for his own mail.
-    sender: sender && !rest.marks.you ? { personId: sender.id, notify: sender.notify } : null,
+    // Whom a choice about notifications would be for; nobody for his own mail, nor for one
+    // that only claims to be from them: "never" there would silence the real sender.
+    sender:
+      sender && !rest.marks.you && !rest.marks.suspicious
+        ? { personId: sender.id, notify: sender.notify }
+        : null,
     auth: { spf: row.spf, dkim: row.dkim, dmarc: row.dmarc, verified: row.verified },
   };
   return {

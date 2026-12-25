@@ -89,6 +89,13 @@ const stranger = (name: string, subject: string, auth: 'pass' | 'fail' = 'pass')
     ),
     auth,
   );
+it('offers no choice about notifications on a mail that only claims its sender', async () => {
+  const from = { From: 'Noi Srisai <noi@friends.example>', Subject: 'Bill' };
+  expect((await view(await arrive(eml(from), 'fail'))).sender).toBeNull();
+  const real = eml({ ...from, Subject: 'Lunch', ...passed('friends.example') });
+  expect((await view(await arrive(real, 'pass'))).sender).toMatchObject({ notify: null });
+});
+
 /** What the row, the header and the message say of the sender: one and the same. */
 async function shown(id: string, subject: string) {
   const message = await view(id);
