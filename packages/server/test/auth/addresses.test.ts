@@ -1,5 +1,8 @@
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -173,6 +176,50 @@ describe('the command line', () => {
       ]);
       await db.destroy();
     } finally {
+      await database.drop();
+    }
+  });
+
+  // A store may answer a refusal with the very token it refused.
+  it('says what the storage refused without repeating the token', { timeout: 30_000 }, async () => {
+    const store = createServer((_, response) => {
+      response.writeHead(400, { 'content-type': 'application/xml' });
+      response.end(
+        '<Error><Code>ExpiredToken</Code><Message>It has expired.</Message><Token-0>told-token</Token-0></Error>',
+      );
+    }).listen(0, '127.0.0.1');
+    await once(store, 'listening');
+    const database = await testDatabase();
+    try {
+      const { createDb } = await import('../../src/db/client.ts');
+      const { migrate } = await import('../../src/db/migrate.ts');
+      const db = createDb(database.url);
+      await migrate(db);
+      await db.insertInto('users').values({ name: 'Ann', role: 'owner' }).execute();
+      await db.destroy();
+      const failed = await promisify(execFile)(process.execPath, [cli, 'resync'], {
+        env: {
+          PATH: process.env.PATH,
+          APP_URL: 'http://localhost:3000',
+          APP_KEY: Buffer.alloc(32, 1).toString('base64'),
+          DATABASE_URL: database.url,
+          MAIL_BUCKET: 'mail',
+          MAIL_ENDPOINT: `http://127.0.0.1:${(store.address() as AddressInfo).port}`,
+          MAIL_ACCESS_KEY_ID: 'id',
+          MAIL_SECRET_ACCESS_KEY: 'secret',
+          MAIL_SESSION_TOKEN: 'told-token',
+        },
+      }).then(
+        () => ({ code: 0, out: '' }),
+        (error: { code: number; stdout: string; stderr: string }) => ({
+          code: error.code,
+          out: `${error.stdout}${error.stderr}`,
+        }),
+      );
+      expect(failed).toMatchObject({ code: 1, out: expect.stringContaining('ExpiredToken') });
+      expect(failed.out).not.toContain('told-token');
+    } finally {
+      store.close();
       await database.drop();
     }
   });

@@ -138,7 +138,8 @@ try {
   process.exitCode = await run();
 } catch (error) {
   if (!(error instanceof Error)) throw error;
-  const code = 'code' in error ? String(error.code) : '';
+  // A storage error has a name and no code; printed whole, it can carry the token it refused.
+  const code = 'code' in error ? String(error.code) : '$metadata' in error ? error.name : '';
   if (error instanceof ConfigError || code.startsWith('ERR_PARSE_ARGS')) {
     log.error(error.message);
     process.exitCode = 2;
