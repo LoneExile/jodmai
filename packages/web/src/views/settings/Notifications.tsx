@@ -68,7 +68,7 @@ function ThisDevice() {
           <span className="size-6 rounded-full bg-bg-raised shadow-sm transition-transform group-aria-checked:translate-x-5" />
         </button>
       </div>
-      {failed && <Alert>{explain(failed)}</Alert>}
+      {failed && <Alert>{why(failed)}</Alert>}
       {state === 'off' && (
         <div className="rounded-lg bg-warn-soft p-4">
           <h3 className="flex items-center gap-2 font-semibold text-warn">
@@ -191,6 +191,12 @@ function Senders() {
     </section>
   );
 }
+
+/** `explain` words a browser's refusal for passkeys; here it is notifications it refused. */
+const why = (error: unknown) =>
+  error instanceof DOMException
+    ? 'This browser would not turn notifications on. A private window cannot; else check what it allows for this site.'
+    : explain(error);
 
 export function Notifications() {
   return (

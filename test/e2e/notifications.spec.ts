@@ -45,6 +45,15 @@ test('a choice made on a conversation shows in settings and can be taken back', 
   await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
 });
 
+test('a browser that refuses notifications is told so', async ({ page, context }) => {
+  await context.grantPermissions(['notifications'], { origin: ORIGIN });
+  await open(page);
+  await settings(page);
+  // Every test window is a private one to the browser, which takes no push subscription there.
+  await page.getByRole('switch', { name: 'Notifications on this device' }).click();
+  await expect(page.getByRole('alert')).toContainText('would not turn notifications on');
+});
+
 test('the app can be installed, and its worker shows what is pushed', async ({ page, context }) => {
   await context.grantPermissions(['notifications'], { origin: ORIGIN });
   await open(page);
