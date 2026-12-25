@@ -148,4 +148,28 @@
     background: var(--danger-soft);
     color: var(--danger);
   }
+
+  /* What he writes looks as it will be read. */
+  /* Paragraphs stand apart, as the reader's mail program will show them. */
+  .jm-editor :is(p, ul, ol, blockquote) + :is(p, ul, ol, blockquote) {
+    margin-block-start: 0.75rem;
+  }
+  .jm-editor :is(ul, ol) {
+    padding-inline-start: 1.5rem;
+  }
+  .jm-editor ul {
+    list-style: disc;
+  }
+  .jm-editor ol {
+    list-style: decimal;
+  }
+  .jm-editor blockquote {
+    border-inline-start: 2px solid var(--line);
+    padding-inline-start: 0.75rem;
+    color: var(--text-muted);
+  }
+  .jm-editor a {
+    color: var(--accent);
+    text-decoration: underline;
+  }
 }

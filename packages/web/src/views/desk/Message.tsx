@@ -9,6 +9,7 @@ import { fetchMessage } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Fallible } from '../../components/Fallible.tsx';
 import { MessageFrame } from '../../components/MessageFrame.tsx';
+import { SendLine } from '../../components/SendState.tsx';
 import { type Cleaned, sanitizeMailHtml } from '../../components/sanitize.ts';
 import { Avatar } from './Avatar.tsx';
 import { fileSize, fullTime, hasThai, shortTime } from './format.ts';
@@ -486,6 +487,7 @@ export function Message({ summary, first }: { summary: Summary; first: boolean }
           <Download className="size-4" aria-label="Download the original" />
         </a>
       </header>
+      {summary.send && <SendLine send={summary.send} />}
       {message.isError && <Alert>{explain(message.error)}</Alert>}
       {message.isPending && <p className="text-text-muted">Loading…</p>}
       {message.data && (

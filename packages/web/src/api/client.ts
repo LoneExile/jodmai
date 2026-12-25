@@ -3,17 +3,21 @@
 export class ApiError extends Error {
   override name = 'ApiError';
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** What the answer held beside the words, such as the draft as it now stands. */
+  readonly body: Record<string, unknown>;
+  constructor(status: number, message: string, body: Record<string, unknown> = {}) {
     super(message);
     this.status = status;
+    this.body = body;
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, init);
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new ApiError(response.status, body?.error ?? `the server answered ${response.status}`);
+    const words = body?.error ?? `the server answered ${response.status}`;
+    throw new ApiError(response.status, words, { ...body });
   }
   return (response.status === 204 ? undefined : await response.json()) as T;
 }

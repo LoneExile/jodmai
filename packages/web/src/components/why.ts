@@ -1,0 +1,25 @@
+/** Why something he asked of a draft or a send did not happen, in words for him. */
+import { ApiError } from '../api/client.ts';
+
+const REFUSALS: Record<string, string> = {
+  no_recipients: 'Add someone to send to.',
+  bad_address: 'One of the addresses is not complete.',
+  too_many_recipients: 'Too many addresses for one mail.',
+  from_not_allowed: 'You cannot send from that address.',
+  no_sender: 'Add an address of yours first: there is none to send from.',
+  too_large: 'It is too big to send by mail.',
+  too_complex: 'It is too complex to send as it is.',
+  unconfirmed: 'An earlier send of this may have gone. Say first what became of it.',
+  locked: 'It is being sent already.',
+  gone: 'It is not there any more: sent or deleted elsewhere.',
+  stale: 'It was changed elsewhere.',
+  'not now': 'It has moved on since. Look where it stands.',
+  'sending is not set up on this server': 'Sending is not set up on this server.',
+};
+
+export function why(error: unknown): string {
+  if (error instanceof ApiError) {
+    return REFUSALS[error.message] ?? 'The server could not do that.';
+  }
+  return 'The server cannot be reached.';
+}

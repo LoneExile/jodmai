@@ -1,10 +1,13 @@
 /**
- * A stand-in for the bucket the mail Worker fills: as much of the S3 API as the app asks for,
- * spoken over HTTP, so that the app's own client is what talks to it.
+ * A stand-in for the bucket the mail Worker fills, and for the provider that sends: as much
+ * of each API as the app asks for, spoken over HTTP, so that the app's own clients are what
+ * talk to it. What was handed over to be sent is listed at `/sent`; `PUT /outcome` says how
+ * the next ones are answered.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
 type Stored = { body: Buffer; meta: Record<string, string> };
+type Handed = { from: string; recipients: string[]; mime_message: string };
 
 const escaped = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -16,6 +19,31 @@ function answer(response: ServerResponse, status: number, xml = '', headers = {}
 
 export function startBucket(port: number): Promise<void> {
   const objects = new Map<string, Stored>();
+  const sent: Handed[] = [];
+  let outcome = 'accept';
+
+  /** `bounce`: every address refuses it. `lose`: the answer never says what happened. */
+  function send(response: ServerResponse, mail: Handed) {
+    sent.push(mail);
+    const reply = (status: number, body: unknown) => {
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(body));
+    };
+    if (outcome === 'lose') return reply(500, { success: false, errors: [] });
+    const none: string[] = [];
+    const [bounced, queued] =
+      outcome === 'bounce' ? [mail.recipients, none] : [none, mail.recipients];
+    reply(200, {
+      success: true,
+      result: {
+        message_id: `e2e-${sent.length}@example.org`,
+        delivered: [],
+        queued,
+        permanent_bounces: bounced,
+        suppressed_recipients: [],
+      },
+    });
+  }
 
   async function serve(request: IncomingMessage, response: ServerResponse) {
     const url = new URL(request.url ?? '/', 'http://localhost');
@@ -23,6 +51,17 @@ export function startBucket(port: number): Promise<void> {
     const key = url.pathname.split('/').slice(2).map(decodeURIComponent).join('/');
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
+    if (url.pathname.endsWith('/email/sending/send_raw')) {
+      return send(response, JSON.parse(Buffer.concat(chunks).toString()) as Handed);
+    }
+    if (url.pathname === '/outcome') {
+      outcome = Buffer.concat(chunks).toString();
+      return answer(response, 204);
+    }
+    if (url.pathname === '/sent') {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      return response.end(JSON.stringify(sent));
+    }
     const found = objects.get(key);
     const beside = Object.fromEntries(
       Object.entries(found?.meta ?? {}).map(([name, value]) => [`x-amz-meta-${name}`, value]),

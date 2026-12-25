@@ -1,0 +1,201 @@
+/** Writing and sending: what leaves, what does not, and what he is told. */
+import { expect, type Page, test } from '@playwright/test';
+import { eml, jodmai, read, receive, rows, signIn } from './mail.ts';
+import { BUCKET_PORT } from './settings.ts';
+
+test.describe.configure({ mode: 'serial' });
+
+const PROVIDER = `http://127.0.0.1:${BUCKET_PORT}`;
+type Handed = { from: string; recipients: string[]; mime_message: string };
+
+/** What was handed to the provider under this subject. */
+async function sent(subject: string): Promise<Handed[]> {
+  const all = (await (await fetch(`${PROVIDER}/sent`)).json()) as Handed[];
+  return all.filter((mail) => mail.mime_message.includes(`Subject: ${subject}`));
+}
+const providerWill = (outcome: 'accept' | 'bounce' | 'lose') =>
+  fetch(`${PROVIDER}/outcome`, { method: 'PUT', body: outcome });
+
+async function open(page: Page) {
+  await providerWill('accept');
+  await signIn(page);
+  // Refused if a spec before this one added it.
+  try {
+    jodmai('address', 'add', 'me@example.org');
+  } catch {}
+  await page.goto('/inbox');
+}
+
+const composer = (page: Page) => page.getByRole('dialog');
+const toast = (page: Page) => page.getByRole('status').filter({ hasText: 'Sending to' });
+
+async function write(page: Page, to: string, subject: string, body: string) {
+  await page.getByRole('button', { name: 'Write' }).first().click();
+  const panel = composer(page);
+  await panel.getByLabel('To', { exact: true }).fill(to);
+  await panel.getByLabel('Subject').fill(subject);
+  await panel.getByRole('textbox', { name: 'Message' }).fill(body);
+  return panel;
+}
+
+const folder = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name }).click();
+
+test('undo within the time takes it back, and nothing leaves', async ({ page }) => {
+  await open(page);
+  const panel = await write(page, 'bo@example.net', 'Undo me', 'Not yet.');
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(composer(page)).toHaveCount(0);
+  await toast(page).getByRole('button', { name: 'Undo' }).click();
+  await expect(composer(page).getByLabel('Subject')).toHaveValue('Undo me');
+  await expect(composer(page).getByRole('textbox', { name: 'Message' })).toHaveValue('Not yet.');
+  // Past the time it would have gone.
+  await page.waitForTimeout(10_000);
+  expect(await sent('Undo me')).toHaveLength(0);
+});
+
+test('Ctrl+Enter sends it, once, and it shows in Sent', async ({ page }) => {
+  await open(page);
+  const panel = await write(page, 'bo@example.net', 'Only once', 'Here it is.');
+  await panel.getByRole('textbox', { name: 'Message' }).press('Control+Enter');
+  await expect(toast(page)).toContainText('Sending to bo@example.net in');
+  await expect.poll(async () => (await sent('Only once')).length, { timeout: 25_000 }).toBe(1);
+  await expect(toast(page)).toHaveCount(0);
+  await page.waitForTimeout(3_000);
+  const [mail] = await sent('Only once');
+  expect(await sent('Only once')).toHaveLength(1);
+  expect(mail?.recipients).toEqual(['bo@example.net']);
+  await folder(page, 'Sent');
+  await expect(rows(page).filter({ hasText: 'Only once' })).toBeVisible();
+});
+
+test('a mail every address refuses is said so, kept, and can be tried again', async ({ page }) => {
+  await open(page);
+  await providerWill('bounce');
+  const panel = await write(page, 'theo@mar.example', 'Wrong address', 'See you.');
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  const failed = page.getByRole('alert').filter({ hasText: 'Could not send to theo@mar.example' });
+  await expect(failed).toBeVisible({ timeout: 25_000 });
+  await folder(page, 'Drafts');
+  await expect(page.getByRole('list', { name: 'Drafts' })).toContainText('Not sent');
+  await page
+    .getByRole('list', { name: 'Drafts' })
+    .getByRole('button', { name: /Wrong address/ })
+    .click();
+  await expect(composer(page)).toContainText('Not delivered to theo@mar.example');
+  await expect(composer(page).getByLabel('Subject')).toHaveValue('Wrong address');
+  await providerWill('accept');
+  await composer(page).getByRole('button', { name: 'Retry' }).click();
+  await expect(composer(page)).toHaveCount(0);
+  await expect.poll(async () => (await sent('Wrong address')).length, { timeout: 25_000 }).toBe(2);
+  await expect(page.getByRole('list', { name: 'Drafts' })).not.toContainText('Wrong address');
+});
+
+test('when nobody can tell whether it went, he says: again, or it arrived', async ({ page }) => {
+  await open(page);
+  await providerWill('lose');
+  const panel = await write(page, 'bo@example.net', 'Lost answer', 'Did you get this?');
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  const unsure = page.getByRole('alert').filter({ hasText: 'May not have been sent' });
+  await expect(unsure).toBeVisible({ timeout: 25_000 });
+  await unsure.getByRole('button', { name: /May not have been sent/ }).click();
+  await expect(composer(page)).toContainText('This may already have been sent');
+  await expect(composer(page).getByRole('button', { name: 'Send again' })).toBeVisible();
+  await composer(page).getByRole('button', { name: 'It arrived' }).click();
+  await expect(composer(page)).toHaveCount(0);
+  await expect(unsure).toHaveCount(0);
+  expect(await sent('Lost answer')).toHaveLength(1);
+});
+
+test('a file spoken of and not there is asked about before it goes', async ({ page }) => {
+  await open(page);
+  const panel = await write(page, 'bo@example.net', 'Numbers', 'I attached the report.');
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(panel).toContainText('Is a file missing?');
+  await panel.getByLabel('Files to attach').setInputFiles({
+    name: 'report.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('the numbers'),
+  });
+  await expect(panel.getByRole('list', { name: 'Attached files' })).toContainText('report.txt');
+  await expect(panel.getByRole('progressbar')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(async () => (await sent('Numbers')).length, { timeout: 25_000 }).toBe(1);
+  expect((await sent('Numbers'))[0]?.mime_message).toContain('report.txt');
+});
+
+test('a reply from the conversation goes to who wrote, quoting them', async ({ page }) => {
+  await open(page);
+  await receive(eml('Dinner on Friday', 'Are you coming?'));
+  await read(page, 'Dinner on Friday');
+  await page.getByRole('button', { name: 'Reply', exact: true }).first().click();
+  const panel = page.getByRole('dialog', { name: 'Reply to Dinner on Friday' });
+  await expect(panel).toContainText('ann@example.com');
+  const words = panel.getByRole('textbox', { name: 'Message' });
+  await expect(words).toContainText('Are you coming?');
+  await words.press('Y');
+  await page.keyboard.type('es, at seven.');
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect
+    .poll(async () => (await sent('Re: Dinner on Friday')).length, { timeout: 25_000 })
+    .toBe(1);
+  const [mail] = await sent('Re: Dinner on Friday');
+  expect(mail?.recipients).toEqual(['ann@example.com']);
+  expect(mail?.mime_message).toContain('In-Reply-To:');
+  expect(mail?.mime_message).toContain('Yes, at seven.');
+});
+
+test('closing keeps what was written, and a draft with nothing in it goes', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Write' }).first().click();
+  await expect(composer(page).getByLabel('To', { exact: true })).toBeFocused();
+  await composer(page).getByRole('button', { name: 'Close' }).click();
+  await expect(composer(page)).toHaveCount(0);
+  await write(page, 'bo@example.net', 'Half written', 'So far');
+  // The tab goes without a word.
+  await page.reload();
+  await expect(composer(page).getByRole('textbox', { name: 'Message' })).toHaveValue('So far');
+  await composer(page).getByRole('button', { name: 'Close' }).click();
+  await folder(page, 'Drafts');
+  const drafts = page.getByRole('list', { name: 'Drafts' });
+  await expect(drafts.getByRole('listitem')).toHaveCount(2);
+  await expect(drafts).toContainText('Half written');
+  await expect(drafts).not.toContainText('No recipients yet');
+});
+
+test('a draft written while the server is out of reach is kept, and goes to it later', async ({
+  page,
+}) => {
+  await open(page);
+  await page.route('**/api/drafts**', (route) => route.abort());
+  const panel = await write(page, 'bo@example.net', 'Written offline', 'No signal here.');
+  await expect(panel.getByRole('status')).toContainText('Offline: kept on this device');
+  await page.reload();
+  await expect(composer(page).getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'No signal here.',
+  );
+  await page.unroute('**/api/drafts**');
+  await expect(composer(page).getByRole('status')).toContainText('Draft saved', {
+    timeout: 20_000,
+  });
+  const there = await (await page.request.get('/api/drafts')).json();
+  expect(there.map((draft: { subject: string }) => draft.subject)).toContain('Written offline');
+});
+
+test('words changed on another device are never written over unasked', async ({ page }) => {
+  await open(page);
+  const panel = await write(page, 'bo@example.net', 'Two places', 'From the laptop');
+  await expect(panel.getByRole('status')).toContainText('Draft saved');
+  const list = await (await page.request.get('/api/drafts')).json();
+  const { id } = list.find((draft: { subject: string }) => draft.subject === 'Two places');
+  const { version } = await (await page.request.get(`/api/drafts/${id}`)).json();
+  const phone = await page.request.put(`/api/drafts/${id}`, {
+    headers: { 'if-match': `"${version}"`, origin: new URL(page.url()).origin },
+    data: { text: 'From the phone' },
+  });
+  expect(phone.status()).toBe(200);
+  await panel.getByRole('textbox', { name: 'Message' }).fill('From the laptop, more');
+  await expect(panel).toContainText('This draft was changed on another device');
+  await panel.getByRole('button', { name: 'Take the other' }).click();
+  await expect(panel.getByRole('textbox', { name: 'Message' })).toHaveValue('From the phone');
+});

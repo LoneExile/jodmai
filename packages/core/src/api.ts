@@ -112,6 +112,8 @@ export type Listed = {
 /** Where the sending of a mail of his stands. */
 export type SendState = {
   outboxId: string;
+  /** The draft it was sent from; gone once it went. */
+  draftId: string;
   state: Exclude<OutboxState, 'cancelled'>;
   /** Until then it can be undone. */
   sendAfter: string;

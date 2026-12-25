@@ -181,7 +181,10 @@ export function draftRoutes({ db, blobs, reader, clock, send }: Deps): Hono<Env>
     try {
       const deps = { db, blobs, reader, clock, limits: send.limits };
       const queued = await enqueueSend(deps, c.var.user.id, id, at);
-      return c.json({ outboxId: queued.outboxId, sendAfter: queued.sendAfter.toISOString() });
+      const { outboxId, sendAfter } = queued;
+      // Counted here, so that a wrong clock on his device cannot take the time to undo.
+      const seconds = Math.max(0, Math.ceil((sendAfter.getTime() - clock().getTime()) / 1000));
+      return c.json({ outboxId, sendAfter: sendAfter.toISOString(), seconds });
     } catch (error) {
       return refused(c, error, { limit: send.limits.bytes });
     }

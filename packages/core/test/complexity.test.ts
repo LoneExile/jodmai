@@ -3,7 +3,7 @@
  * point reads inputs made of one fragment repeated, growing 2, 4 and 8 times.
  */
 import { addressKey, parseAddress } from '@jodmai/core/address';
-import { defuse } from '@jodmai/core/defuse';
+import { defuse, forwarded } from '@jodmai/core/defuse';
 import { htmlToText } from '@jodmai/core/html-text';
 import { unspacedBreaker } from '@jodmai/core/line-breaks';
 import { splitMbox } from '@jodmai/core/mbox';
@@ -185,6 +185,14 @@ const ENTRIES: Record<string, Entry> = {
   'the lines between boundaries': body(mixed, '--m\r\n\r\n', '\r\n--m--\r\n'),
   'a multipart that never opens': body(mixed),
   htmlToText: { build: (filler) => `a${filler}z`, run: (html: string) => htmlToText(html) },
+  forwarded: {
+    build: (filler) => `<body style="x">a${filler}z`,
+    run: (html: string) => forwarded(html, false),
+  },
+  'forwarded, of a suspicious one': {
+    build: (filler) => `<img src="${filler}"><p ${filler}>x</p>`,
+    run: (html: string) => forwarded(html, true),
+  },
   readShown: {
     build: (filler) => `a${filler}z`,
     run: (html: string) => readShown(html),

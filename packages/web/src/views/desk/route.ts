@@ -1,13 +1,16 @@
 import { FOLDERS, type Folder } from '@jodmai/core/api';
 import { useEffect, useState } from 'react';
 
-/** Where the reader is: `/`, `/sent`, `/inbox/<conversation>`. */
-export type Route = { folder: Folder; thread: string | null };
+/** A folder of mail, or what is still being written. */
+export type View = Folder | 'drafts';
+
+/** Where the reader is: `/`, `/sent`, `/drafts`, `/inbox/<conversation>`. */
+export type Route = { folder: View; thread: string | null };
 
 function read(): Route {
   const [, folder, thread] = window.location.pathname.split('/');
   return {
-    folder: FOLDERS.find((known) => known === folder) ?? 'inbox',
+    folder: folder === 'drafts' ? 'drafts' : (FOLDERS.find((known) => known === folder) ?? 'inbox'),
     thread: thread || null,
   };
 }

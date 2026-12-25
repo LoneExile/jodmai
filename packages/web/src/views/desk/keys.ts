@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 /** Where typing is meant for the field, not for the app. */
-const TYPING = 'input, textarea, select, [contenteditable]';
+const TYPING = 'input, textarea, select, [contenteditable], [data-composer]';
 /** How long after `g` the letter that says where to go may come. */
 const CHORD_MS = 1500;
 

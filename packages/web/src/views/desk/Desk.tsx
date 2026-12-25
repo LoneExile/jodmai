@@ -1,7 +1,17 @@
 /** Folders, the conversations of one, and the one being read. A phone shows one at a time. */
 import type { Action, Folder } from '@jodmai/core/api';
+import type { ReplyMode } from '@jodmai/core/reply';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Ellipsis, Inbox, Newspaper } from 'lucide-react';
+import {
+  ArrowLeft,
+  Ellipsis,
+  Forward,
+  Inbox,
+  Newspaper,
+  PenLine,
+  Reply,
+  ReplyAll,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { act } from '../../api/actions.ts';
 import type { Me } from '../../api/auth.ts';
@@ -10,12 +20,15 @@ import { refresh, useLive } from '../../api/live.ts';
 import { fetchThread, fetchUnread } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
+import { ComposeProvider, useCompose } from '../../components/ComposeProvider.tsx';
 import { Wordmark } from '../../components/Logo.tsx';
+import { useDrafts } from '../../components/SendState.tsx';
+import { DraftList } from './DraftList.tsx';
 import { hasThai } from './format.ts';
 import { useKeys } from './keys.ts';
 import { Message } from './Message.tsx';
 import { Account, Folders, NAMES } from './Rail.tsx';
-import { useRoute } from './route.ts';
+import { useRoute, type View } from './route.ts';
 import { ThreadList, useThreads } from './ThreadList.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { Undo, type Undoable } from './Undo.tsx';
@@ -119,7 +132,18 @@ function Conversation({
     }
   }
 
+  const compose = useCompose();
+  /** What a reply answers: the newest mail that came from somebody else, else his own. */
+  const target = incoming ?? messages.at(-1);
+  const several = !!target && target.to.length + target.cc.length + target.unlisted > 1;
+  const answer = (mode: ReplyMode) => {
+    if (target) compose.reply(target.id, mode);
+  };
+
   useKeys({
+    r: () => answer('sender'),
+    a: () => answer('all'),
+    f: () => answer('forward'),
     e: () => {
       if (folder !== 'trash' && folder !== 'junk' && folder !== 'archive') void doing('archive');
     },
@@ -141,6 +165,28 @@ function Conversation({
           <ArrowLeft className="size-5" aria-hidden="true" />
           <span className="text-heading font-semibold">{NAMES[folder]}</span>
         </button>
+        {target && (
+          <div className="flex items-center gap-1 max-md:hidden">
+            {(
+              [
+                ['Reply', Reply, 'sender'],
+                ['Reply to all', ReplyAll, 'all'],
+                ['Forward', Forward, 'forward'],
+              ] as const
+            ).map(([label, Icon, mode]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-label={label}
+                title={label}
+                onClick={() => answer(mode)}
+                className="flex size-9 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text pointer-coarse:size-11"
+              >
+                <Icon className="size-5" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        )}
         {newest && (
           <Toolbar
             folder={folder}
@@ -174,14 +220,64 @@ function Conversation({
             {messages.map((message, i) => (
               <Message key={message.id} summary={message} first={i === messages.length - 1} />
             ))}
+            {target && (
+              <div className="mt-4 flex flex-wrap gap-2 max-md:hidden">
+                <Button variant="secondary" onClick={() => answer(several ? 'all' : 'sender')}>
+                  {several ? (
+                    <ReplyAll className="size-4" aria-hidden="true" />
+                  ) : (
+                    <Reply className="size-4" aria-hidden="true" />
+                  )}
+                  {several ? 'Reply all' : 'Reply'}
+                </Button>
+                <Button variant="link" onClick={() => answer('forward')}>
+                  <Forward className="size-4" aria-hidden="true" />
+                  Forward
+                </Button>
+              </div>
+            )}
           </>
         )}
       </div>
+      {target && (
+        <div className="sticky bottom-0 flex gap-2 border-t border-line bg-bg p-3 md:hidden">
+          <Button className="flex-1" onClick={() => answer(several ? 'all' : 'sender')}>
+            {several ? (
+              <ReplyAll className="size-4" aria-hidden="true" />
+            ) : (
+              <Reply className="size-4" aria-hidden="true" />
+            )}
+            {several ? 'Reply all' : 'Reply'}
+          </Button>
+          <Button variant="secondary" className="flex-1" onClick={() => answer('forward')}>
+            <Forward className="size-4" aria-hidden="true" />
+            Forward
+          </Button>
+          {several && (
+            <Button
+              variant="secondary"
+              aria-label="Reply to the sender"
+              onClick={() => answer('sender')}
+            >
+              <Reply className="size-4" aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+      )}
     </>
   );
 }
 
 export function Desk({ me }: { me: Me }) {
+  return (
+    <ComposeProvider>
+      <Reader me={me} />
+    </ComposeProvider>
+  );
+}
+
+function Reader({ me }: { me: Me }) {
+  const compose = useCompose();
   const [route, go] = useRoute();
   const [more, setMore] = useState(false);
   const [done, setDone] = useState<Undoable | null>(null);
@@ -194,12 +290,15 @@ export function Desk({ me }: { me: Me }) {
   };
   useLive();
   const counts = useQuery({ queryKey: ['unread'], queryFn: fetchUnread });
-  const show = (folder: Folder) => {
+  const drafts = useDrafts();
+  const show = (folder: View) => {
     setMore(false);
     go({ folder, thread: null });
   };
   const { folder, thread } = route;
-  const list = useThreads(folder);
+  /** The folder of mail on screen; none while the drafts are. */
+  const mail = folder === 'drafts' ? null : folder;
+  const list = useThreads(mail ?? 'inbox');
   /** Opens the conversation below or above the open one; with none open, the first. */
   const step = (by: number) => {
     const items = list.data?.pages.flatMap((page) => page.items) ?? [];
@@ -212,8 +311,16 @@ export function Desk({ me }: { me: Me }) {
     k: () => step(-1),
     'g i': () => show('inbox'),
     z: undo,
+    c: () => compose.write(),
   });
   const unread = folder === 'inbox' || folder === 'updates' ? counts.data?.[folder] : undefined;
+  const numbers = { ...counts.data, drafts: drafts.data?.length };
+  const write = (
+    <Button className="w-full" onClick={compose.write}>
+      <PenLine className="size-4" aria-hidden="true" />
+      Write
+    </Button>
+  );
 
   const tab = (label: string, Icon: typeof Inbox, on: boolean, pick: () => void) => (
     <button
@@ -231,7 +338,8 @@ export function Desk({ me }: { me: Me }) {
     <div className="flex h-full flex-col md:flex-row">
       <aside className="hidden w-55 shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-bg-subtle p-3 md:flex">
         <Wordmark className="px-2 py-1" />
-        <Folders current={folder} counts={counts.data ?? {}} onSelect={show} />
+        {write}
+        <Folders current={folder} counts={numbers} onSelect={show} />
         <div className="mt-auto">
           <Account me={me} />
         </div>
@@ -240,7 +348,7 @@ export function Desk({ me }: { me: Me }) {
       {more ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-4 md:hidden">
           <Wordmark className="mb-4 px-2" />
-          <Folders current={folder} counts={counts.data ?? {}} onSelect={show} />
+          <Folders current={folder} counts={numbers} onSelect={show} />
           <div className="mt-4">
             <Account me={me} />
           </div>
@@ -249,26 +357,32 @@ export function Desk({ me }: { me: Me }) {
       <section
         className={`min-h-0 flex-col border-line md:flex md:w-[390px] md:shrink-0 md:border-r ${thread || more ? 'hidden' : 'flex flex-1 md:flex-none'}`}
       >
-        <ThreadList
-          folder={folder}
-          open={thread}
-          unread={unread}
-          onOpen={(id) => go({ folder, thread: id })}
-        />
+        {mail ? (
+          <ThreadList
+            folder={mail}
+            open={thread}
+            unread={unread}
+            onOpen={(id) => go({ folder, thread: id })}
+          />
+        ) : (
+          <DraftList />
+        )}
       </section>
       <main
         className={`min-h-0 min-w-0 flex-1 overflow-y-auto ${thread ? 'block' : 'hidden md:block'}`}
       >
-        {thread ? (
+        {thread && mail ? (
           <Conversation
             key={thread}
             id={thread}
-            folder={folder}
+            folder={mail}
             onBack={() => go({ folder, thread: null })}
             onDone={setDone}
           />
         ) : (
-          <p className="p-8 text-text-muted">Choose a conversation to read it.</p>
+          <p className="p-8 text-text-muted">
+            {mail ? 'Choose a conversation to read it.' : 'Choose a draft to go on writing it.'}
+          </p>
         )}
       </main>
 
@@ -278,6 +392,7 @@ export function Desk({ me }: { me: Me }) {
         <nav aria-label="Sections" className="flex border-t border-line md:hidden">
           {tab('Inbox', Inbox, !more && folder === 'inbox', () => show('inbox'))}
           {tab('Updates', Newspaper, !more && folder === 'updates', () => show('updates'))}
+          {tab('Write', PenLine, false, compose.write)}
           {tab('More', Ellipsis, more, () => setMore(true))}
         </nav>
       )}

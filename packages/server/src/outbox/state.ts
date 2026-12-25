@@ -7,7 +7,7 @@ export async function sendStates(db: Db, messageIds: string[]): Promise<Map<stri
   if (messageIds.length === 0) return new Map();
   const sends = await db
     .selectFrom('outbox')
-    .select(['id', 'message_id', 'state', 'send_after', 'reason', 'code'])
+    .select(['id', 'draft_id', 'message_id', 'state', 'send_after', 'reason', 'code'])
     .where('message_id', 'in', messageIds)
     .where('replaced_by', 'is', null)
     .where('state', '!=', 'cancelled')
@@ -28,6 +28,7 @@ export async function sendStates(db: Db, messageIds: string[]): Promise<Map<stri
       send.message_id as string,
       {
         outboxId: send.id,
+        draftId: send.draft_id,
         state: send.state as SendState['state'],
         sendAfter: send.send_after.toISOString(),
         reason: send.reason,

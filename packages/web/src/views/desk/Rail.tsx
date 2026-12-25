@@ -1,7 +1,7 @@
-import type { Folder } from '@jodmai/core/api';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
+  FilePen,
   Inbox,
   type LucideIcon,
   Newspaper,
@@ -16,10 +16,14 @@ import { explain } from '../../api/errors.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Licences } from '../../components/Licences.tsx';
+import { syncDrafts } from '../../drafts/open.ts';
+import { localDrafts } from '../../drafts/store.ts';
 import { navigate } from '../../navigate.ts';
 import { forgetDevice } from '../../pwa/push.ts';
+import type { View } from './route.ts';
 
-export const NAMES: Record<Folder, string> = {
+export const NAMES: Record<View, string> = {
+  drafts: 'Drafts',
   inbox: 'Inbox',
   starred: 'Starred',
   sent: 'Sent',
@@ -29,7 +33,8 @@ export const NAMES: Record<Folder, string> = {
   trash: 'Bin',
 };
 
-const ICONS: Record<Folder, LucideIcon> = {
+const ICONS: Record<View, LucideIcon> = {
+  drafts: FilePen,
   inbox: Inbox,
   starred: Star,
   sent: Send,
@@ -40,21 +45,21 @@ const ICONS: Record<Folder, LucideIcon> = {
 };
 
 /** The design sets the folders in two groups. */
-const GROUPS: Folder[][] = [
-  ['inbox', 'starred', 'sent', 'archive'],
+const GROUPS: View[][] = [
+  ['inbox', 'starred', 'sent', 'drafts', 'archive'],
   ['updates', 'junk', 'trash'],
 ];
 
-type Counts = Partial<Record<Folder, number>>;
+type Counts = Partial<Record<View, number>>;
 
 export function Folders({
   current,
   counts,
   onSelect,
 }: {
-  current: Folder;
+  current: View;
   counts: Counts;
-  onSelect: (folder: Folder) => void;
+  onSelect: (folder: View) => void;
 }) {
   return (
     <nav aria-label="Folders" className="flex flex-col gap-4">
@@ -93,9 +98,16 @@ export function Account({ me }: { me: Me }) {
     // ends the subscription on the server either way.
     mutationFn: async () => {
       await forgetDevice().catch(() => {});
+      // What he wrote goes to the server, and none of it stays behind in this browser.
+      await syncDrafts(null).catch(() => {});
+      const only = await localDrafts.all().catch(() => []);
+      const lost = 'Some of what you wrote is only in this browser and would be lost. Sign out?';
+      if (only.some((draft) => draft.changed) && !window.confirm(lost)) return false;
       await signOut();
+      await localDrafts.clear().catch(() => {});
+      return true;
     },
-    onSuccess: () => queryClient.resetQueries(),
+    onSuccess: (left) => (left ? queryClient.resetQueries() : undefined),
   });
   const others = useMutation({ mutationFn: signOutOtherDevices });
   return (

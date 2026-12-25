@@ -366,7 +366,10 @@ describe('drafts', () => {
 
   it('undo gives it back as it was', async () => {
     const draft = await fresh({ text: 'As written' });
-    const queued = await jsonOf<{ outboxId: string }>(await send(draft));
+    const queued = await jsonOf<{ outboxId: string; seconds: number }>(await send(draft));
+    // The time to undo, as the server counts it.
+    expect(queued.seconds).toBe(8);
+    expect((await jsonOf<Draft>(await get(draft.id))).send).toMatchObject({ draftId: draft.id });
     const cancel = () => browser.post(`/api/outbox/${queued.outboxId}/cancel`);
     expect((await cancel()).status).toBe(200);
     expect((await cancel()).status).toBe(409);
