@@ -24,3 +24,14 @@ export function why(error: unknown): string {
   }
   return 'The server cannot be reached.';
 }
+
+/** What Send that did not come through says; `asked` once the request to send was made. */
+export function notSent(error: unknown, asked: boolean): string {
+  if (error instanceof ApiError && error.status === 409 && error.message === 'locked') {
+    return 'It is on its way already.';
+  }
+  if (error instanceof ApiError) return `Not sent. ${why(error)}`;
+  return asked
+    ? 'The server did not answer, so this may not have been sent. Your draft is kept, and pressing Send again never sends it twice.'
+    : 'Not sent: the server cannot be reached. Your draft is kept.';
+}

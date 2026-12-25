@@ -45,7 +45,7 @@ import { asHtml, isFormatted, RichText } from './Editor.tsx';
 import { addAddresses, inWords, Recipients, readAddresses } from './Recipients.tsx';
 import { SendPanel } from './SendState.tsx';
 import type { Pending } from './UndoToast.tsx';
-import { why } from './why.ts';
+import { notSent, why } from './why.ts';
 
 type Own = { address: string; canSend: boolean; enabled: boolean; displayName: string };
 
@@ -106,17 +106,6 @@ export function Composer(props: Props) {
 }
 
 type Upload = { id: number; name: string; part: number };
-
-/** What Send that did not come through says. */
-function notSent(error: unknown, asked: boolean): string {
-  if (error instanceof ApiError && error.status === 409 && error.message === 'locked') {
-    return 'It is on its way already.';
-  }
-  if (error instanceof ApiError) return `Not sent. ${why(error)}`;
-  return asked
-    ? 'The server did not answer, so this may not have been sent. Your draft is kept, and pressing Send again never sends it twice.'
-    : 'Not sent: the server cannot be reached. Your draft is kept.';
-}
 
 function title(mode: Draft['mode'], subject: string) {
   if (mode === 'new') return 'New message';

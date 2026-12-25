@@ -129,6 +129,9 @@ export type SendState = {
 
 export type DraftMode = 'new' | ReplyMode;
 
+/** A draft that a new one takes the place of, at the version the change was made on. */
+export type Replaced = { id: string; version: number };
+
 export type DraftFile = {
   id: string;
   filename: string;

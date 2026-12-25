@@ -139,6 +139,24 @@ function Menu({ message, actions }: { message: ChatMessage; actions: MessageActi
 
 const names = (people: Person[]) => people.map(shortName).join(', ');
 
+/** Whose a mail is, said where the conversation alone does not: in a group, or from a stranger. */
+export function Whose({ from, group }: { from: Person; group: boolean }) {
+  const address = besideName(from);
+  return (
+    <>
+      {(group || address) && (
+        <p className="mb-0.5 text-caption font-semibold break-all">
+          {shortName(from)}
+          {address && from.name && (
+            <span className="ml-1 font-normal text-text-muted">{address}</span>
+          )}
+        </p>
+      )}
+      <NotTheirs person={from} />
+    </>
+  );
+}
+
 export function Bubble({
   message,
   group,
@@ -154,7 +172,6 @@ export function Bubble({
   const { suspicious } = message.marks;
   const text = all && message.full !== undefined ? message.full : message.text;
   const who = mine ? 'you' : personName(message.from);
-  const address = !mine && besideName(message.from);
   const files = message.files.filter((file) => !file.inBody);
   const pictures = message.files.length - files.length;
   return (
@@ -182,15 +199,7 @@ export function Bubble({
         <div
           className={`max-w-full min-w-32 rounded-lg px-4 py-2.5 ${mine ? 'bg-accent-soft' : 'bg-bg-subtle'}`}
         >
-          {!mine && (group || address) && (
-            <p className="mb-0.5 text-caption font-semibold break-all">
-              {shortName(message.from)}
-              {address && message.from.name && (
-                <span className="ml-1 font-normal text-text-muted">{address}</span>
-              )}
-            </p>
-          )}
-          {!mine && <NotTheirs person={message.from} />}
+          {!mine && <Whose from={message.from} group={group} />}
           {suspicious && (
             <p className="mb-2 rounded-md bg-warn-soft p-2 text-small text-warn">
               This message may be a trick. Its links are switched off.

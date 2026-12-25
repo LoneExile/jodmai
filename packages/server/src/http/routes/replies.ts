@@ -10,7 +10,7 @@ import { replyAddress, replyDraft } from '../../outbox/reply-draft.ts';
 import { jsonBody } from '../body.ts';
 import type { Env } from '../env.ts';
 import { isId } from '../params.ts';
-import { refused } from './drafts.ts';
+import { refused, replaced } from './drafts.ts';
 
 const MODES = ['all', 'sender', 'forward'] as const;
 
@@ -40,10 +40,11 @@ export function replyRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
   });
 
   routes.post('/replies', async (c) => {
-    const { messageId, chatId, mode, timeZone, apart } = await jsonBody(c);
+    const { messageId, chatId, mode, timeZone, apart, replaces } = await jsonBody(c);
     const chosen = MODES.find((known) => known === mode);
     const id = chosen && (await meant(c.var.user.id, messageId, chatId));
-    if (!chosen || !id) {
+    const old = replaced(replaces);
+    if (!chosen || !id || old === null) {
       return c.json({ error: 'a message or a conversation, and a mode, are needed' }, 400);
     }
     try {
@@ -52,6 +53,7 @@ export function replyRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
         mode: chosen,
         apart: apart === true,
         ...(typeof timeZone === 'string' && timeZone.length <= 64 && { timeZone }),
+        ...(old && { replaces: old }),
       };
       const draft = await replyDraft(deps, c.var.user.id, request);
       return c.json(await readDraft(db, c.var.user.id, draft), 201);

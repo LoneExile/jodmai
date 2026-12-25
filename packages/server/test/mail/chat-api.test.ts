@@ -214,6 +214,10 @@ describe('a conversation', () => {
       },
     ]);
     expect((await view(alone.id)).messages).toHaveLength(1);
+    // A private answer he has binned is not one the other conversation would show.
+    const answer = (await view(alone.id)).messages[0]?.id as string;
+    await act('trash', { messageIds: [answer] }, (await view(alone.id)).seq);
+    expect((await view(together.id)).messages[0]?.privately).toBeUndefined();
   });
 
   it('shows the new words alone, says who was added and left out, and what is a letter', async () => {

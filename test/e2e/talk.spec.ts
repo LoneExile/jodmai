@@ -317,3 +317,154 @@ test('a phone shows one thing at a time, with the tabs below', async ({ page }) 
     .click();
   await expect(page.getByRole('heading', { name: 'Sent' }).first()).toBeVisible();
 });
+
+const composer = (page: Page) => page.getByRole('main').locator('[data-composer]');
+
+/** Somebody he has written to, with one mail from them. */
+async function acquaint(address: string, name: string, subject: string, body: string) {
+  jodmai(
+    'import',
+    mailbox({
+      [`Sent/${address}.eml`]: eml(`Hello ${name}`, 'Hi.', {
+        from: 'me@example.org',
+        to: address,
+      }),
+    }),
+  );
+  await arrive(subject, body, `${name} <${address}>`);
+}
+
+/** The draft of a line takes a while to be made, as over a slow link. */
+const slowDrafts = (page: Page) =>
+  page.route('**/api/replies', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((done) => setTimeout(done, 2500));
+    await route.continue();
+  });
+
+test('everybody a line writes to is named, however many, and a letter says whose it is', async ({
+  page,
+}) => {
+  await open(page);
+  jodmai(
+    'import',
+    mailbox({
+      'Sent/ann.eml': eml('Hello Ann', 'Hi Ann.', {
+        from: 'me@example.org',
+        to: 'ann@many.example',
+      }),
+    }),
+  );
+  const others = ['bee@many.example', 'cat@many.example', 'dan@many.example'];
+  const to = ['me@example.org', ...others].join(', ');
+  await arrive('All of us', 'Hello all of you.', 'Ann Many <ann@many.example>', { to });
+  await arrive(
+    'Long one',
+    '<table width="600"><tr><td><h1>Minutes</h1><p>As agreed.</p></td></tr></table>',
+    'cat@many.example',
+    {
+      to: 'me@example.org, ann@many.example, bee@many.example, dan@many.example',
+      type: 'text/html',
+      headers: [`In-Reply-To: ${id('All of us')}`],
+    },
+  );
+  await page.reload();
+  await chat(page, 'Hello all of you').or(chat(page, 'Letter: Long one')).first().click();
+  const main = page.getByRole('main');
+  const recipients = main.getByText('To:').locator('..');
+  for (const address of ['ann@many.example', ...others]) {
+    await expect(recipients).toContainText(address);
+  }
+  await expect(main.getByRole('article', { name: /^Letter from/ })).toContainText(
+    'cat@many.example',
+  );
+});
+
+test('what is chosen while a draft is still being made is what goes, files and all', async ({
+  page,
+}) => {
+  await open(page);
+  await acquaint('cy@slow.example', 'Cy Slow', 'Old matter', 'The old secret plan.');
+  await page.reload();
+  await openChat(page, 'Cy Slow');
+  const main = page.getByRole('main');
+  await slowDrafts(page);
+  await composer(page)
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles({
+      name: 'report.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF'),
+    });
+  await line(page).fill('About something else entirely.');
+  await main.getByRole('button', { name: /^Topic:/ }).click();
+  await main.getByRole('radio', { name: /Start a new topic/ }).check();
+  await main.getByRole('textbox', { name: 'New subject' }).fill('Fresh matter');
+  await main.getByRole('textbox', { name: 'New subject' }).press('Enter');
+  const files = main.getByRole('list', { name: 'Attached files' });
+  await expect(files).toContainText('report.pdf');
+  await expect(main.getByRole('status')).toContainText('Draft saved');
+  await main.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(async () => (await sent('Fresh matter')).length, { timeout: 30_000 }).toBe(1);
+  const [mail] = await sent('Fresh matter');
+  expect(mail?.mime_message).not.toMatch(/^(In-Reply-To|References):/im);
+  expect(mail?.mime_message).not.toContain('secret plan');
+  expect(mail?.mime_message).toContain('report.pdf');
+});
+
+test('words in a line are there after a letter was read, and a lost answer is not "not sent"', async ({
+  page,
+}) => {
+  await open(page);
+  await acquaint('di@letter.example', 'Di Letter', 'Minutes', 'Short.');
+  await arrive(
+    'Long minutes',
+    '<table width="600"><tr><td><h1>Minutes</h1><p>As agreed.</p></td></tr></table>',
+    'Di Letter <di@letter.example>',
+    { type: 'text/html' },
+  );
+  await page.reload();
+  await openChat(page, 'Di Letter');
+  const main = page.getByRole('main');
+  // Read, and asked afresh after that: only then is the conversation older than the draft.
+  await expect(chat(page, 'Di Letter').getByRole('img', { name: 'Unread' })).toHaveCount(0);
+  await page.waitForTimeout(1_500);
+  await line(page).fill('A long and careful answer.');
+  // A draft holds the words now, and the conversation was asked before there was one.
+  await expect(main.getByRole('status')).toContainText('Draft saved');
+  await main.getByRole('button', { name: 'Read letter' }).click();
+  await main.getByRole('button', { name: 'Back to conversation' }).click();
+  await expect(line(page)).toHaveValue('A long and careful answer.');
+
+  await page.route('**/api/drafts/*/send', async (route) => {
+    await route.fetch();
+    await route.abort('connectionreset');
+  });
+  await main.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(main.getByRole('alert')).toContainText('may not have been sent');
+});
+
+test('what is done to all updates is done to those not yet loaded', async ({ page }) => {
+  await open(page);
+  await arrive('Your second parcel', 'On its way too.', 'Depot <no-reply@depot.example>');
+  // Two pages of one, as a long list has pages of many.
+  await page.route('**/api/chats?lane=updates*', async (route) => {
+    const rest = new URL(route.request().url()).searchParams.get('cursor') === 'rest';
+    const response = await route.fetch({
+      url: route
+        .request()
+        .url()
+        .replace(/&cursor=[^&]*/, ''),
+    });
+    const list = await response.json();
+    const items = rest ? list.items.slice(1) : list.items.slice(0, 1);
+    const next = !rest && list.items.length > 1 ? 'rest' : null;
+    await route.fulfill({ response, json: { ...list, items, next } });
+  });
+  await page.goto('/talk/updates');
+  const cards = page.getByRole('main').getByRole('list', { name: 'Updates' });
+  await expect(cards.getByRole('listitem')).toHaveCount(1);
+  await expect(page.getByRole('main').getByRole('button', { name: 'Show more' })).toBeVisible();
+  await page.getByRole('main').getByRole('button', { name: 'Archive all' }).click();
+  await expect(page.getByRole('main').getByText('No updates.')).toBeVisible();
+});

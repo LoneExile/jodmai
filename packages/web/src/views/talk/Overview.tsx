@@ -11,7 +11,7 @@ import { Button } from '../../components/Button.tsx';
 import { why } from '../../components/why.ts';
 import { hasThai, shortTime } from '../desk/format.ts';
 import { ChatAvatar } from './ChatAvatar.tsx';
-import { useChats } from './ChatList.tsx';
+import { More, useChats } from './ChatList.tsx';
 import { chatTitle } from './naming.ts';
 
 /** Runs what a card asks, and says what did not happen. */
@@ -96,9 +96,14 @@ export function Updates({ onOpen }: { onOpen(id: string): void }) {
   const chats = list.data?.pages.flatMap((page) => page.items) ?? [];
   const seq = list.data?.pages[0]?.seq ?? 0;
   const { does, problem } = useDoing();
+  // All of them, not only the ones loaded, as far as the mail that was here when he pressed.
   const all = (action: 'read' | 'archive') =>
     does(async () => {
-      for (const chat of chats) {
+      let data = list.data;
+      while (data?.pages.at(-1)?.next) {
+        data = (await list.fetchNextPage({ throwOnError: true })).data;
+      }
+      for (const chat of data?.pages.flatMap((page) => page.items) ?? []) {
         await act({ action, target: { chatId: chat.id }, upTo: seq });
       }
     });
@@ -136,6 +141,7 @@ export function Updates({ onOpen }: { onOpen(id: string): void }) {
           </li>
         ))}
       </ul>
+      <More list={list} />
     </Page>
   );
 }
@@ -210,7 +216,13 @@ function Judge({
             </>
           )}
           {only?.personId && (
-            <Button variant="link" onClick={() => does(() => blockPerson(only.personId as string))}>
+            <Button
+              variant="link"
+              onClick={() => {
+                const sure = `Block ${chatTitle(chat)}? Their mail then goes to spam.`;
+                if (window.confirm(sure)) does(() => blockPerson(only.personId as string));
+              }}
+            >
               <ShieldBan className="size-4" aria-hidden="true" />
               Block
             </Button>
@@ -240,6 +252,7 @@ export function NewSenders({ onOpen }: { onOpen(id: string): void }) {
           <Judge key={chat.id} chat={chat} seq={seq} does={does} onOpen={() => onOpen(chat.id)} />
         ))}
       </ul>
+      <More list={list} />
     </Page>
   );
 }

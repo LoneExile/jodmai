@@ -1,5 +1,5 @@
 /** The draft a reply or a forward starts as, made from the message itself. */
-import type { ReplyAddress } from '@jodmai/core/api';
+import type { Replaced, ReplyAddress } from '@jodmai/core/api';
 import { buildReply, escapeHtml, quoteForReply, type ReplyMode } from '@jodmai/core/reply';
 import { impersonationSigns } from '@jodmai/core/sender';
 import type { Addr, ParsedMail } from '@jodmai/core/types';
@@ -9,7 +9,7 @@ import { fault, lockOwner, sendStateOf } from '../ingest/derived.ts';
 import type { Log } from '../log.ts';
 import { judgeMessage } from '../mail/queries.ts';
 import type { MailReader } from '../mail/reader.ts';
-import { DraftError, keepFile, type NewFile, ownAddresses } from './drafts.ts';
+import { DraftError, keepFile, type NewFile, ownAddresses, replaceDraft } from './drafts.ts';
 import { stripBcc } from './mime.ts';
 
 export type ReplyDeps = { db: Db; blobs: BlobStore; reader: MailReader; log: Log };
@@ -129,6 +129,7 @@ export async function replyDraft(
     timeZone?: string;
     /** His words kept apart from what goes under them, as for a line typed in a conversation. */
     apart?: boolean;
+    replaces?: Replaced;
   },
 ): Promise<string> {
   const { db, blobs, reader, log } = deps;
@@ -219,6 +220,7 @@ export async function replyDraft(
       .returning('id')
       .executeTakeFirstOrThrow();
     for (const file of files) await keepFile(trx, blobs, ownerId, id, file);
+    if (request.replaces) await replaceDraft(trx, ownerId, request.replaces, id, new Date());
     return id;
   });
 }

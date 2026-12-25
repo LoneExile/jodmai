@@ -1,4 +1,4 @@
-import type { Draft, DraftListed, DraftMode, QueuedSend } from '@jodmai/core/api';
+import type { Draft, DraftListed, DraftMode, QueuedSend, Replaced } from '@jodmai/core/api';
 import { ApiError, del, get, post, request } from './client.ts';
 
 /** What he writes of a draft. */
@@ -6,7 +6,10 @@ export type Fields = Pick<Draft, 'from' | 'to' | 'cc' | 'bcc' | 'subject' | 'tex
 
 export const fetchDrafts = () => get<DraftListed[]>('/drafts');
 export const fetchDraft = (id: string) => get<Draft>(`/drafts/${id}`);
-export const createDraft = (fields: Partial<Fields> = {}) => post<Draft>('/drafts', fields);
+/** `apart` keeps the signature from his words; `replaces` names a draft this one takes over. */
+export const createDraft = (
+  fields: Partial<Fields> & { apart?: boolean; replaces?: Replaced } = {},
+) => post<Draft>('/drafts', fields);
 
 const at = (method: string, version: number, body?: unknown): RequestInit => ({
   method,

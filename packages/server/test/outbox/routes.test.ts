@@ -567,6 +567,65 @@ async function secondUser(): Promise<string> {
   return id;
 }
 
+describe('a draft that takes another one over', () => {
+  const file = new TextEncoder().encode('the report');
+
+  it('gets its files, and the other goes', async () => {
+    const asked = await deliver(lunch());
+    const all = await reply(asked);
+    await upload(all.id, 'report.txt', file);
+    const before = await jsonOf<Draft>(await get(all.id));
+
+    const one = await browser
+      .post('/api/replies', {
+        messageId: asked,
+        mode: 'sender',
+        apart: true,
+        replaces: { id: before.id, version: before.version },
+      })
+      .then(made);
+    expect(one.files).toEqual(before.files);
+    expect((await get(all.id)).status).toBe(404);
+
+    const other = await fresh({ replaces: { id: one.id, version: one.version } });
+    expect(other.files).toEqual(before.files);
+    expect((await get(one.id)).status).toBe(404);
+    const sent = await browser.request(`/api/drafts/${other.id}/files/${other.files[0]?.id}`, {
+      method: 'DELETE',
+    });
+    expect(sent.status).toBe(200);
+  });
+
+  it('takes nothing from one that was changed since, and is then not made', async () => {
+    const old = await fresh();
+    await upload(old.id, 'report.txt', file);
+    const stale = await browser.post('/api/drafts', {
+      replaces: { id: old.id, version: old.version },
+    });
+    expect(stale.status).toBe(409);
+    expect((await jsonOf<Draft>(await get(old.id))).files).toHaveLength(1);
+    expect(await jsonOf<DraftListed[]>(await browser.request('/api/drafts'))).toHaveLength(1);
+    for (const replaces of [null, { id: 'x', version: 1 }, { id: old.id }]) {
+      expect((await browser.post('/api/drafts', { replaces })).status).toBe(400);
+    }
+  });
+
+  it('keeps the signature apart from his words when asked to', async () => {
+    const me = await server.db.selectFrom('addresses').select('address').executeTakeFirstOrThrow();
+    await browser.request(`/api/addresses/${encodeURIComponent(me.address)}`, {
+      method: 'PATCH',
+      json: { signature: 'Arin' },
+    });
+    const draft = await fresh({ apart: true });
+    expect(draft).toMatchObject({ text: '', quoted: '-- \nArin' });
+    const changed = await jsonOf<Draft>(await put(draft, { text: 'A new topic.' }));
+    expect((await send(changed)).status).toBe(200);
+    await deliverDue();
+    const sent = await parseMail(wire());
+    expect(sent.text.trim()).toBe('A new topic.\n\n-- \nArin');
+  });
+});
+
 describe('health', () => {
   it('says how long a mail has been waiting to be sent', async () => {
     await send(await fresh());

@@ -5,6 +5,7 @@ import type {
   DeskPlace,
   Draft,
   NotifyChoice,
+  Replaced,
   ReplyAddress,
   TalkPlace,
 } from '@jodmai/core/api';
@@ -30,10 +31,11 @@ export const blockPerson = (id: string) => post(`/people/${id}/block`);
 export const fetchReplyAddress = (messageId: string, mode: ReplyMode) =>
   get<ReplyAddress>(`/replies?messageId=${messageId}&mode=${mode}`);
 /** A draft answering a message, his words apart from what goes under them. */
-export const startLine = (messageId: string, mode: ReplyMode) =>
+export const startLine = (messageId: string, mode: ReplyMode, replaces?: Replaced) =>
   post<Draft>('/replies', {
     messageId,
     mode,
     apart: true,
+    replaces,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });

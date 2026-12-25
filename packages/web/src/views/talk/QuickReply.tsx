@@ -3,7 +3,7 @@
  * saves one: his words apart from the signature and quote that go under them. Who it goes to,
  * and from which address, is shown before Send.
  */
-import type { ChatView, DraftFile, ReplyAddress } from '@jodmai/core/api';
+import type { ChatView, Draft, DraftFile, Recipient, Replaced } from '@jodmai/core/api';
 import type { ReplyMode } from '@jodmai/core/reply';
 import { replySubject } from '@jodmai/core/subject';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,8 +15,8 @@ import { refresh } from '../../api/live.ts';
 import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
 import { speaksOfAFile } from '../../components/Composer.tsx';
-import { inWords } from '../../components/Recipients.tsx';
-import { why } from '../../components/why.ts';
+import { allNames, inWords } from '../../components/Recipients.tsx';
+import { notSent, why } from '../../components/why.ts';
 import { openDraft } from '../../drafts/open.ts';
 import type { DraftSaver } from '../../drafts/saver.ts';
 import { localDrafts } from '../../drafts/store.ts';
@@ -28,7 +28,8 @@ export type Picked = { messageId: string; mode: ReplyMode };
 /** Words typed before there is a draft to hold them stay in the browser under this. */
 const kept = (chatId: string) => `jodmai.line.${chatId}`;
 
-type Loaded = { saver: DraftSaver; files: DraftFile[] };
+/** `answers` says what a draft made here was made for; one taken up again does not say. */
+type Loaded = { saver: DraftSaver; files: DraftFile[]; answers?: string };
 
 export function QuickReply({
   chat,
@@ -155,8 +156,9 @@ export function QuickReply({
     if (!held) return;
     if (!held.saver.fields.text.trim() && held.files.length === 0) await forget();
     else await held.saver.flush().finally(() => held.saver.stop());
-    // Whatever lists the drafts by now was asked before this one had the words.
+    // Whatever lists the drafts by now, or names the chat's, was asked before this one had the words.
     await queries.invalidateQueries({ queryKey: ['drafts'] });
+    await queries.invalidateQueries({ queryKey: ['chat', chat.id] });
   };
 
   const last = useRef(leave);
@@ -174,27 +176,54 @@ export function QuickReply({
     };
   }, []);
 
-  /** The draft, made with the first thing he does; for a new topic, one that answers nothing. */
-  const make = (): Promise<Loaded> => {
+  /** What the line would answer as things stand. */
+  const answering = topic.fresh || !target ? 'new' : `${target.messageId} ${target.mode}`;
+  const choice = useRef({ answering, topic, target, address: address.data });
+  choice.current = { answering, topic, target, address: address.data };
+
+  /**
+   * The draft, made with the first thing he does; for a new topic, one that answers nothing. It is
+   * made for what stands chosen when it is done: one chosen otherwise on the way gives way.
+   */
+  const make = (replaces?: Replaced): Promise<Loaded> => {
     if (holding.current) return Promise.resolve(holding.current);
     making.current ??= (async () => {
-      const to = address.data as ReplyAddress;
-      const made =
-        topic.fresh || !target
-          ? await createDraft({
-              from: to.from,
-              to: to.to,
-              cc: to.cc,
-              bcc: to.bcc,
-              subject: topic.subject,
-            })
-          : await startLine(target.messageId, target.mode);
-      const opened = await openDraft(made.id, () => {});
-      if (!opened) throw new Error('gone');
-      const loaded = { saver: opened.saver, files: [] };
-      if (latest.current) loaded.saver.edit({ text: latest.current });
-      take(loaded);
-      return loaded;
+      let old = replaces;
+      for (;;) {
+        const { answering, topic, target, address } = choice.current;
+        let made: Draft;
+        if (topic.fresh || !target) {
+          const to =
+            address ??
+            (await fetchReplyAddress(target?.messageId as string, target?.mode as ReplyMode));
+          const { from, cc, bcc } = to;
+          made = await createDraft({
+            from,
+            to: to.to,
+            cc,
+            bcc,
+            subject: topic.subject,
+            apart: true,
+            replaces: old,
+          });
+        } else {
+          made = await startLine(target.messageId, target.mode, old);
+        }
+        if (choice.current.answering !== answering) {
+          old = { id: made.id, version: made.version };
+          continue;
+        }
+        const opened = await openDraft(made.id, () => {});
+        if (!opened) throw new Error('gone');
+        const loaded = {
+          saver: opened.saver,
+          files: opened.server?.files ?? [],
+          answers: answering,
+        };
+        if (latest.current) loaded.saver.edit({ text: latest.current });
+        take(loaded);
+        return loaded;
+      }
     })().catch((error) => {
       making.current = null;
       throw error;
@@ -213,17 +242,48 @@ export function QuickReply({
     if (text.trim() && address.data) make().catch((error) => setProblem(why(error)));
   };
 
-  // Another mail chosen, or another topic: the draft is made anew around the same words.
+  /**
+   * Answered another way: the draft is made anew around the same words. One that holds files is
+   * made at once, and takes them over.
+   */
+  const reanswer = async () => {
+    const held = holding.current;
+    // One still on its way looks at what is chosen when it gets here.
+    if (!held || held.answers === choice.current.answering) return;
+    // An upload under way is one of its files too.
+    await held.saver.hold();
+    const now = holding.current;
+    if (now?.saver !== held.saver) return;
+    if (now.files.length === 0 || !now.saver.id) {
+      await forget();
+      if (latest.current) localStorage.setItem(kept(chat.id), latest.current);
+      return;
+    }
+    take(null);
+    making.current = null;
+    try {
+      await make({ id: now.saver.id, version: now.saver.version });
+      now.saver.stop();
+      await localDrafts.delete(now.saver.key);
+    } catch (error) {
+      take(now);
+      now.saver.edit({});
+      setTopic({ fresh: false, subject: '' });
+      setProblem(`The reply stays as it was, so that its files are kept. ${why(error)}`);
+    }
+  };
+
+  // Another mail chosen, or another topic.
   const chosen = `${picked?.messageId} ${picked?.mode} ${topic.fresh}`;
-  const was = useRef(chosen);
+  const applied = useRef(chosen);
+  const switching = useRef(Promise.resolve());
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when he chooses otherwise
   useEffect(() => {
-    if (was.current === chosen) return;
-    was.current = chosen;
-    void forget().then(() => {
-      if (latest.current) localStorage.setItem(kept(chat.id), latest.current);
-    });
-  }, [chosen]);
+    // While a send goes out, what was shown when Send was pressed is what goes.
+    if (applied.current === chosen || busy) return;
+    applied.current = chosen;
+    switching.current = reanswer().catch((error) => setProblem(why(error)));
+  }, [chosen, busy]);
 
   const fields = saver?.fields;
   const to = fields ?? address.data;
@@ -232,12 +292,14 @@ export function QuickReply({
   const known = new Set(
     chat.members.flatMap((m) => (m.known && m.address ? [m.address.toLowerCase()] : [])),
   );
-  const recipients = everyone.map((one) =>
+  const recipients: Recipient[] = everyone.map((one) =>
     known.has(one.address.toLowerCase()) ? { ...one, known: true as const } : one,
   );
+  const blind = new Set(to?.bcc.map((one) => one.address));
   const files = draft?.files ?? [];
   const empty = !words.trim() && files.length === 0;
   const locked = saver?.state === 'locked' || saver?.state === 'gone';
+  const conflict = saver?.state === 'conflict';
 
   const send = async (despite = false) => {
     if (busy || empty || everyone.length === 0) return;
@@ -249,11 +311,16 @@ export function QuickReply({
     setAskFile(false);
     setProblem('');
     setBusy(true);
+    // Whether the request to send was made: only then can it have gone.
+    let asked = false;
     try {
+      // A choice just made is the one that goes.
+      await switching.current;
       const loaded = await make();
       // What the line shows is what goes.
       loaded.saver.edit({ text: latest.current, ...(topic.fresh && { subject: topic.subject }) });
       const { id, version } = await loaded.saver.flush();
+      asked = true;
       const queued = await sendDraft(id, version);
       loaded.saver.stop();
       await localDrafts.delete(id);
@@ -270,7 +337,7 @@ export function QuickReply({
       });
       refresh(queries);
     } catch (error) {
-      setProblem(`Not sent. ${why(error)}`);
+      setProblem(notSent(error, asked));
     } finally {
       setBusy(false);
     }
@@ -357,11 +424,22 @@ export function QuickReply({
   return (
     <div className="border-t border-line px-3 pt-2 pb-3 md:px-5" data-composer>
       <div className="flex flex-wrap items-center gap-2 pb-2">
-        {recipients.length > 0 && (
-          <p className={`${chip} max-w-full`}>
-            <span className="text-text-muted">To:</span>
-            <span className="min-w-0 font-semibold break-all">{inWords(recipients)}</span>
-          </p>
+        {(
+          [
+            ['To', recipients.filter((one) => !blind.has(one.address))],
+            ['Bcc', recipients.filter((one) => blind.has(one.address))],
+          ] as const
+        ).map(
+          ([label, list]) =>
+            list.length > 0 && (
+              // Everyone it goes to, however many: nothing is sent to somebody not shown.
+              <p key={label} className={`${chip} max-w-full rounded-2xl py-1`}>
+                <span className="text-text-muted">{label}:</span>
+                <span className="max-h-20 min-w-0 overflow-y-auto font-semibold wrap-anywhere">
+                  {allNames(list)}
+                </span>
+              </p>
+            ),
         )}
         {to && (
           <p className={`${chip} max-w-full`}>
@@ -476,6 +554,14 @@ export function QuickReply({
           This draft has been sent or changed elsewhere.
         </p>
       )}
+      {conflict && (
+        <p className="flex flex-wrap items-center gap-x-3 pb-2 text-small text-text-muted">
+          This draft was changed on another device.
+          <Button variant="link" onClick={() => void widen()}>
+            Continue in the editor
+          </Button>
+        </p>
+      )}
       <div className="flex items-end gap-1 rounded-lg border border-line-strong bg-bg px-1 py-1 focus-within:outline-2 focus-within:outline-accent">
         {(
           [
@@ -540,7 +626,7 @@ export function QuickReply({
         </button>
         <Button
           aria-label="Send"
-          disabled={empty || busy || locked || !to}
+          disabled={empty || busy || locked || conflict || !to}
           onClick={() => void send()}
           className="shrink-0 max-md:size-11 max-md:px-0"
         >

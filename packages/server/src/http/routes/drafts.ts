@@ -1,4 +1,5 @@
 /** Drafts, their files, and Send. */
+import type { Replaced } from '@jodmai/core/api';
 import type { Addr } from '@jodmai/core/types';
 import { type Context, Hono } from 'hono';
 import type { Deps } from '../../deps.ts';
@@ -65,6 +66,15 @@ function written(body: Record<string, unknown>): Written | null {
   };
 }
 
+/** The draft a body says it takes the place of; null when what it says is not that. */
+export function replaced(value: unknown): Replaced | null | undefined {
+  if (value === undefined) return undefined;
+  const { id, version } = (value ?? {}) as Record<string, unknown>;
+  return typeof id === 'string' && isId(id) && Number.isSafeInteger(version)
+    ? { id, version: version as number }
+    : null;
+}
+
 /** `If-Match: "3"`, the version the change was made on. */
 export function version(c: Context): number | null {
   const found = /^(?:W\/)?"?(\d{1,9})"?$/.exec(c.req.header('if-match') ?? '');
@@ -101,10 +111,16 @@ export function draftRoutes({ db, blobs, reader, clock, send }: Deps): Hono<Env>
   routes.get('/drafts', async (c) => c.json(await listDrafts(db, c.var.user.id)));
 
   routes.post('/drafts', async (c) => {
-    const fields = written(await jsonBody(c));
-    if (!fields) return c.json({ error: 'not a draft' }, 400);
+    const body = await jsonBody(c);
+    const fields = written(body);
+    const replaces = replaced(body.replaces);
+    if (!fields || replaces === null) return c.json({ error: 'not a draft' }, 400);
     try {
-      const id = await createDraft(db, c.var.user.id, fields);
+      const id = await createDraft(db, c.var.user.id, fields, {
+        apart: body.apart === true,
+        ...(replaces && { replaces }),
+        now: clock(),
+      });
       return c.json(await readDraft(db, c.var.user.id, id), 201);
     } catch (error) {
       return refused(c, error);

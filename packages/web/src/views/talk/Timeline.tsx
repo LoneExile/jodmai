@@ -114,7 +114,11 @@ export function Timeline({
                 </h3>
               )}
               {message.letter ? (
-                <LetterCard message={message} onRead={() => actions.letter(message.id)} />
+                <LetterCard
+                  message={message}
+                  group={group}
+                  onRead={() => actions.letter(message.id)}
+                />
               ) : (
                 <Bubble message={message} group={group} actions={actions} />
               )}

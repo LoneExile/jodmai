@@ -334,10 +334,13 @@ async function asides(
   ids: string[],
   owner: Acquaintances,
 ) {
+  // Only what that conversation would show: not one that was junked or binned.
+  const { away } = await folders(db, ownerId);
   const { rows } = await sql<{ parent_id: string; chat_id: string; direction: 'in' | 'out' }>`
     select distinct on (m.parent_id) m.parent_id, m.chat_id, m.direction from messages m
       join chats c on c.id = m.chat_id and c.kind = 'direct'
       where m.owner_id = ${ownerId} and m.parent_id = any(${ids}::uuid[]) and m.chat_id <> ${chatId}
+        and not ${away}
       order by m.parent_id, m.received_at desc
   `.execute(db);
   const members = await membersOf(

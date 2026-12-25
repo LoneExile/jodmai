@@ -74,6 +74,22 @@ function Row({ chat, open, onOpen }: { chat: ChatListed; open: boolean; onOpen()
   );
 }
 
+/** The next page of a tab's conversations, while there is one. */
+export function More({ list }: { list: ReturnType<typeof useChats> }) {
+  if (!list.hasNextPage) return null;
+  return (
+    <div className="flex justify-center py-2">
+      <Button
+        variant="link"
+        disabled={list.isFetchingNextPage}
+        onClick={() => list.fetchNextPage()}
+      >
+        Show more
+      </Button>
+    </div>
+  );
+}
+
 export function ChatList({
   lane,
   open,
@@ -97,17 +113,7 @@ export function ChatList({
           </li>
         ))}
       </ul>
-      {list.hasNextPage && (
-        <div className="flex justify-center py-2">
-          <Button
-            variant="link"
-            disabled={list.isFetchingNextPage}
-            onClick={() => list.fetchNextPage()}
-          >
-            Show more
-          </Button>
-        </div>
-      )}
+      <More list={list} />
     </div>
   );
 }

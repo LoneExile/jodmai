@@ -3,7 +3,7 @@
  * write over each other, and nothing changes while a send of the draft stands.
  */
 import { addressKey, untagged } from '@jodmai/core/address';
-import type { Draft, DraftListed } from '@jodmai/core/api';
+import type { Draft, DraftListed, Replaced } from '@jodmai/core/api';
 import { htmlToText } from '@jodmai/core/html-text';
 import type { Addr } from '@jodmai/core/types';
 import { sql } from 'kysely';
@@ -115,25 +115,45 @@ const touched = (trx: Db, id: string, now: Date, more: Record<string, unknown> =
     .returning('version')
     .executeTakeFirstOrThrow();
 
-export async function createDraft(db: Db, ownerId: string, written: Written): Promise<string> {
+export async function createDraft(
+  db: Db,
+  ownerId: string,
+  written: Written,
+  {
+    apart = false,
+    replaces,
+    now = new Date(),
+  }: {
+    /** The signature is kept apart from his words, as for a line typed in a conversation. */
+    apart?: boolean;
+    replaces?: Replaced;
+    now?: Date;
+  } = {},
+): Promise<string> {
   const addresses = await ownAddresses(db, ownerId);
   const from = written.from ?? addresses.fallback;
   if (!from) throw new DraftError('no_sender');
   const signature = addresses.signature(from);
-  const { id } = await db
-    .insertInto('drafts')
-    .values({
-      owner_id: ownerId,
-      reply_to: null,
-      from_address: from,
-      body_html: null,
-      in_reply_to: null,
-      body_text: signature ? `\n\n-- \n${signature}` : '',
-      ...columns(written),
-    })
-    .returning('id')
-    .executeTakeFirstOrThrow();
-  return id;
+  const signed = signature ? `-- \n${signature}` : '';
+  return db.transaction().execute(async (trx) => {
+    await lockOwner(trx, ownerId);
+    const { id } = await trx
+      .insertInto('drafts')
+      .values({
+        owner_id: ownerId,
+        reply_to: null,
+        from_address: from,
+        body_html: null,
+        in_reply_to: null,
+        body_text: signed && !apart ? `\n\n${signed}` : '',
+        quoted_text: signed && apart ? signed : null,
+        ...columns(written),
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    if (replaces) await replaceDraft(trx, ownerId, replaces, id, now);
+    return id;
+  });
 }
 
 export async function updateDraft(
@@ -150,6 +170,29 @@ export async function updateDraft(
   });
 }
 
+/** Under the owner's hold: gives up an open draft, and with it a failed send of it. */
+async function drop(trx: Db, ownerId: string, id: string, now: Date): Promise<void> {
+  const failed = await trx
+    .selectFrom('outbox')
+    .selectAll()
+    .where('owner_id', '=', ownerId)
+    .where('draft_id', '=', id)
+    .where('state', '=', 'failed')
+    .execute();
+  for (const send of failed) await takeBack(trx, send, 'discard', now);
+  const files = await trx
+    .selectFrom('draft_files')
+    .select('blob')
+    .where('draft_id', '=', id)
+    .execute();
+  await trx.deleteFrom('drafts').where('id', '=', id).execute();
+  await unused(
+    trx,
+    files.map((file) => file.blob),
+    now,
+  );
+}
+
 export async function deleteDraft(
   db: Db,
   ownerId: string,
@@ -159,27 +202,28 @@ export async function deleteDraft(
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
     await open(trx, ownerId, id, version);
-    // A failed send of it is given up with it.
-    const failed = await trx
-      .selectFrom('outbox')
-      .selectAll()
-      .where('owner_id', '=', ownerId)
-      .where('draft_id', '=', id)
-      .where('state', '=', 'failed')
-      .execute();
-    for (const send of failed) await takeBack(trx, send, 'discard', now);
-    const files = await trx
-      .selectFrom('draft_files')
-      .select('blob')
-      .where('draft_id', '=', id)
-      .execute();
-    await trx.deleteFrom('drafts').where('id', '=', id).execute();
-    await unused(
-      trx,
-      files.map((file) => file.blob),
-      now,
-    );
+    await drop(trx, ownerId, id, now);
   });
+}
+
+/**
+ * Under the caller's hold of the owner: a draft gives way to another, which takes over what was
+ * attached to it, as when a line is answered another way.
+ */
+export async function replaceDraft(
+  trx: Db,
+  ownerId: string,
+  old: Replaced,
+  by: string,
+  now: Date,
+): Promise<void> {
+  await open(trx, ownerId, old.id, old.version);
+  await trx
+    .updateTable('draft_files')
+    .set({ draft_id: by })
+    .where('draft_id', '=', old.id)
+    .execute();
+  await drop(trx, ownerId, old.id, now);
 }
 
 export type NewFile = {

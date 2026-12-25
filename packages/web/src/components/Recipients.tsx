@@ -42,11 +42,20 @@ export function readAddresses(input: string): { found: Addr[]; rest: string } {
 export const called = (one: Recipient) =>
   one.known && one.name && !one.name.normalize('NFKC').includes('@') ? one.name : one.address;
 
-/** Who a mail is for, in a few words. Strangers come first, so that it is not they who are "others". */
+/** Strangers come first, so that it is not they who are out of sight. */
+const named = (list: Recipient[]) =>
+  [...list.filter((one) => !one.known), ...list.filter((one) => one.known)].map(called);
+
+/** Everyone a mail is for. */
+export function allNames(list: Recipient[]): string {
+  const names = named(list);
+  const last = names.pop() ?? '';
+  return names.length > 0 ? `${names.join(', ')} and ${last}` : last;
+}
+
+/** Who a mail is for, in a few words. */
 export function inWords(list: Recipient[]): string {
-  const names = [...list.filter((one) => !one.known), ...list.filter((one) => one.known)].map(
-    called,
-  );
+  const names = named(list);
   return names.length > 2 ? `${names[0]} and ${names.length - 1} others` : names.join(' and ');
 }
 
