@@ -94,6 +94,8 @@ describe('cloudflare outbound', () => {
     [400, 10202],
     [400, 10205],
     [401, 10101],
+    // As a token held to other addresses is answered.
+    [403, 9109],
     [403, 10102],
     [403, 10203],
     [403, 10204],

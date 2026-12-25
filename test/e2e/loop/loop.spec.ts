@@ -61,6 +61,16 @@ test.beforeAll(async ({ browser }) => {
   expect(added.status()).toBe(201);
 });
 test.afterAll(() => page.close());
+// Whatever failed: a send of the app's own that the filter stopped is the reason to give.
+// biome-ignore lint/correctness/noEmptyPattern: Playwright reads the fixtures from the pattern.
+test.afterEach(async ({}, info) => {
+  if (info.status === info.expectedStatus) return;
+  const drafts = (await (await page.request.get('/api/drafts')).json()) as { id: string }[];
+  for (const { id } of drafts) {
+    const { send: stands } = await (await page.request.get(`/api/drafts/${id}`)).json();
+    if (stands?.code === ADDRESS_FILTER) throw new Error(blamed(stands.code));
+  }
+});
 
 const conversations = (subject: string) =>
   page
@@ -114,8 +124,15 @@ async function files(id: string): Promise<Map<string, string>> {
   return found;
 }
 
+/** A sending token may be held to one address at the provider: say so, it is not Jodmai's. */
+const ADDRESS_FILTER = '9109';
+const blamed = (code: string) =>
+  code === ADDRESS_FILTER
+    ? 'not a fault of Jodmai: Cloudflare refuses the sending token from this address (9109). Compare the public IPv4 address of this machine with the client IP filter of the token.'
+    : code;
+
 const taken = (result: Awaited<ReturnType<typeof send>>['result']) => {
-  expect(result.kind === 'refused' ? result.code : result.kind).toBe('accepted');
+  expect(result.kind === 'refused' ? blamed(result.code) : result.kind).toBe('accepted');
   return result.kind === 'accepted' ? result.providerMessageId : '';
 };
 

@@ -23,6 +23,7 @@ const REFUSALS: Record<string, string> = {
   '400 10205': 'a recipient, or the sender, is on the suppression list',
   '401 10101': 'Cloudflare refused the sending token',
   '401 10103': 'the sending token is of the wrong kind',
+  '403 9109': 'Cloudflare does not take the sending token from here, or for this account',
   '403 10102': 'the sending token may not send',
   '403 10105': 'this account may not use Email Sending',
   '403 10203': 'sending is switched off for this domain or account',
