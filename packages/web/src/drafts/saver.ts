@@ -16,6 +16,8 @@ export type LocalDraft = {
   fields: Fields;
   /** Holds words the server has not. */
   changed: boolean;
+  /** Words sent to the server whose answer had not come when this was kept. */
+  sent?: Fields[];
 };
 
 export type Remote = {
@@ -49,7 +51,7 @@ const line = (list: Fields['to']) =>
   JSON.stringify(list.map((one) => [one.address, one.name ?? '']));
 
 /** Whether the server holds these words. Of formatted ones it writes the plain ones itself. */
-const holds = (server: Fields, words: Fields) =>
+export const holds = (server: Fields, words: Fields) =>
   server.subject === words.subject &&
   server.html === words.html &&
   (words.html !== null || server.text === words.text) &&
@@ -94,7 +96,7 @@ export class DraftSaver {
     this.remote = remote;
     this.store = store;
     this.options = options;
-    if (record.id !== null && !record.changed) this.ours = [record.fields];
+    if (record.id !== null) this.ours = record.changed ? [...(record.sent ?? [])] : [record.fields];
     if (record.changed) {
       this.state = 'unsaved';
       this.schedule(0);
@@ -198,9 +200,14 @@ export class DraftSaver {
       await this.store.delete(old);
       this.options.onKey?.(made.id);
     } else {
+      const { id } = this.record;
       this.ours.push(fields);
-      const { version } = await this.remote.update(this.record.id, this.record.version, fields);
-      this.record = { ...this.record, version };
+      // Kept before it goes: after a reload a lost answer is still known for one.
+      this.record = { ...this.record, sent: this.ours };
+      await this.store.put(this.record);
+      const { version } = await this.remote.update(id, this.record.version, fields);
+      const { sent: _, ...rest } = this.record;
+      this.record = { ...rest, version };
       this.ours = [fields];
     }
   }

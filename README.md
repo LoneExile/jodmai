@@ -167,7 +167,8 @@ does the same at any time.
 
 A mail that was waiting to be sent when the backup was taken, and went after it, is not sent again:
 it shows as one that may or may not have gone. Mail you wrote and sent after the backup is not in
-Sent after a restore.
+Sent after a restore, and one that was still a draft then is a draft again: look whether it went
+before you send it.
 
 ## Update
 

@@ -323,3 +323,25 @@ test('looking at a reply does not rewrite it, and unused it goes', async ({ page
   await expect(composer(page)).toHaveCount(0);
   await expect.poll(async () => (await page.request.get(`/api/drafts/${id}`)).status()).toBe(404);
 });
+
+test('after a reload, a lost answer is still not another device', async ({ page }) => {
+  await open(page);
+  const panel = await write(page, 'bo@example.net', 'Lost then gone', 'One.');
+  await expect(panel.getByRole('status')).toContainText('Draft saved');
+  let taken = false;
+  await page.route('**/api/drafts/*', async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    if (!taken) await route.fetch();
+    taken = true;
+    await route.abort();
+  });
+  await panel.getByRole('textbox', { name: 'Message' }).fill('One. Two.');
+  await expect(panel.getByRole('status')).toContainText('Offline');
+  await panel.getByRole('textbox', { name: 'Message' }).fill('One. Two. Three.');
+  await page.reload();
+  await page.unroute('**/api/drafts/*');
+  const again = composer(page);
+  await expect(again.getByRole('status')).toContainText('Draft saved', { timeout: 15_000 });
+  await expect(again).not.toContainText('changed on another device');
+  await expect(again.getByRole('textbox', { name: 'Message' })).toHaveValue('One. Two. Three.');
+});

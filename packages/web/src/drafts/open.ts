@@ -2,7 +2,7 @@
 import type { Draft, DraftListed } from '@jodmai/core/api';
 import { ApiError } from '../api/client.ts';
 import { createDraft, type Fields, fetchDraft, fetchDrafts, updateDraft } from '../api/drafts.ts';
-import { DraftSaver, type LocalDraft, type Remote } from './saver.ts';
+import { DraftSaver, holds, type LocalDraft, type Remote } from './saver.ts';
 import { localDrafts } from './store.ts';
 
 const EMPTY: Fields = { from: '', to: [], cc: [], bcc: [], subject: '', text: '', html: null };
@@ -25,6 +25,9 @@ function written({ from, text, html, ...rest }: Partial<Fields>): Partial<Fields
   const plain = !html;
   return { ...rest, html, ...(from && { from }), ...(plain && { text }) };
 }
+
+/** A new draft on the server holding these words. */
+export const createFrom = (fields: Fields) => createDraft(written(fields));
 
 const remote: Remote = {
   create: (fields) => createDraft(written(fields)),
@@ -74,7 +77,14 @@ export async function openDraft(key: string, onKey: (key: string) => void): Prom
     };
   } else if (local) record = local;
   else return null;
-  const conflict = local?.changed && server && server.version !== local.version ? server : null;
+  let conflict: Draft | null = null;
+  if (local?.changed && server && server.version !== local.version) {
+    const there = server;
+    // Ahead by words this browser sent, the server has nothing from anywhere else.
+    if ([local.fields, ...(local.sent ?? [])].some((words) => holds(there, words))) {
+      record = { ...record, version: there.version };
+    } else conflict = there;
+  }
   const saver = new DraftSaver(
     conflict ? { ...record, changed: false } : record,
     remote,

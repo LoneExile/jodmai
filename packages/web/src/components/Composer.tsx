@@ -28,7 +28,6 @@ import {
 import { ApiError, get } from '../api/client.ts';
 import {
   actOnSend,
-  createDraft,
   deleteDraft,
   type Fields,
   fetchDraft,
@@ -36,7 +35,7 @@ import {
   sendDraft,
   uploadFile,
 } from '../api/drafts.ts';
-import { isBlank, type Opened, openDraft } from '../drafts/open.ts';
+import { createFrom, isBlank, type Opened, openDraft } from '../drafts/open.ts';
 import { localDrafts } from '../drafts/store.ts';
 import { fileSize, hasThai } from '../views/desk/format.ts';
 import { Alert } from './Alert.tsx';
@@ -296,7 +295,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
   /** The words of a draft that is gone elsewhere, kept as a new one. */
   const keepAsNew = async () => {
     try {
-      const made = await createDraft(saver.fields);
+      const made = await createFrom(saver.fields);
       saver.stop();
       await localDrafts.delete(saver.key);
       onClose();
