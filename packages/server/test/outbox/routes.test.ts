@@ -44,7 +44,7 @@ async function deliver(raw: string, to = 'arin@example.org') {
   return (await indexDelivery(server.deps, deliveryId)).messageId as string;
 }
 
-const lunch = (more = '') =>
+const lunch = () =>
   [
     'From: Ann <ann@example.com>',
     'To: arin@example.org, bo@example.net',
@@ -53,10 +53,10 @@ const lunch = (more = '') =>
     'Message-ID: <lunch-1@example.com>',
     'References: <start@example.com>',
     'Date: Mon, 30 Nov 2026 10:00:00 +0000',
-    more,
-  ]
-    .filter(Boolean)
-    .join('\r\n') + '\r\n\r\nAre you free?\r\n';
+    '',
+    'Are you free?',
+    '',
+  ].join('\r\n');
 
 const PIXEL =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
