@@ -5,12 +5,14 @@ import { personName } from '../desk/Sender.tsx';
 /** For a line of several: the first name of somebody known, else the address. */
 export const shortName = (person: Person) =>
   person.known && person.name
-    ? (person.name.trim().split(/\s+/)[0] as string)
+    ? (person.name.trim().split(/[\s,]+/)[0] as string)
     : (person.address ?? personName(person));
 
 export function chatTitle(
   chat: Pick<ChatListed, 'kind' | 'members' | 'list'>,
   short = false,
+  /** What stands before the last of several. */
+  last = ', ',
 ): string {
   if (chat.kind === 'self') return 'Notes to self';
   if (chat.kind === 'list') return chat.list ?? 'A list';
@@ -21,5 +23,7 @@ export function chatTitle(
   if (!second) return personName(first);
   const names = chat.members.map(short ? shortName : personName);
   const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} others`] : names;
-  return chat.kind === 'blind' ? `Blind copy: ${shown.join(', ')}` : shown.join(', ');
+  const end = shown.pop() as string;
+  const joined = `${shown.join(', ')}${last}${end}`;
+  return chat.kind === 'blind' ? `Blind copy: ${joined}` : joined;
 }

@@ -29,7 +29,7 @@ import { openDraft } from '../../drafts/open.ts';
 import type { DraftSaver } from '../../drafts/saver.ts';
 import { localDrafts } from '../../drafts/store.ts';
 import { hasThai } from '../desk/format.ts';
-import { chatTitle } from './naming.ts';
+import { chatTitle, shortName } from './naming.ts';
 
 export type Picked = { messageId: string; mode: ReplyMode };
 
@@ -452,6 +452,8 @@ export function QuickReply({
     );
   }
   if (!target) return null;
+  // One person is written to by their first name.
+  const only = chat.kind === 'direct' && chat.members.length === 1 ? chat.members[0] : undefined;
 
   const saved = saver?.state === 'saved' && saver.saves > 0;
   const chip =
@@ -643,7 +645,7 @@ export function QuickReply({
           lang={hasThai(words) ? 'th' : undefined}
           value={words}
           rows={Math.min(6, words.split('\n').length)}
-          placeholder={`Write to ${chatTitle(chat, true).replace(/, ([^,]*)$/, ' and $1')}…`}
+          placeholder={`Write to ${only ? shortName(only) : chatTitle(chat, true, ' and ')}…`}
           disabled={opening || busy}
           onChange={(event) => type(event.target.value)}
           onKeyDown={pressed}
