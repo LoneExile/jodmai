@@ -185,6 +185,32 @@ describe('what reaches the phone', () => {
     ).toEqual(['never', 'always']);
   });
 
+  it('what he chose for the conversation, where he chose nothing for the sender', async () => {
+    await wroteTo('bo@example.com');
+    const news = () =>
+      arrive(mail('news@example.net', 'Issue', ['List-Unsubscribe: <mailto:x@example.net>']));
+    const friend = () => arrive(mail('bo@example.com', 'Lunch'));
+    await news();
+    await friend();
+    await notify();
+    const choose = async (path: string, notify: string | null) => {
+      const answer = await browser.request(path, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ notify }),
+      });
+      expect(answer.status).toBe(204);
+    };
+    const chats = await server.db.selectFrom('chats').select(['id', 'kind']).execute();
+    const of = (kind: string) => `/api/chats/${chats.find((one) => one.kind === kind)?.id}`;
+    await choose(of('update'), 'always');
+    await choose(of('direct'), 'never');
+    expect(await rings(news)).toHaveLength(1);
+    expect(await rings(friend)).toEqual([]);
+    await choose(`/api/people/${await personOf('bo@example.com')}`, 'always');
+    expect(await rings(friend)).toHaveLength(1);
+  });
+
   it('not history, his own copy, a blocked sender or mail days late', async () => {
     expect(await rings(() => imported(mail('cy@example.net', 'Old'), 'Inbox'))).toEqual([]);
     expect(await rings(() => wroteTo('bo@example.com'))).toEqual([]);

@@ -12,8 +12,8 @@ const MOST = 500;
 
 function target(value: unknown): Target | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { messageIds, threadId, folder, lane, ...rest } = value as Record<string, unknown>;
-  const given = [messageIds, threadId, lane].filter((part) => part !== undefined);
+  const { messageIds, threadId, folder, chatId, lane, ...rest } = value as Record<string, unknown>;
+  const given = [messageIds, threadId, chatId, lane].filter((part) => part !== undefined);
   if (given.length !== 1 || Object.keys(rest).length > 0) return null;
   if (threadId !== undefined) {
     const seen = FOLDERS.find((known) => known === folder);
@@ -22,6 +22,9 @@ function target(value: unknown): Target | null {
       : null;
   }
   if (folder !== undefined) return null;
+  if (chatId !== undefined) {
+    return typeof chatId === 'string' && isId(chatId) ? { chatId } : null;
+  }
   if (lane !== undefined) return lane === 'updates' ? { lane } : null;
   const ids = messageIds as unknown[];
   const sound =

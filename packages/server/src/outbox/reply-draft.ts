@@ -1,4 +1,5 @@
 /** The draft a reply or a forward starts as, made from the message itself. */
+import type { ReplyAddress } from '@jodmai/core/api';
 import { buildReply, escapeHtml, quoteForReply, type ReplyMode } from '@jodmai/core/reply';
 import { impersonationSigns } from '@jodmai/core/sender';
 import type { Addr, ParsedMail } from '@jodmai/core/types';
@@ -32,11 +33,12 @@ function header(mail: ParsedMail, subject: string, at: string): string[] {
   ];
 }
 
-export async function replyDraft(
+/** Whom an answer to a message goes to, and from which address: one logic for both layouts. */
+async function addressed(
   { db, blobs, reader, log }: ReplyDeps,
   ownerId: string,
-  request: { messageId: string; mode: ReplyMode; timeZone?: string },
-): Promise<string> {
+  request: { messageId: string; mode: ReplyMode },
+) {
   const message = await db
     .selectFrom('messages')
     .select([
@@ -98,6 +100,37 @@ export async function replyDraft(
     fallbackFrom: addresses.fallback,
     mode: request.mode,
   });
+  return { message, raw, mail, whole, addresses, reply, forward };
+}
+
+/** What the answer would be addressed with, shown before a word of it is written. */
+export async function replyAddress(
+  deps: ReplyDeps,
+  ownerId: string,
+  request: { messageId: string; mode: ReplyMode },
+): Promise<ReplyAddress> {
+  const { reply } = await addressed(deps, ownerId, request);
+  return {
+    messageId: request.messageId,
+    from: reply.from,
+    to: reply.to.map(honest),
+    cc: reply.cc.map(honest),
+    bcc: reply.bcc.map(honest),
+    subject: reply.subject,
+  };
+}
+
+export async function replyDraft(
+  deps: ReplyDeps,
+  ownerId: string,
+  request: { messageId: string; mode: ReplyMode; timeZone?: string },
+): Promise<string> {
+  const { db, blobs, reader, log } = deps;
+  const { message, raw, mail, whole, addresses, reply, forward } = await addressed(
+    deps,
+    ownerId,
+    request,
+  );
 
   const signature = addresses.signature(reply.from);
   const signed = signature ? `-- \n${signature}` : '';

@@ -4,10 +4,12 @@
  */
 import { randomUUID } from 'node:crypto';
 import { addressKey } from '@jodmai/core/address';
+import type { NotifyChoice } from '@jodmai/core/api';
 import { sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import { assignThread } from '../ingest/chats.ts';
-import { lockOwner } from '../ingest/derived.ts';
+import { change, lockOwner, ownerAddresses } from '../ingest/derived.ts';
+import { labelId } from '../ingest/records.ts';
 
 /** Every thread a mail of these addresses is in is placed again. */
 async function place(trx: Db, ownerId: string, keys: string[]): Promise<void> {
@@ -149,4 +151,102 @@ export async function splitAddress(
     .execute();
   await place(trx, ownerId, held);
   return id;
+}
+
+/** The latest mail of each conversation, or of each thread, that these belong to is told of. */
+async function told(trx: Db, ownerId: string, keys: string[]): Promise<void> {
+  const { rows } = await sql<{ id: string }>`
+    select distinct on (coalesce(m.chat_id, m.thread_id)) m.id from messages m
+      where m.owner_id = ${ownerId} and m.from_key = any(${keys}::text[])
+      order by coalesce(m.chat_id, m.thread_id), m.received_at desc
+  `.execute(trx);
+  for (const { id } of rows) await change(trx, ownerId, id);
+}
+
+/** The owner says he knows them. False when they are not his. */
+export async function acceptPerson(trx: Db, ownerId: string, personId: string): Promise<boolean> {
+  await lockOwner(trx, ownerId);
+  if (!(await personOf(trx, ownerId, personId))) return false;
+  await trx.updateTable('people').set({ accepted: true }).where('id', '=', personId).execute();
+  const keys = await addressesOf(trx, personId);
+  // Mail that claims to be them and fails the check no longer stands with theirs.
+  await place(trx, ownerId, keys);
+  await told(trx, ownerId, keys);
+  return true;
+}
+
+/**
+ * Their mail is kept, in junk, and rings no phone. False when they are not the owner's, or
+ * are the owner.
+ */
+export async function blockPerson(trx: Db, ownerId: string, personId: string): Promise<boolean> {
+  await lockOwner(trx, ownerId);
+  if (!(await personOf(trx, ownerId, personId))) return false;
+  const keys = await addressesOf(trx, personId);
+  const mine = await ownerAddresses(trx, ownerId);
+  if (keys.some(mine)) return false;
+  await trx.updateTable('people').set({ blocked: true }).where('id', '=', personId).execute();
+  const junk = await labelId(trx, ownerId, { system: 'junk' });
+  await sql`
+    insert into message_labels (message_id, label_id, owner_id)
+      select m.id, ${junk}, m.owner_id from messages m
+        where m.owner_id = ${ownerId} and m.direction = 'in' and m.from_key = any(${keys}::text[])
+    on conflict do nothing
+  `.execute(trx);
+  await told(trx, ownerId, keys);
+  return true;
+}
+
+/**
+ * Where the owner moves a conversation and whether it rings. A sender is moved as a person,
+ * wherever they write from; a list or a group as itself. False when it is not his.
+ */
+export async function chooseForChat(
+  trx: Db,
+  ownerId: string,
+  chatId: string,
+  { lane, notify }: { lane?: 'people' | 'updates'; notify?: NotifyChoice | null },
+): Promise<boolean> {
+  await lockOwner(trx, ownerId);
+  const chat = await trx
+    .selectFrom('chats')
+    .select(['key', 'kind'])
+    .where('id', '=', chatId)
+    .where('owner_id', '=', ownerId)
+    .executeTakeFirst();
+  if (!chat) return false;
+  const category: 'person' | 'update' | undefined =
+    lane && (lane === 'people' ? 'person' : 'update');
+  const aSender = chat.kind === 'direct' || chat.kind === 'update';
+  if (category && aSender) {
+    await trx
+      .updateTable('people')
+      .set({ category_override: category })
+      .where(
+        'id',
+        'in',
+        trx.selectFrom('chat_members').select('person_id').where('chat_id', '=', chatId),
+      )
+      .execute();
+  }
+  const prefs = {
+    ...(category && { category: aSender ? null : category }),
+    ...(notify !== undefined && { notify }),
+  };
+  if (Object.keys(prefs).length > 0) {
+    await trx
+      .insertInto('chat_prefs')
+      .values({ owner_id: ownerId, key: chat.key, ...prefs })
+      .onConflict((conflict) => conflict.columns(['owner_id', 'key']).doUpdateSet(prefs))
+      .execute();
+  }
+  const latest = await trx
+    .selectFrom('messages')
+    .select('id')
+    .where('chat_id', '=', chatId)
+    .orderBy('received_at', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  if (latest) await change(trx, ownerId, latest.id);
+  return true;
 }

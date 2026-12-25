@@ -1,4 +1,5 @@
 /** What the server answers when the page reads mail. */
+import type { ChatKind, Lane } from './chat.ts';
 import type { OutboxState } from './outbox-state.ts';
 import type { ReplyMode } from './reply.ts';
 import type { Addr, Verdict } from './types.ts';
@@ -55,7 +56,10 @@ export const ACTIONS = [
 export type Action = (typeof ACTIONS)[number];
 /** A conversation is named with the folder it is seen in: only what is on screen there is meant. */
 export type Target =
-  { messageIds: string[] } | { threadId: string; folder: Folder } | { lane: 'updates' };
+  | { messageIds: string[] }
+  | { threadId: string; folder: Folder }
+  | { chatId: string }
+  | { lane: 'updates' };
 export type ActionRequest = {
   target: Target;
   action: Action;
@@ -245,3 +249,89 @@ export type MessageView = Omit<Summary, 'attachments'> & {
 };
 
 export type Settings = { layout: 'desk' | 'talk'; theme: 'system' | 'light' | 'dark' };
+
+/** Somebody a conversation is with, and what was chosen about them. */
+export type ChatMember = Person & {
+  /** Null of an address that is only claimed. */
+  personId: string | null;
+  notify: NotifyChoice | null;
+};
+
+/** A conversation of Talk in its tab's list. */
+export type ChatListed = {
+  id: string;
+  kind: ChatKind;
+  lane: Lane;
+  /** Whom it is with; a list has nobody in particular. */
+  members: ChatMember[];
+  /** The list's id, of a list. */
+  list?: string;
+  /** Of the latest mail in it. */
+  subject: string;
+  preview: string;
+  outgoing: boolean;
+  /** Of the latest mail somebody sent him here; null where there is none. */
+  marks: Marks | null;
+  lastAt: string;
+  unread: number;
+  notify: NotifyChoice | null;
+};
+
+export type ChatMessage = Summary & {
+  subject: string;
+  /** He wrote it. */
+  outgoing: boolean;
+  /** What it says, without what it quotes and its signature. */
+  text: string;
+  /** All of it, where `text` left some out. */
+  full?: string;
+  /** Long, or laid out by its sender: read on a page of its own. */
+  letter: boolean;
+  blindCopied: boolean;
+  /** Whom a choice about notifications is for; null for his own mail. */
+  sender: { personId: string; notify: NotifyChoice | null } | null;
+  /** Of a conversation of several: who else it went to, and who of them it left out. */
+  added?: Person[];
+  missing?: Person[];
+  /** It was answered in private, in this conversation. */
+  privateChatId?: string;
+};
+
+export type ChatView = Pick<ChatListed, 'id' | 'kind' | 'lane' | 'members' | 'list' | 'notify'> & {
+  /** A page, oldest first; the first page holds the newest. */
+  messages: ChatMessage[];
+  earlier: string | null;
+  /** Nobody reads what is sent back. */
+  noReply: boolean;
+  /** How many subjects and files there are in all of it. */
+  topics: number;
+  files: number;
+  seq: number;
+};
+
+/** A page of a tab's conversations, and in how many of each tab something is unread. */
+export type ChatList = {
+  items: ChatListed[];
+  next: string | null;
+  seq: number;
+  unread: Record<Lane, number>;
+};
+
+/** Whom an answer to a message goes to, shown before it is written. */
+export type ReplyAddress = {
+  messageId: string;
+  from: string;
+  to: { name?: string; address: string }[];
+  cc: { name?: string; address: string }[];
+  bcc: { name?: string; address: string }[];
+  subject: string;
+};
+
+export type ChatFile = {
+  id: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  messageId: string;
+  at: string;
+};

@@ -10,6 +10,7 @@ import { requireUser } from './require-user.ts';
 import { actionRoutes } from './routes/actions.ts';
 import { addressRoutes } from './routes/addresses.ts';
 import { authRoutes } from './routes/auth.ts';
+import { chatRoutes } from './routes/chats.ts';
 import { draftRoutes } from './routes/drafts.ts';
 import { eventRoutes } from './routes/events.ts';
 import { health } from './routes/health.ts';
@@ -67,6 +68,7 @@ function api(deps: Deps): Hono<Env> {
   routes.route('/', authRoutes(deps));
   routes.route('/addresses', addressRoutes(deps));
   routes.route('/', threadRoutes(deps));
+  routes.route('/', chatRoutes(deps));
   routes.route('/', messageRoutes(deps));
   routes.route('/', settingsRoutes(deps));
   routes.route('/', actionRoutes(deps));

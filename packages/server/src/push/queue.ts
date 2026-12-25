@@ -64,6 +64,16 @@ async function ask(trx: Db, messageId: string) {
     .where('a.owner_id', '=', row.owner_id)
     .where('a.address_key', '=', row.from_key)
     .executeTakeFirst();
+  // What he chose for its conversation holds where he chose nothing for the sender.
+  const conversation = await trx
+    .selectFrom('messages as m')
+    .innerJoin('chats as c', 'c.id', 'm.chat_id')
+    .innerJoin('chat_prefs as p', (join) =>
+      join.onRef('p.owner_id', '=', 'c.owner_id').onRef('p.key', '=', 'c.key'),
+    )
+    .select('p.notify')
+    .where('m.id', '=', messageId)
+    .executeTakeFirst();
   const { rows: held } = await sql<{ answered: boolean; spam: boolean }>`
     select
       exists (select 1 from messages m
@@ -97,7 +107,7 @@ async function ask(trx: Db, messageId: string) {
   });
   const input: NotifyInput = {
     quiet: person?.blocked ?? false,
-    choice: person?.notify ?? null,
+    choice: person?.notify ?? conversation?.notify ?? null,
     inHisThread: answered,
     // His own address, checked: from himself.
     category: verdict.marks.you

@@ -13,12 +13,17 @@ const DOWNLOAD_POLICY = "default-src 'none'; sandbox";
 const encoded = (name: string) =>
   encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
 
-function download(c: Context, type: string, disposition: string, bytes: Uint8Array) {
+export function download(
+  c: Context,
+  type: string,
+  disposition: string,
+  body: Uint8Array | ReadableStream<Uint8Array>,
+) {
   c.header('Content-Type', type);
   c.header('Content-Disposition', disposition);
   c.header('Content-Security-Policy', DOWNLOAD_POLICY);
   // A view of a larger buffer would send its neighbours with it.
-  return c.body(new Uint8Array(bytes));
+  return c.body(body instanceof Uint8Array ? new Uint8Array(body) : (body as ReadableStream));
 }
 
 const missing = (c: Context) => c.json({ error: 'not found' }, 404);

@@ -9,7 +9,7 @@ import { change, lockOwner } from '../ingest/derived.ts';
 import { labelId as systemLabel } from '../ingest/records.ts';
 import { removeMail } from '../ingest/thread.ts';
 import { latestSeq } from './changes.ts';
-import { folders, shownOfThread } from './queries.ts';
+import { folders, shownOf } from './queries.ts';
 
 type Chosen = { id: string; direction: string };
 type System = 'inbox' | 'junk' | 'trash';
@@ -23,8 +23,10 @@ async function choose(
     'messageIds' in target
       ? sql<boolean>`m.id = any(${target.messageIds}::uuid[])`
       : 'threadId' in target
-        ? await shownOfThread(trx, ownerId, target.threadId, target.folder, upTo, action)
-        : (await folders(trx, ownerId)).shows.updates;
+        ? await shownOf(trx, ownerId, target, target.folder, upTo, action)
+        : 'chatId' in target
+          ? await shownOf(trx, ownerId, target, 'inbox', upTo, action)
+          : (await folders(trx, ownerId)).shows.updates;
   const { rows } = await sql<Chosen>`
     select m.id, m.direction from messages m
       where m.owner_id = ${ownerId} and m.created_seq <= ${upTo} and ${where}
@@ -145,7 +147,7 @@ async function apply(
   const all = chosen.map((m) => m.id);
   const incoming = chosen.filter((m) => m.direction === 'in').map((m) => m.id);
   const of = (system: System) => systemLabel(trx, ownerId, { system });
-  const inThread = 'threadId' in request.target;
+  const inThread = 'threadId' in request.target || 'chatId' in request.target;
   switch (request.action) {
     case 'read':
       return mark(trx, 'seen', true, all);
@@ -195,6 +197,52 @@ async function apply(
 }
 
 /**
+ * A conversation of Talk stays listed for what he wrote in it until it is archived, however
+ * its mail was put away; moving it back undoes that. Gives a mail of his own in each one it
+ * changed, to be told of: moving that back changes nothing else.
+ */
+async function archiveChats(
+  trx: Db,
+  ownerId: string,
+  { action, upTo }: ActionRequest,
+  chosen: Chosen[],
+): Promise<string[]> {
+  if (action !== 'archive' && action !== 'inbox') return [];
+  const ids = chosen.map((m) => m.id);
+  const touched = sql`
+    select c.id, c.key, max(m.id::text) filter (where m.direction = 'out') as message_id
+      from messages m join chats c on c.id = m.chat_id
+      where m.id = any(${ids}::uuid[])
+      group by c.id, c.key`;
+  const inbox = await systemLabel(trx, ownerId, { system: 'inbox' });
+  const { rows } =
+    action === 'archive'
+      ? await sql<{ message_id: string | null }>`
+          with t as (${touched}), kept as (
+            insert into chat_prefs (owner_id, key, archived_up_to)
+              select ${ownerId}, t.key, ${upTo}::bigint from t
+                -- Not while something of it that he has seen is still in the inbox.
+                where not exists (select 1 from messages o
+                  join message_labels l on l.message_id = o.id and l.label_id = ${inbox}
+                  where o.chat_id = t.id and o.created_seq <= ${upTo})
+            on conflict (owner_id, key) do update set archived_up_to = excluded.archived_up_to
+              where chat_prefs.archived_up_to is distinct from excluded.archived_up_to
+            returning key
+          )
+          select t.message_id from t join kept using (key)
+        `.execute(trx)
+      : await sql<{ message_id: string | null }>`
+          with t as (${touched}), back as (
+            update chat_prefs p set archived_up_to = null from t
+              where p.owner_id = ${ownerId} and p.key = t.key and p.archived_up_to is not null
+            returning p.key
+          )
+          select t.message_id from t join back using (key)
+        `.execute(trx);
+  return rows.flatMap((row) => (row.message_id ? [row.message_id] : []));
+}
+
+/**
  * Null when the label named is not one of the owner's own. `cancelled` are sends that were
  * waiting on mail now deleted for good.
  */
@@ -213,8 +261,11 @@ export function act(db: Db, ownerId: string, request: ActionRequest) {
     }
     const chosen = await choose(trx, ownerId, request);
     const cancelled: string[] = [];
-    const changed =
-      chosen.length > 0 ? [...new Set(await apply(trx, ownerId, request, chosen, cancelled))] : [];
+    let changed: string[] = [];
+    if (chosen.length > 0) {
+      const applied = await apply(trx, ownerId, request, chosen, cancelled);
+      changed = [...new Set([...applied, ...(await archiveChats(trx, ownerId, request, chosen))])];
+    }
     for (const id of changed) await change(trx, ownerId, id);
     return { changed, seq: await latestSeq(trx, ownerId), cancelled };
   });

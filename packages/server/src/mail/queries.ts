@@ -67,7 +67,7 @@ export async function folders(db: Db, ownerId: string) {
   return { shows, away, junked, binned };
 }
 
-type Row = {
+export type Row = {
   id: string;
   thread_id: string;
   from_addr: string | null;
@@ -106,7 +106,7 @@ const FILES = sql`(select count(*)::int from attachments a where a.message_id = 
           and coalesce(sum(p.size), 0) <= ${sql.lit(MOST_PICTURE_BYTES)}
         from attachments p where p.message_id = a.message_id and p.placed)))`;
 
-const columns = sql`m.id, m.thread_id, m.from_addr, m.from_name, m.from_key, m.mine,
+export const columns = sql`m.id, m.thread_id, m.from_addr, m.from_name, m.from_key, m.mine,
   m.verified, m.newcomer, m.list_id, m.derived, m.subject, m.preview, m.received_at, m.seen, m.starred,
   m.imported, m.spf, m.dkim, m.dmarc, m.spf_domain, m.dkim_domains,
   ${FILES} as attachments`;
@@ -119,7 +119,7 @@ const RESERVED = ['You', 'Me', 'Jodmai'].flatMap(nameKeys);
  * whose names nobody else may wear. Asked anew each time, so that what he learns counts at
  * once.
  */
-async function acquaintances(db: Db, ownerId: string) {
+export async function acquaintances(db: Db, ownerId: string) {
   const rows = await db
     .selectFrom('people as p')
     .innerJoin('person_addresses as a', 'a.person_id', 'p.id')
@@ -170,7 +170,7 @@ async function acquaintances(db: Db, ownerId: string) {
   };
 }
 
-type Acquaintances = Awaited<ReturnType<typeof acquaintances>>;
+export type Acquaintances = Awaited<ReturnType<typeof acquaintances>>;
 
 /** Marks the recipients whose address the owner knows, or that are his own. */
 export async function knownMarks(db: Db, ownerId: string) {
@@ -184,7 +184,7 @@ export async function knownMarks(db: Db, ownerId: string) {
 }
 
 /** A recipient as named, unless the name is an address or the owner's and theirs is not. */
-function addressee(person: Person, owner: Acquaintances): Person {
+export function addressee(person: Person, owner: Acquaintances): Person {
   const { name, address } = person;
   if (!name || !address || owner.mine(address)) return person;
   const posing =
@@ -206,7 +206,7 @@ type Judgement = {
   failed: boolean;
 };
 
-function judge(row: Row, owner: Acquaintances): Judgement {
+export function judge(row: Row, owner: Acquaintances): Judgement {
   const you = row.mine && row.verified;
   const address = row.from_addr;
   // A list's rewrite, believed only with its List-Id and a passed check.
@@ -372,7 +372,7 @@ export async function unreadCounts(db: Db, ownerId: string) {
 }
 
 /** Who each message went to: so many of them named, the rest counted. */
-async function recipients(
+export async function recipients(
   db: Db,
   ownerId: string,
   messageIds: string[],
@@ -414,7 +414,7 @@ async function recipients(
   };
 }
 
-function summary(
+export function summary(
   row: Row,
   owner: Acquaintances,
   { to, cc, unlisted }: { to: Person[]; cc: Person[]; unlisted: number },
@@ -441,6 +441,9 @@ function summary(
  * A page of a conversation, the newest first; what is in junk or the bin shows only when
  * read from there.
  */
+/** A conversation of either layout: one of Desk's threads, or one of Talk's chats. */
+type Conversation = { threadId: string } | { chatId: string };
+
 /**
  * Which messages `m` of a conversation its view in a folder shows: the junk or the binned in
  * those, in every other what is in neither, and all of it where none of it is so. What the
@@ -449,10 +452,10 @@ function summary(
  * For an action that puts mail away, whether any of it is here is asked as if that had not
  * happened yet: a second press would else find nothing left, and take the whole conversation.
  */
-export async function shownOfThread(
+export async function shownOf(
   db: Db,
   ownerId: string,
-  threadId: string,
+  of: Conversation,
   folder: Folder,
   upTo?: number,
   action?: Action,
@@ -468,7 +471,8 @@ export async function shownOfThread(
         ? sql`not ${binned}`
         : here;
   const came = upTo === undefined ? sql`true` : sql`m.created_seq <= ${upTo}`;
-  const mine = sql<boolean>`m.owner_id = ${ownerId} and m.thread_id = ${threadId} and ${came}`;
+  const one = 'chatId' in of ? sql`m.chat_id = ${of.chatId}` : sql`m.thread_id = ${of.threadId}`;
+  const mine = sql<boolean>`m.owner_id = ${ownerId} and ${one} and ${came}`;
   const { rows } = await sql<{ some: boolean }>`
     select exists (select 1 from messages m where ${mine} and ${wasHere}) as some
   `.execute(db);
@@ -484,7 +488,7 @@ export async function threadView(
 ): Promise<ThreadView | null> {
   // Before the rows, as for a list.
   const seq = await latestSeq(db, ownerId);
-  const shown = await shownOfThread(db, ownerId, threadId, folder);
+  const shown = await shownOf(db, ownerId, { threadId }, folder);
   const older = before
     ? sql`and (m.received_at, m.id) < (${before.at}::timestamptz, ${before.id}::uuid)`
     : sql``;

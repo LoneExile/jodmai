@@ -225,8 +225,11 @@ export type Heading = Pick<
   'from' | 'listId' | 'listUnsubscribe' | 'autoSubmitted' | 'precedence'
 >;
 
-const fromNoReply = ({ from }: Heading) =>
-  NO_REPLY.test(from ? (addressKey(from.address).split('@')[0] ?? '') : '');
+/** Nobody reads what is written to it. */
+export const isNoReply = (address: string): boolean =>
+  NO_REPLY.test(addressKey(address).split('@')[0] ?? '');
+
+const fromNoReply = ({ from }: Heading) => from !== null && isNoReply(from.address);
 
 /** Nothing says a machine sent it. */
 export const isByHand = (mail: Heading): boolean =>

@@ -59,6 +59,22 @@ async function noteDeliveredTo(trx: Db, ownerId: string, envelopeTo: string): Pr
     .execute();
 }
 
+async function fromBlocked(trx: Db, ownerId: string, messageId: string): Promise<boolean> {
+  const found = await trx
+    .selectFrom('messages as m')
+    .innerJoin('person_addresses as a', (join) =>
+      join.onRef('a.owner_id', '=', 'm.owner_id').onRef('a.address_key', '=', 'm.from_key'),
+    )
+    .innerJoin('people as p', 'p.id', 'a.person_id')
+    .select('p.id')
+    .where('m.owner_id', '=', ownerId)
+    .where('m.id', '=', messageId)
+    .where('m.direction', '=', 'in')
+    .where('p.blocked', '=', true)
+    .executeTakeFirst();
+  return found !== undefined;
+}
+
 /** Returns whether the message did not carry the label before. */
 async function addLabel(trx: Db, ownerId: string, messageId: string, label: Folder) {
   const added = await trx
@@ -221,6 +237,8 @@ async function insert(
   await writeParts(trx, ownerId, id, prepared, mine);
   const label = intended(delivery);
   if (label) await addLabel(trx, ownerId, id, label);
+  // Mail of somebody he blocked is kept like any, in junk.
+  if (await fromBlocked(trx, ownerId, id)) await addLabel(trx, ownerId, id, { system: 'junk' });
   await placeMail(trx, ownerId, id);
   if (delivery.import_id) await leaveAs(trx, delivery.id, id);
   return id;
