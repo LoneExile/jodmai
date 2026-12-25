@@ -4,7 +4,8 @@ import { useEffect } from 'react';
 
 /** Asks again for what may have changed; of single messages, those named, or else all. */
 export function refresh(queries: QueryClient, messages?: string[]) {
-  for (const key of ['threads', 'thread', 'unread', 'labels', 'drafts']) {
+  const lists = ['threads', 'thread', 'unread', 'labels', 'drafts'];
+  for (const key of [...lists, 'chats', 'chat', 'chatFiles', 'replyAddress']) {
     void queries.invalidateQueries({ queryKey: [key] });
   }
   if (!messages) void queries.invalidateQueries({ queryKey: ['message'] });

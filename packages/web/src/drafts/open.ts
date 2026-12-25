@@ -100,9 +100,9 @@ export async function openDraft(key: string, onKey: (key: string) => void): Prom
 }
 
 /** What was written and never reached the server, sent there now that it can be. */
-export async function syncDrafts(skip: string | null): Promise<void> {
+export async function syncDrafts(held: ReadonlySet<string | null>): Promise<void> {
   for (const draft of await localDrafts.all()) {
-    if (!draft.changed || draft.key === skip) continue;
+    if (!draft.changed || held.has(draft.key)) continue;
     const saver = new DraftSaver(draft, remote, localDrafts);
     // One changed elsewhere, or still out of reach, waits for him to open it.
     await saver.flush().catch(() => {});

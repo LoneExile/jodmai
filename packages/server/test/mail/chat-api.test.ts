@@ -208,7 +208,10 @@ describe('a conversation', () => {
     const together = await chatOf('ann@example.com', 'bo@example.com');
     const alone = await chatOf('bo@example.com');
     expect((await view(together.id)).messages).toMatchObject([
-      { id: group.id, privateChatId: alone.id },
+      {
+        id: group.id,
+        privately: { chatId: alone.id, who: { address: 'bo@example.com' }, outgoing: false },
+      },
     ]);
     expect((await view(alone.id)).messages).toHaveLength(1);
   });

@@ -52,7 +52,7 @@ type Own = { address: string; canSend: boolean; enabled: boolean; displayName: s
 const MENTIONS_A_FILE = /\battach(?:ed|ment|ments|ing)?\b|แนบ/i;
 
 /** Whether his own words speak of a file; what he quotes and signs with does not count. */
-function speaksOfAFile(text: string, subject: string): boolean {
+export function speaksOfAFile(text: string, subject: string): boolean {
   const split = splitText(text, subject);
   const end = Math.min(split.quoteStart ?? text.length, split.signatureStart ?? text.length);
   return MENTIONS_A_FILE.test(text.slice(0, end).replace(/^>.*$/gm, ''));

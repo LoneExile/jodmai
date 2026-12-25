@@ -1,8 +1,10 @@
 import { ArrowLeft, Bell } from 'lucide-react';
+import type { Me } from '../../api/auth.ts';
 import { navigate } from '../../navigate.ts';
+import { Account } from '../desk/Rail.tsx';
 import { Notifications } from './Notifications.tsx';
 
-export function Settings() {
+export function Settings({ me }: { me: Me }) {
   return (
     <div className="flex h-full flex-col md:flex-row">
       <nav
@@ -25,6 +27,9 @@ export function Settings() {
           <Bell className="size-5" aria-hidden="true" />
           Notifications
         </p>
+        <div className="md:mt-auto">
+          <Account me={me} inSettings />
+        </div>
       </nav>
       <main className="min-h-0 flex-1 overflow-y-auto">
         <Notifications />

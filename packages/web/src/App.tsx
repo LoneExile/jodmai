@@ -11,6 +11,7 @@ import { Recover } from './views/Recover.tsx';
 import { Setup } from './views/Setup.tsx';
 import { SignIn } from './views/SignIn.tsx';
 import { Settings } from './views/settings/Settings.tsx';
+import { Talk } from './views/talk/Talk.tsx';
 
 function SignedIn({ me }: { me: Me }) {
   const [path, setPath] = useState(() => window.location.pathname);
@@ -30,7 +31,8 @@ function SignedIn({ me }: { me: Me }) {
       navigator.serviceWorker?.removeEventListener('message', clicked);
     };
   }, []);
-  return path.startsWith('/settings') ? <Settings /> : <Desk me={me} />;
+  if (path.startsWith('/settings')) return <Settings me={me} />;
+  return path.startsWith('/talk') ? <Talk me={me} /> : <Desk me={me} />;
 }
 
 export function App() {

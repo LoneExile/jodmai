@@ -91,7 +91,7 @@ export function Folders({
   );
 }
 
-export function Account({ me }: { me: Me }) {
+export function Account({ me, inSettings = false }: { me: Me; inSettings?: boolean }) {
   const queryClient = useQueryClient();
   const leave = useMutation({
     // This device stops being told of mail first; signing out goes on if that fails, as it
@@ -99,7 +99,7 @@ export function Account({ me }: { me: Me }) {
     mutationFn: async () => {
       await forgetDevice().catch(() => {});
       // What he wrote goes to the server, and none of it stays behind in this browser.
-      await syncDrafts(null).catch(() => {});
+      await syncDrafts(new Set()).catch(() => {});
       const only = await localDrafts.all().catch(() => []);
       const lost = 'Some of what you wrote is only in this browser and would be lost. Sign out?';
       const kept = only.some((draft) => draft.changed || !isBlank(draft.fields));
@@ -114,10 +114,12 @@ export function Account({ me }: { me: Me }) {
   return (
     <div className="flex flex-col items-start gap-1 text-small">
       <p className="px-3 text-text-muted">{me.name}</p>
-      <Button variant="quiet" onClick={() => navigate('/settings/notifications')}>
-        <SettingsIcon className="size-4" aria-hidden="true" />
-        Settings
-      </Button>
+      {!inSettings && (
+        <Button variant="quiet" onClick={() => navigate('/settings/notifications')}>
+          <SettingsIcon className="size-4" aria-hidden="true" />
+          Settings
+        </Button>
+      )}
       <Button variant="quiet" onClick={() => leave.mutate()}>
         Sign out
       </Button>

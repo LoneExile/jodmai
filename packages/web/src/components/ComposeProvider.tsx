@@ -28,6 +28,8 @@ export type Compose = {
   reply(messageId: string, mode: ReplyMode): void;
   open(key: string): void;
   undo(outboxId: string, draftId: string): void;
+  /** Says which draft is being written in place, outside the composer: nothing else saves it. */
+  hold(key: string | null): void;
   /** The draft in the composer, if one is open. */
   writing: string | null;
 };
@@ -71,6 +73,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
   const closer = useRef<(() => Promise<boolean>) | null>(null);
   const current = useRef(writing);
   current.current = writing;
+  const held = useRef<string | null>(null);
 
   useEffect(() => keep(WRITING, writing?.key ?? null), [writing]);
   useEffect(() => keep(SENDING, pending), [pending]);
@@ -81,7 +84,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const sync = () => {
-      void syncDrafts(current.current?.key ?? null)
+      void syncDrafts(new Set([current.current?.key ?? null, held.current]))
         .catch(() => {})
         .finally(lists);
     };
@@ -139,6 +142,9 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
     reply: (messageId, mode) => void begin(async () => (await startReply(messageId, mode)).id),
     open: (key) => void open(key),
     undo: (outboxId, draftId) => void undo(outboxId, draftId),
+    hold: (key) => {
+      held.current = key;
+    },
     writing: writing?.key ?? null,
   };
 

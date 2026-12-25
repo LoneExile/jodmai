@@ -25,7 +25,7 @@ const MOST_LINKS = 200;
  * Plain text, with its web addresses as links that tell the other side nothing. Of a mail
  * that may be a trick they are only words.
  */
-function Words({ text, off }: { text: string; off: boolean }) {
+export function Words({ text, off }: { text: string; off: boolean }) {
   const broken = unspacedBreaker();
   // Where a long run may be broken; a copy of it stays whole.
   const words = (piece: string): ReactNode[] =>

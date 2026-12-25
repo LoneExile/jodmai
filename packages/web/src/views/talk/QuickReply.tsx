@@ -1,0 +1,553 @@
+/**
+ * The line under a conversation. It writes an ordinary reply draft, saved as the composer
+ * saves one: his words apart from the signature and quote that go under them. Who it goes to,
+ * and from which address, is shown before Send.
+ */
+import type { ChatView, DraftFile, ReplyAddress } from '@jodmai/core/api';
+import type { ReplyMode } from '@jodmai/core/reply';
+import { replySubject } from '@jodmai/core/subject';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, Image, Maximize2, Paperclip, Send, X } from 'lucide-react';
+import { type KeyboardEvent, type RefObject, useEffect, useReducer, useRef, useState } from 'react';
+import { fetchReplyAddress, startLine } from '../../api/chats.ts';
+import { createDraft, deleteDraft, removeFile, sendDraft, uploadFile } from '../../api/drafts.ts';
+import { refresh } from '../../api/live.ts';
+import { Button } from '../../components/Button.tsx';
+import { useCompose } from '../../components/ComposeProvider.tsx';
+import { speaksOfAFile } from '../../components/Composer.tsx';
+import { inWords } from '../../components/Recipients.tsx';
+import { why } from '../../components/why.ts';
+import { openDraft } from '../../drafts/open.ts';
+import type { DraftSaver } from '../../drafts/saver.ts';
+import { localDrafts } from '../../drafts/store.ts';
+import { hasThai } from '../desk/format.ts';
+import { chatTitle } from './naming.ts';
+
+export type Picked = { messageId: string; mode: ReplyMode };
+
+/** Words typed before there is a draft to hold them stay in the browser under this. */
+const kept = (chatId: string) => `jodmai.line.${chatId}`;
+
+type Loaded = { saver: DraftSaver; files: DraftFile[] };
+
+export function QuickReply({
+  chat,
+  picked,
+  input,
+}: {
+  chat: ChatView;
+  /** A mail chosen to be answered, instead of the newest. */
+  picked: Picked | null;
+  input: RefObject<HTMLTextAreaElement | null>;
+}) {
+  const compose = useCompose();
+  const queries = useQueryClient();
+  const [anyway, setAnyway] = useState(false);
+  const [words, setWords] = useState(() => localStorage.getItem(kept(chat.id)) ?? '');
+  const [topic, setTopic] = useState<{ fresh: boolean; subject: string }>({
+    fresh: false,
+    subject: '',
+  });
+  const [choosing, setChoosing] = useState(false);
+  const [draft, setDraft] = useState<Loaded | null>(null);
+  /** A draft of this conversation left to the composer: formatted, or open in it. */
+  const [left, setLeft] = useState(chat.draft?.formatted ? chat.draft.id : null);
+  const [opening, setOpening] = useState(!!chat.draft && !chat.draft.formatted);
+  const [problem, setProblem] = useState('');
+  const [askFile, setAskFile] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const latest = useRef(words);
+  latest.current = words;
+  const making = useRef<Promise<Loaded> | null>(null);
+  const holding = useRef<Loaded | null>(null);
+  holding.current = draft;
+  const pictures = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+
+  const newest = chat.messages.findLast((m) => !m.outgoing) ?? chat.messages.at(-1);
+  const target: Picked | null = picked ?? (newest ? { messageId: newest.id, mode: 'all' } : null);
+  const address = useQuery({
+    queryKey: ['replyAddress', target?.messageId, target?.mode],
+    queryFn: () => fetchReplyAddress(target?.messageId as string, target?.mode as ReplyMode),
+    enabled: !!target,
+  });
+
+  /** Keeps a saver that is in use, and tells the composer's keeper to leave it alone. */
+  const take = (loaded: Loaded | null) => {
+    holding.current = loaded;
+    setDraft(loaded);
+    compose.hold(loaded?.saver.key ?? null);
+    if (loaded) localStorage.removeItem(kept(chat.id));
+  };
+
+  /** Takes up a draft of this conversation; a formatted one stays the composer's. */
+  const load = async (id: string) => {
+    try {
+      const opened = await openDraft(id, () => {});
+      if (!opened) return setLeft(null);
+      const { saver, server } = opened;
+      if (saver.fields.html !== null || saver.state === 'conflict') {
+        saver.stop();
+        return setLeft(id);
+      }
+      setLeft(null);
+      take({ saver, files: server?.files ?? [] });
+      setWords(saver.fields.text);
+    } catch (error) {
+      setProblem(why(error));
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  // What he had begun is taken up again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the conversation opens
+  useEffect(() => {
+    const id = chat.draft?.id;
+    if (id && !chat.draft?.formatted && compose.writing !== id) void load(id);
+  }, []);
+
+  const saver = draft?.saver;
+  useEffect(() => saver?.subscribe(rerender), [saver]);
+
+  // The composer took the same draft: this line lets go of it, and looks again after.
+  const writing = useRef(compose.writing);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only as the composer changes
+  useEffect(() => {
+    const before = writing.current;
+    writing.current = compose.writing;
+    if (saver && compose.writing === saver.key) {
+      saver.stop();
+      take(null);
+      setWords('');
+      setLeft(saver.key);
+    } else if (before && before === left && compose.writing !== left) void load(before);
+  }, [compose.writing]);
+
+  /** Gives the draft up for good, as when nothing of his is left in it. */
+  const forget = async () => {
+    const held = holding.current;
+    making.current = null;
+    take(null);
+    if (!held) return;
+    await held.saver.hold();
+    if (held.saver.id) {
+      await deleteDraft(held.saver.id, held.saver.version).catch(() => {});
+    }
+    held.saver.stop();
+    await localDrafts.delete(held.saver.key);
+  };
+
+  // Left behind, his words are saved; with nothing in it the draft does not stay.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the conversation closes
+  useEffect(
+    () => () => {
+      const held = holding.current;
+      compose.hold(null);
+      if (!held) return;
+      if (!held.saver.fields.text.trim() && held.files.length === 0) void forget();
+      else
+        void held.saver.flush().then(
+          () => held.saver.stop(),
+          () => held.saver.stop(),
+        );
+    },
+    [],
+  );
+
+  /** The draft, made with the first thing he does; for a new topic, one that answers nothing. */
+  const make = (): Promise<Loaded> => {
+    if (holding.current) return Promise.resolve(holding.current);
+    making.current ??= (async () => {
+      const to = address.data as ReplyAddress;
+      const made =
+        topic.fresh || !target
+          ? await createDraft({
+              from: to.from,
+              to: to.to,
+              cc: to.cc,
+              bcc: to.bcc,
+              subject: topic.subject,
+            })
+          : await startLine(target.messageId, target.mode);
+      const opened = await openDraft(made.id, () => {});
+      if (!opened) throw new Error('gone');
+      const loaded = { saver: opened.saver, files: [] };
+      if (latest.current) loaded.saver.edit({ text: latest.current });
+      take(loaded);
+      return loaded;
+    })().catch((error) => {
+      making.current = null;
+      throw error;
+    });
+    return making.current;
+  };
+
+  const type = (text: string) => {
+    setWords(text);
+    latest.current = text;
+    setAskFile(false);
+    if (holding.current) return holding.current.saver.edit({ text });
+    // Until a draft holds them.
+    if (text) localStorage.setItem(kept(chat.id), text);
+    else localStorage.removeItem(kept(chat.id));
+    if (text.trim() && address.data) make().catch((error) => setProblem(why(error)));
+  };
+
+  // Another mail chosen, or another topic: the draft is made anew around the same words.
+  const chosen = `${picked?.messageId} ${picked?.mode} ${topic.fresh}`;
+  const was = useRef(chosen);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when he chooses otherwise
+  useEffect(() => {
+    if (was.current === chosen) return;
+    was.current = chosen;
+    void forget().then(() => {
+      if (latest.current) localStorage.setItem(kept(chat.id), latest.current);
+    });
+  }, [chosen]);
+
+  const fields = saver?.fields;
+  const to = fields ?? address.data;
+  const subject = topic.fresh ? topic.subject : (fields?.subject ?? address.data?.subject ?? '');
+  const everyone = to ? [...to.to, ...to.cc, ...to.bcc] : [];
+  const known = new Set(
+    chat.members.flatMap((m) => (m.known && m.address ? [m.address.toLowerCase()] : [])),
+  );
+  const recipients = everyone.map((one) =>
+    known.has(one.address.toLowerCase()) ? { ...one, known: true as const } : one,
+  );
+  const files = draft?.files ?? [];
+  const empty = !words.trim() && files.length === 0;
+  const locked = saver?.state === 'locked' || saver?.state === 'gone';
+
+  const send = async (despite = false) => {
+    if (busy || empty || everyone.length === 0) return;
+    if (topic.fresh && !topic.subject.trim()) {
+      setChoosing(true);
+      return setProblem('Give the new topic a subject.');
+    }
+    if (!despite && files.length === 0 && speaksOfAFile(words, subject)) return setAskFile(true);
+    setAskFile(false);
+    setProblem('');
+    setBusy(true);
+    try {
+      const loaded = await make();
+      // What the line shows is what goes.
+      loaded.saver.edit({ text: latest.current, ...(topic.fresh && { subject: topic.subject }) });
+      const { id, version } = await loaded.saver.flush();
+      const queued = await sendDraft(id, version);
+      loaded.saver.stop();
+      await localDrafts.delete(id);
+      making.current = null;
+      take(null);
+      setWords('');
+      latest.current = '';
+      setTopic({ fresh: false, subject: '' });
+      compose.sent({
+        outboxId: queued.outboxId,
+        draftId: id,
+        to: inWords(recipients),
+        until: Date.now() + queued.seconds * 1000,
+      });
+      refresh(queries);
+    } catch (error) {
+      setProblem(`Not sent. ${why(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const attach = (chosen: FileList | null) => {
+    for (const file of chosen ?? []) {
+      make()
+        .then((loaded) =>
+          loaded.saver.apart(async (id) => {
+            const added = await uploadFile(id, file, () => {});
+            const row = { filename: file.name, contentType: file.type, size: file.size };
+            const now = holding.current ?? loaded;
+            take({ ...now, files: [...now.files, { id: added.id, inline: false, ...row }] });
+            return added.version;
+          }),
+        )
+        .catch((error) => setProblem(`${file.name} was not attached. ${why(error)}`));
+    }
+  };
+  const detach = (file: DraftFile) => {
+    const held = holding.current;
+    held?.saver
+      .apart(async (id) => (await removeFile(id, file.id)).version)
+      .then(() => take({ ...held, files: held.files.filter((one) => one.id !== file.id) }))
+      .catch((error) => setProblem(`${file.filename} was not removed. ${why(error)}`));
+  };
+
+  /** The same draft in the composer, with all it can do. */
+  const widen = async () => {
+    try {
+      const { saver: held } = await make();
+      await held.flush().catch(() => {});
+      held.stop();
+      take(null);
+      setWords('');
+      setLeft(held.key);
+      compose.open(held.key);
+    } catch (error) {
+      setProblem(why(error));
+    }
+  };
+
+  const pressed = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      void send();
+    }
+    if (event.key === 'Escape') event.currentTarget.blur();
+  };
+
+  if (left) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 border-t border-line p-3 md:px-5">
+        <p className="min-w-0 flex-1 text-small text-text-muted">
+          You have begun an answer here in the editor.
+        </p>
+        <Button variant="secondary" onClick={() => compose.open(left)}>
+          Continue in the editor
+        </Button>
+      </div>
+    );
+  }
+  const distrusted = chat.kind === 'unverified' || newest?.marks.suspicious;
+  if ((chat.noReply || distrusted) && !anyway && !draft && !words && !opening) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 border-t border-line p-3 md:px-5">
+        <p className="min-w-0 flex-1 text-small text-text-muted">
+          {chat.noReply
+            ? 'This sender takes no replies.'
+            : 'This mail may not be from whom it says.'}
+        </p>
+        <Button variant="link" onClick={() => setAnyway(true)}>
+          Write anyway
+        </Button>
+      </div>
+    );
+  }
+  if (!target) return null;
+
+  const saved = saver?.state === 'saved' && saver.saves > 0;
+  const chip =
+    'flex min-h-8 items-center gap-1.5 rounded-full border border-line px-3 text-caption';
+  return (
+    <div className="border-t border-line px-3 pt-2 pb-3 md:px-5" data-composer>
+      <div className="flex flex-wrap items-center gap-2 pb-2">
+        {recipients.length > 0 && (
+          <p className={`${chip} max-w-full`}>
+            <span className="text-text-muted">To:</span>
+            <span className="min-w-0 font-semibold break-all">{inWords(recipients)}</span>
+          </p>
+        )}
+        {to && (
+          <p className={`${chip} max-w-full`}>
+            <span className="text-text-muted">From:</span>
+            <span className="min-w-0 break-all">{to.from}</span>
+          </p>
+        )}
+        <div className="relative min-w-0">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={choosing}
+            onClick={() => setChoosing(!choosing)}
+            className={`${chip} max-w-full bg-bg-subtle pointer-coarse:min-h-11`}
+          >
+            <span className="text-text-muted">Topic:</span>
+            <span
+              lang={hasThai(subject) ? 'th' : undefined}
+              className="min-w-0 truncate font-semibold"
+            >
+              {topic.fresh ? `New: ${subject || '…'}` : subject || '(no subject)'}
+            </span>
+            <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
+          </button>
+          {choosing && (
+            <div
+              role="dialog"
+              aria-label="Topic"
+              className="absolute bottom-full left-0 z-20 mb-2 flex w-80 max-w-[85vw] flex-col gap-2 rounded-lg border border-line bg-bg-raised p-3 shadow-xl"
+              onKeyDown={(event) => event.key === 'Escape' && setChoosing(false)}
+            >
+              <label className="flex gap-2 text-small">
+                <input
+                  type="radio"
+                  name="topic"
+                  checked={!topic.fresh}
+                  onChange={() => {
+                    setTopic({ ...topic, fresh: false });
+                    setChoosing(false);
+                  }}
+                />
+                <span>
+                  <span className="block font-semibold">Keep this topic</span>
+                  <span className="block text-caption text-text-muted">
+                    {replySubject(newest?.subject ?? '')}
+                  </span>
+                </span>
+              </label>
+              <label className="flex gap-2 text-small">
+                <input
+                  type="radio"
+                  name="topic"
+                  checked={topic.fresh}
+                  onChange={() => setTopic({ ...topic, fresh: true })}
+                />
+                <span>
+                  <span className="block font-semibold">Start a new topic</span>
+                  <span className="block text-caption text-text-muted">
+                    Sent as a new conversation with a new subject
+                  </span>
+                </span>
+              </label>
+              {topic.fresh && (
+                <label className="flex flex-col gap-1 text-small font-semibold">
+                  New subject
+                  <input
+                    value={topic.subject}
+                    onChange={(event) => {
+                      setTopic({ fresh: true, subject: event.target.value });
+                      holding.current?.saver.edit({ subject: event.target.value });
+                    }}
+                    onKeyDown={(event) => event.key === 'Enter' && setChoosing(false)}
+                    className="h-10 rounded-md border border-line-strong bg-bg px-3 font-normal"
+                  />
+                </label>
+              )}
+            </div>
+          )}
+        </div>
+        {draft && (
+          <p role="status" className="ml-auto text-caption text-text-muted">
+            {saver?.state === 'offline'
+              ? 'Offline: kept on this device'
+              : saved
+                ? 'Draft saved'
+                : ''}
+          </p>
+        )}
+      </div>
+      {files.length > 0 && (
+        <ul aria-label="Attached files" className="flex flex-wrap gap-2 pb-2">
+          {files.map((file) => (
+            <li
+              key={file.id}
+              className="flex items-center gap-2 rounded-md bg-bg-subtle pl-3 text-small"
+            >
+              <span className="max-w-40 truncate">{file.filename}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${file.filename}`}
+                onClick={() => detach(file)}
+                className="flex size-8 items-center justify-center pointer-coarse:size-11"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {locked && (
+        <p className="pb-2 text-small text-text-muted">
+          This draft has been sent or changed elsewhere.
+        </p>
+      )}
+      <div className="flex items-end gap-1 rounded-lg border border-line-strong bg-bg px-1 py-1 focus-within:outline-2 focus-within:outline-accent">
+        {(
+          [
+            ['Attach a file', Paperclip, picker],
+            ['Attach a picture', Image, pictures],
+          ] as const
+        ).map(([label, Icon, ref]) => (
+          <button
+            key={label}
+            type="button"
+            aria-label={label}
+            title={label}
+            disabled={!address.data || busy}
+            onClick={() => ref.current?.click()}
+            className={`flex size-9 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover pointer-coarse:size-11 ${Icon === Image ? 'max-md:hidden' : ''}`}
+          >
+            <Icon className="size-5" aria-hidden="true" />
+          </button>
+        ))}
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          onChange={(event) => {
+            attach(event.target.files);
+            event.target.value = '';
+          }}
+        />
+        <input
+          ref={pictures}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(event) => {
+            attach(event.target.files);
+            event.target.value = '';
+          }}
+        />
+        <textarea
+          ref={input}
+          aria-label="Message"
+          lang={hasThai(words) ? 'th' : undefined}
+          value={words}
+          rows={Math.min(6, words.split('\n').length)}
+          placeholder={`Write to ${chatTitle(chat, true).replace(/, ([^,]*)$/, ' and $1')}…`}
+          disabled={opening || busy}
+          onChange={(event) => type(event.target.value)}
+          onKeyDown={pressed}
+          className="max-h-40 min-h-9 min-w-0 flex-1 resize-none self-center bg-transparent px-2 py-1.5 font-mail text-body outline-none [field-sizing:content]"
+        />
+        <button
+          type="button"
+          aria-label="Open in the editor"
+          title="Open in the editor"
+          disabled={!address.data || busy}
+          onClick={() => void widen()}
+          className="flex size-9 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover max-md:hidden"
+        >
+          <Maximize2 className="size-4" aria-hidden="true" />
+        </button>
+        <Button
+          aria-label="Send"
+          disabled={empty || busy || locked || !to}
+          onClick={() => void send()}
+          className="shrink-0 max-md:size-11 max-md:px-0"
+        >
+          <Send className="size-4" aria-hidden="true" />
+          <span className="max-md:hidden">Send</span>
+        </Button>
+      </div>
+      {askFile && (
+        <p role="alert" className="flex flex-wrap items-center gap-3 pt-2 text-small">
+          You wrote about a file, and none is attached.
+          <Button variant="link" onClick={() => void send(true)}>
+            Send without one
+          </Button>
+        </p>
+      )}
+      {problem && (
+        <p role="alert" className="pt-2 text-small text-danger">
+          {problem}
+        </p>
+      )}
+      {address.isError && !to && (
+        <p role="alert" className="pt-2 text-small text-danger">
+          {why(address.error)}
+        </p>
+      )}
+    </div>
+  );
+}

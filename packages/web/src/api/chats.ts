@@ -1,0 +1,35 @@
+import type {
+  ChatFile,
+  ChatList,
+  ChatView,
+  Draft,
+  NotifyChoice,
+  ReplyAddress,
+} from '@jodmai/core/api';
+import type { Lane } from '@jodmai/core/chat';
+import type { ReplyMode } from '@jodmai/core/reply';
+import { get, patch, post } from './client.ts';
+
+export const listChats = (lane: Lane, cursor: string | null) =>
+  get<ChatList>(`/chats?lane=${lane}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+/** One page of a conversation: the newest mail, or with `before` what came before a page. */
+export const fetchChat = (id: string, before: string | null) =>
+  get<ChatView>(`/chats/${id}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`);
+export const fetchChatFiles = (id: string) => get<ChatFile[]>(`/chats/${id}/files`);
+export const changeChat = (
+  id: string,
+  change: { lane?: 'people' | 'updates'; notify?: NotifyChoice | null },
+) => patch(`/chats/${id}`, change);
+export const acceptPerson = (id: string) => post(`/people/${id}/accept`);
+export const blockPerson = (id: string) => post(`/people/${id}/block`);
+/** Whom an answer to a message goes to, asked before a word of it is written. */
+export const fetchReplyAddress = (messageId: string, mode: ReplyMode) =>
+  get<ReplyAddress>(`/replies?messageId=${messageId}&mode=${mode}`);
+/** A draft answering a message, his words apart from what goes under them. */
+export const startLine = (messageId: string, mode: ReplyMode) =>
+  post<Draft>('/replies', {
+    messageId,
+    mode,
+    apart: true,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });

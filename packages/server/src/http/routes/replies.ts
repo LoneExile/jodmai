@@ -40,7 +40,7 @@ export function replyRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
   });
 
   routes.post('/replies', async (c) => {
-    const { messageId, chatId, mode, timeZone } = await jsonBody(c);
+    const { messageId, chatId, mode, timeZone, apart } = await jsonBody(c);
     const chosen = MODES.find((known) => known === mode);
     const id = chosen && (await meant(c.var.user.id, messageId, chatId));
     if (!chosen || !id) {
@@ -50,6 +50,7 @@ export function replyRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
       const request = {
         messageId: id,
         mode: chosen,
+        apart: apart === true,
         ...(typeof timeZone === 'string' && timeZone.length <= 64 && { timeZone }),
       };
       const draft = await replyDraft(deps, c.var.user.id, request);

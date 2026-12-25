@@ -123,7 +123,13 @@ export async function replyAddress(
 export async function replyDraft(
   deps: ReplyDeps,
   ownerId: string,
-  request: { messageId: string; mode: ReplyMode; timeZone?: string },
+  request: {
+    messageId: string;
+    mode: ReplyMode;
+    timeZone?: string;
+    /** His words kept apart from what goes under them, as for a line typed in a conversation. */
+    apart?: boolean;
+  },
 ): Promise<string> {
   const { db, blobs, reader, log } = deps;
   const { message, raw, mail, whole, addresses, reply, forward } = await addressed(
@@ -146,12 +152,12 @@ export async function replyDraft(
     text: message.body_text,
     ...(request.timeZone && { timeZone: request.timeZone }),
   });
-  const text = forward
-    ? signed && `\n\n${signed}`
-    : ['', '', ...(signed ? [signed, ''] : []), quote.text].join('\n');
-  const html = forward ? null : `<p></p>${signedHtml}${quote.html}`;
-  let quotedText: string | null = null;
-  let quotedHtml: string | null = null;
+  const apart = !forward && request.apart === true;
+  const under = [...(signed ? [signed, ''] : []), quote.text].join('\n');
+  const text = forward ? signed && `\n\n${signed}` : apart ? '' : `\n\n${under}`;
+  const html = forward || apart ? null : `<p></p>${signedHtml}${quote.html}`;
+  let quotedText: string | null = apart ? under : null;
+  let quotedHtml: string | null = apart ? `${signedHtml}${quote.html}` : null;
   const files: NewFile[] = [];
   if (forward) {
     const lines = header(mail, mail.subject || message.subject, mail.dateText ?? at.toUTCString());

@@ -4,6 +4,7 @@
  */
 import { addressKey } from '@jodmai/core/address';
 import type {
+  Attachment,
   ChatFile,
   ChatList,
   ChatListed,
@@ -171,8 +172,10 @@ export async function listChats(
   const owner = await acquaintances(db, ownerId);
   const members = await membersOf(db, ids, owner);
   // The latest mail of each, and the latest of those that came from somebody else.
-  const latest = await sql<LatestRow>`
-    select ${columns}, m.chat_id, m.direction from messages m
+  const latest = await sql<LatestRow & Body>`
+    select ${columns}, m.chat_id, m.direction, m.body_text, m.quote_start, m.signature_start,
+        m.has_layout
+      from messages m
       where m.id in (
         select distinct on (m.chat_id, m.direction = 'in') m.id from messages m
           where m.chat_id = any(${ids}::uuid[]) and not ${away}
@@ -195,6 +198,7 @@ export async function listChats(
       kind: row.kind,
       lane: row.lane,
       ...facts(row.kind, newest, members.get(row.id) ?? []),
+      letter: !!newest && isLetter(newest, said(newest)),
       subject: newest?.subject ?? '',
       preview: newest?.preview ?? '',
       outgoing: newest?.direction === 'out',
@@ -243,17 +247,28 @@ async function one(db: Db, ownerId: string, chatId: string): Promise<Chosen | un
   return rows[0];
 }
 
-type ChatRow = Row & {
-  at: string;
-  direction: 'in' | 'out';
+type Body = {
   body_text: string;
   quote_start: number | null;
   signature_start: number | null;
   has_layout: boolean;
-  blind_copied: boolean;
 };
 
-const isLetter = (row: ChatRow, text: string) =>
+type ChatRow = Row &
+  Body & {
+    at: string;
+    direction: 'in' | 'out';
+    blind_copied: boolean;
+  };
+
+/** What a mail says itself. */
+const said = (row: Body) =>
+  visibleText(row.body_text, {
+    quoteStart: row.quote_start,
+    signatureStart: row.signature_start,
+  });
+
+const isLetter = (row: Body, text: string) =>
   row.has_layout ||
   text.length > LETTER_CHARS ||
   text.split('\n', LETTER_LINES + 1).length > LETTER_LINES;
@@ -308,6 +323,83 @@ async function audiences(
   return found;
 }
 
+/** Which mails of a conversation of several were answered in one of two, and by or to whom. */
+async function asides(
+  db: Db,
+  ownerId: string,
+  chatId: string,
+  ids: string[],
+  owner: Acquaintances,
+) {
+  const { rows } = await sql<{ parent_id: string; chat_id: string; direction: 'in' | 'out' }>`
+    select distinct on (m.parent_id) m.parent_id, m.chat_id, m.direction from messages m
+      join chats c on c.id = m.chat_id and c.kind = 'direct'
+      where m.owner_id = ${ownerId} and m.parent_id = any(${ids}::uuid[]) and m.chat_id <> ${chatId}
+      order by m.parent_id, m.received_at desc
+  `.execute(db);
+  const members = await membersOf(
+    db,
+    rows.map((row) => row.chat_id),
+    owner,
+  );
+  return new Map(
+    rows.flatMap((row) => {
+      const who = members.get(row.chat_id)?.[0]?.person;
+      if (!who) return [];
+      const outgoing = row.direction === 'out';
+      return [[row.parent_id, { chatId: row.chat_id, who, outgoing }] as const];
+    }),
+  );
+}
+
+/** The latest answer he has begun to a mail of this conversation that is not on its way. */
+async function begun(db: Db, ownerId: string, chatId: string) {
+  const { rows } = await sql<{ id: string; formatted: boolean }>`
+    select d.id, d.body_html is not null as formatted from drafts d
+      join messages m on m.id = d.reply_to and m.chat_id = ${chatId}
+      where d.owner_id = ${ownerId} and d.mode <> 'forward' and not exists (
+        select 1 from outbox o where o.draft_id = d.id and o.state in ('queued', 'sending', 'unknown'))
+      order by d.updated_at desc
+      limit 1
+  `.execute(db);
+  return rows[0] ?? null;
+}
+
+/** The files each of these brought, in the order it brought them. */
+async function filesOfMessages(db: Db, ownerId: string, ids: string[]) {
+  const rows = await db
+    .selectFrom('attachments as a')
+    .innerJoin('messages as m', 'm.id', 'a.message_id')
+    .select([
+      'a.id',
+      'a.message_id',
+      'a.filename',
+      'a.content_type',
+      'a.size',
+      'a.content_id',
+      'a.placed',
+      'm.has_html',
+    ])
+    .where('a.owner_id', '=', ownerId)
+    .where('a.message_id', 'in', ids.length > 0 ? ids : [null])
+    .orderBy(sql`string_to_array(a.part_id, '.')::int[]`)
+    .execute();
+  const found = new Map<string, Attachment[]>();
+  for (const row of rows) {
+    const list = found.get(row.message_id) ?? [];
+    list.push({
+      id: row.id,
+      filename: row.filename,
+      contentType: row.content_type,
+      size: row.size,
+      contentId: row.content_id,
+      inBody: row.placed && row.has_html,
+    });
+    found.set(row.message_id, list);
+  }
+  return found;
+}
+
 /** Who sent each of these, and what was chosen about them. */
 async function sendersOf(db: Db, ownerId: string, rows: ChatRow[]) {
   const keys = [...new Set(rows.flatMap((row) => (row.from_key ? [row.from_key] : [])))];
@@ -353,17 +445,9 @@ export async function chatView(
     several || chat.kind === 'direct'
       ? await audiences(db, ids, members, owner)
       : new Map<string, never>();
-  // A mail of the group answered in a conversation of two is linked to it.
-  const aside = several
-    ? await sql<{ parent_id: string; chat_id: string }>`
-        select distinct on (m.parent_id) m.parent_id, m.chat_id from messages m
-          join chats c on c.id = m.chat_id and c.kind = 'direct'
-          where m.owner_id = ${ownerId} and m.parent_id = any(${ids}::uuid[]) and m.chat_id <> ${chatId}
-          order by m.parent_id, m.received_at desc
-      `.execute(db)
-    : { rows: [] };
-  const privately = new Map(aside.rows.map((row) => [row.parent_id, row.chat_id]));
+  const privately = several ? await asides(db, ownerId, chatId, ids, owner) : new Map();
   const senders = await sendersOf(db, ownerId, page);
+  const attached = await filesOfMessages(db, ownerId, ids);
   const { rows: sizes } = await sql<{ topics: number; files: number }>`
     select
       (select count(distinct m.thread_id)::int from messages m where ${shown}) as topics,
@@ -371,16 +455,14 @@ export async function chatView(
         where ${shown} and not (a.placed and m.has_html)) as files
   `.execute(db);
   const messages = page.map((row): ChatMessage => {
-    const said = summary(row, owner, of(row.id), sends.get(row.id));
-    const text = visibleText(row.body_text, {
-      quoteStart: row.quote_start,
-      signatureStart: row.signature_start,
-    });
+    const shown = summary(row, owner, of(row.id), sends.get(row.id));
+    const text = said(row);
     const others = audience.get(row.id);
-    const privateChatId = privately.get(row.id);
+    const aside = privately.get(row.id);
     return {
-      ...said,
+      ...shown,
       subject: row.subject,
+      files: attached.get(row.id) ?? [],
       outgoing: row.direction === 'out',
       text,
       ...(text !== row.body_text && { full: row.body_text }),
@@ -389,7 +471,7 @@ export async function chatView(
       sender: row.direction === 'out' ? null : (senders.get(row.from_key ?? '') ?? null),
       ...(others?.added.length && { added: others.added }),
       ...(several && others?.missing.length && { missing: others.missing }),
-      ...(privateChatId && { privateChatId }),
+      ...(aside && { privately: aside }),
     };
   });
   const about = facts(chat.kind, rows[0], members);
@@ -407,6 +489,7 @@ export async function chatView(
       about.members.some((member) => member.address !== null && isNoReply(member.address)),
     topics: sizes[0]?.topics ?? 0,
     files: sizes[0]?.files ?? 0,
+    draft: await begun(db, ownerId, chatId),
     seq,
   };
 }

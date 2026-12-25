@@ -73,7 +73,7 @@ function useRead(
   }, [id, folder, upTo, unread, queries]);
 }
 
-function Conversation({
+export function Conversation({
   id,
   folder,
   onBack,

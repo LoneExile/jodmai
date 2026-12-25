@@ -266,7 +266,8 @@ export type ChatListed = {
   members: ChatMember[];
   /** The list's id, of a list. */
   list?: string;
-  /** Of the latest mail in it. */
+  /** Of the latest mail in it, which may be long enough to read on a page of its own. */
+  letter: boolean;
   subject: string;
   preview: string;
   outgoing: boolean;
@@ -279,6 +280,7 @@ export type ChatListed = {
 
 export type ChatMessage = Summary & {
   subject: string;
+  files: Attachment[];
   /** He wrote it. */
   outgoing: boolean;
   /** What it says, without what it quotes and its signature. */
@@ -293,8 +295,8 @@ export type ChatMessage = Summary & {
   /** Of a conversation of several: who else it went to, and who of them it left out. */
   added?: Person[];
   missing?: Person[];
-  /** It was answered in private, in this conversation. */
-  privateChatId?: string;
+  /** It was answered between the two, by `who` or to them, in that conversation. */
+  privately?: { chatId: string; who: Person; outgoing: boolean };
 };
 
 export type ChatView = Pick<ChatListed, 'id' | 'kind' | 'lane' | 'members' | 'list' | 'notify'> & {
@@ -306,6 +308,8 @@ export type ChatView = Pick<ChatListed, 'id' | 'kind' | 'lane' | 'members' | 'li
   /** How many subjects and files there are in all of it. */
   topics: number;
   files: number;
+  /** What he has begun to answer in it; formatted words are written in the composer. */
+  draft: { id: string; formatted: boolean } | null;
   seq: number;
 };
 

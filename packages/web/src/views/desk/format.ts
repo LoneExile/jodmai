@@ -33,3 +33,21 @@ export function fileSize(bytes: number): string {
 }
 
 export const hasThai = (text: string) => /[\u0E00-\u0E7F]/.test(text);
+
+export const clock = (at: string) => time.format(new Date(at));
+
+const longDay = new Intl.DateTimeFormat('en-GB', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+});
+
+/** Between the mails of one day and the next. */
+export function dayLabel(at: string): string {
+  const value = new Date(at);
+  const ago = daysAgo(value);
+  if (ago === 0) return 'Today';
+  if (ago === 1) return 'Yesterday';
+  const sameYear = value.getFullYear() === new Date().getFullYear();
+  return (sameYear ? longDay : dated).format(value);
+}
