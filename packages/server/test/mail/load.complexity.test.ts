@@ -161,7 +161,10 @@ beforeAll(async () => {
   cookie = `${SESSION_COOKIE}=${await createSession(db, owner, 'load', new Date(), null)}`;
   const port = await freePort();
   origin = `http://127.0.0.1:${port}`;
-  server = spawn(process.execPath, [new URL('../../src/main.ts', import.meta.url).pathname], {
+  // Node sizes its heap to the memory it is given: in a container of `MEMORY`, about this much.
+  // On a big machine it would let dead objects pile up far past what the container holds.
+  const heap = '--max-old-space-size=256';
+  server = spawn(process.execPath, [heap, new URL('../../src/main.ts', import.meta.url).pathname], {
     env: {
       PATH: process.env.PATH,
       APP_URL: `http://localhost:${port}`,
