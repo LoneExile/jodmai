@@ -11,6 +11,7 @@ import {
   splitAddress,
   unblockPerson,
 } from '../../mail/people.ts';
+import { suggestPeople } from '../../mail/suggest.ts';
 import { jsonBody } from '../body.ts';
 import type { Env } from '../env.ts';
 import { isId } from '../params.ts';
@@ -36,6 +37,10 @@ export function peopleRoutes({ db }: Deps): Hono<Env> {
   });
 
   routes.get('/people/blocked', async (c) => c.json(await blockedPeople(db, c.var.user.id)));
+
+  routes.get('/people/suggest', async (c) =>
+    c.json(await suggestPeople(db, c.var.user.id, c.req.query('q') ?? '')),
+  );
 
   routes.patch('/people/:id', async (c) => {
     const id = c.req.param('id');

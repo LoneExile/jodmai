@@ -194,7 +194,11 @@ worker is older than the app expects, deploy it again (`pnpm run deploy` in `pac
 
 The original is stored before anything reads it, and every attached file can be downloaded. Pictures
 from elsewhere are not loaded, so a sender cannot see you reading. A mail that looks like a trick
-keeps its words but its links are switched off and listed, so you can see where they led.
+keeps its words but its links are switched off and listed, so you can see where they led. So does a
+sender whose domain is made to be taken for yours or for one you write to.
+
+A newsletter that says how to leave it has an **Unsubscribe** button: it asks the list, or writes
+the mail the list wants for you to send, or shows its page. Nothing happens until you press it.
 
 A mail that would hold up the page, being very long or very elaborately built, is shown as its text,
 and styles that would do the same are ignored.
@@ -208,7 +212,8 @@ under Settings, Blocked senders.
 ## Known limits
 
 - One account.
-- No address suggestions while writing, and a picture goes as an attached file, not in the text.
+- Address suggestions come only from people you have written to or accepted. A picture goes as an
+  attached file, not in the text.
 - Notifications are sorted by fixed English and Thai word lists; what they miss stays unread in the
   list. There is no offline reading yet.
 - Receiving and sending have been tested against a simulation of Cloudflare, not yet with real

@@ -1,6 +1,6 @@
 /** Search in both layouts: words inside Thai, what is opened, the filters, Spam said as such. */
 import { expect, type Page, test } from '@playwright/test';
-import { eml, read, receive, signIn } from './mail.ts';
+import { eml, jodmai, mailbox, read, receive, signIn } from './mail.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -9,6 +9,13 @@ const field = (page: Page) => page.getByRole('searchbox');
 
 const sent = (subject: string, body: string, from = 'Ann <ann@example.com>') =>
   receive(eml(subject, body, { from }), /<(.+)>/.exec(from)?.[1]);
+
+/** The draft on the screen, so that the specs that count drafts find none of these. */
+async function discard(page: Page) {
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Discard draft' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+}
 
 /** Arrived once, however often a test is run again. */
 let brought = false;
@@ -136,4 +143,32 @@ test('a list is left on his yes, and by a mail where the list asks for one', asy
   const draft = page.getByRole('dialog');
   await expect(draft.getByLabel('Subject')).toHaveValue('leave seeds');
   await expect(draft).toContainText('leave@seeds.example');
+  await discard(page);
+});
+
+test('an address being typed is offered from those he has written to', async ({ page }) => {
+  await open(page);
+  jodmai(
+    'import',
+    mailbox({
+      'Sent/theo.eml': eml('Hello Theo', 'Hi.', {
+        from: 'Arin Example <me@example.org>',
+        to: 'Theo Marr <theo@marr.example>',
+      }),
+    }),
+  );
+  await page.getByRole('button', { name: 'Write' }).first().click();
+  const composer = page.getByRole('dialog');
+  const to = composer.getByRole('combobox', { name: 'To' });
+  await to.fill('marr');
+  await expect(composer.getByRole('option')).toHaveText(/Theo Marr.*theo@marr\.example/);
+  // Escape puts the list away and leaves the window.
+  await to.press('Escape');
+  await expect(composer.getByRole('option')).toHaveCount(0);
+  await expect(composer).toBeVisible();
+  await to.fill('mar');
+  await to.press('Enter');
+  await expect(composer.getByRole('button', { name: 'Remove theo@marr.example' })).toBeVisible();
+  await expect(to).toHaveValue('');
+  await discard(page);
 });

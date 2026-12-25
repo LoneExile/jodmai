@@ -368,7 +368,9 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
     } else if (
       event.key === 'Escape' &&
       !event.defaultPrevented &&
-      !event.nativeEvent.isComposing
+      !event.nativeEvent.isComposing &&
+      // A list of suggestions that is open is what Escape puts away.
+      !(event.target as Element).matches('[aria-expanded="true"]')
     ) {
       event.stopPropagation();
       leave();

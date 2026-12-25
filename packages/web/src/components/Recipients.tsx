@@ -2,8 +2,18 @@
 import { parseAddress } from '@jodmai/core/address';
 import type { Recipient } from '@jodmai/core/api';
 import type { Addr } from '@jodmai/core/types';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
-import { type ClipboardEvent, type KeyboardEvent, type Ref, useId } from 'react';
+import {
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type Ref,
+  useDeferredValue,
+  useId,
+  useState,
+} from 'react';
+import { suggestPeople } from '../api/people.ts';
+import { Avatar } from '../views/desk/Avatar.tsx';
 
 /** At commas, semicolons and line ends that are not inside a quoted name. */
 function between(input: string): string[] {
@@ -73,6 +83,35 @@ export function addAddresses(list: Addr[], more: Addr[]): Addr[] {
   ];
 }
 
+/**
+ * The people the typed text may mean, under the line. The first is marked, for Enter or Tab;
+ * arrows move, Escape puts the list away. Typed out as an address, the text stands for itself.
+ */
+function useSuggestions(typed: string, chosen: Addr[]) {
+  const asked = useDeferredValue(typed.trim());
+  const [marked, setMarked] = useState(0);
+  const [shut, setShut] = useState('');
+  const found = useQuery({
+    queryKey: ['suggest', asked],
+    queryFn: () => suggestPeople(asked),
+    enabled: asked !== '',
+    placeholderData: keepPreviousData,
+  });
+  const taken = new Set(chosen.map((one) => one.address.toLowerCase()));
+  const list =
+    typed.trim() && typed !== shut
+      ? (found.data ?? []).filter((one) => !taken.has(one.address.toLowerCase()))
+      : [];
+  const at = Math.min(marked, list.length - 1);
+  return {
+    list,
+    at,
+    move: (by: number) => setMarked((at + by + list.length) % list.length),
+    close: () => setShut(typed),
+    reset: () => setMarked(0),
+  };
+}
+
 type Props = {
   label: string;
   value: Addr[];
@@ -87,12 +126,33 @@ type Props = {
 
 export function Recipients({ label, value, typed, disabled, short, onChange, ref }: Props) {
   const id = useId();
+  const suggested = useSuggestions(typed, value);
   const commit = (input: string) => {
     const { found, rest } = readAddresses(input);
     onChange(addAddresses(value, found), rest);
   };
+  const pick = (one: Addr) => {
+    suggested.reset();
+    onChange(addAddresses(value, [one]), '');
+  };
   const pressed = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+    const marked = suggested.list[suggested.at];
+    if (marked) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        return suggested.move(event.key === 'ArrowDown' ? 1 : -1);
+      }
+      // Marked as handled, so that the window being written in stays open.
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        return suggested.close();
+      }
+      if ((event.key === 'Enter' || event.key === 'Tab') && !readAddresses(typed).found.length) {
+        event.preventDefault();
+        return pick(marked);
+      }
+    }
     if ((event.key === 'Enter' || event.key === ',' || event.key === ';') && typed.trim()) {
       event.preventDefault();
       commit(typed);
@@ -144,8 +204,15 @@ export function Recipients({ label, value, typed, disabled, short, onChange, ref
             </button>
           </li>
         ))}
-        <li className="min-w-12 flex-1">
+        <li className="relative min-w-12 flex-1">
           <input
+            role="combobox"
+            aria-expanded={suggested.list.length > 0}
+            aria-controls={`${id}-people`}
+            aria-autocomplete="list"
+            aria-activedescendant={
+              suggested.list.length > 0 ? `${id}-person-${suggested.at}` : undefined
+            }
             id={id}
             ref={ref}
             type="text"
@@ -161,6 +228,39 @@ export function Recipients({ label, value, typed, disabled, short, onChange, ref
             onBlur={() => typed.trim() && commit(typed)}
             className="h-8 w-full bg-transparent text-body outline-none pointer-coarse:h-10"
           />
+          <div
+            id={`${id}-people`}
+            role="listbox"
+            aria-label="People"
+            hidden={suggested.list.length === 0}
+            className="absolute top-full left-0 z-10 mt-1 w-90 max-w-[80vw] rounded-lg border border-line bg-bg p-1 shadow-lg"
+          >
+            {suggested.list.map((one, i) => (
+              <div
+                key={one.address}
+                id={`${id}-person-${i}`}
+                role="option"
+                tabIndex={-1}
+                aria-selected={i === suggested.at}
+                // Before the field loses the focus and takes the typed text as it is.
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  pick(one);
+                }}
+                className="flex cursor-pointer items-center gap-3 rounded-md p-2 hover:bg-bg-hover aria-selected:bg-bg-subtle"
+              >
+                <Avatar name={one.name ?? one.address} />
+                <span className="min-w-0">
+                  {one.name && (
+                    <span className="block truncate text-small font-semibold">{one.name}</span>
+                  )}
+                  <span className="block break-all text-caption text-text-muted">
+                    {one.address}
+                  </span>
+                </span>
+              </div>
+            ))}
+          </div>
         </li>
       </ul>
     </div>
