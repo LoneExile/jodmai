@@ -23,7 +23,7 @@ export type ChatRef = {
   key: string;
   kind: ChatKind;
   memberIds: string[];
-  /** Of a list: whom the mail was written to, so that his answer to the list stays in it. */
+  /** Of a list: the addresses it takes posts at, so that his answer to the list stays in it. */
   posts?: string[];
 };
 
@@ -97,7 +97,10 @@ export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
     if (!input.authentic && (mine(from) || personFor(from).known)) {
       return chat('unverified', `unverified:${from}`, []);
     }
-    if (input.newcomer && !mine(from)) {
+    // A list's thread is the list's whoever posts; in anybody else's thread a stranger stays apart.
+    const posted =
+      mail.listId !== null && (threadChat === null || threadChat.key === `list:${mail.listId}`);
+    if (input.newcomer && !mine(from) && !posted) {
       const { id } = personFor(from);
       return chat('newcomer', `new:${id}`, [id]);
     }
@@ -107,10 +110,13 @@ export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
     // What passes between him and one person only is never shown as if anybody else saw it,
     // whoever the thread's conversation is with.
     const other = privateWith();
+    const toList =
+      !incoming &&
+      [...shown, ...blind].every((key) => mine(key) || threadChat.posts?.includes(key));
     if (
       other !== null &&
       // His own words to the list's address go to the list; nothing that comes in alone does.
-      !(!incoming && threadChat.posts?.includes(other)) &&
+      !toList &&
       !(threadChat.memberIds.length === 1 && threadChat.memberIds[0] === other)
     ) {
       return between([other]);
@@ -124,7 +130,8 @@ export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
       const post = mail.listPost ? postAddress(mail.listPost) : null;
       return {
         ...chat('list', `list:${mail.listId}`, []),
-        posts: people(post ? keys([post]) : shown),
+        // An address, not a person: the list's need not be on the mail.
+        posts: post ? keys([post]) : shown,
       };
     }
     if (isAutomated(mail) && !input.inThreadHeWrote && !mine(from as string)) {

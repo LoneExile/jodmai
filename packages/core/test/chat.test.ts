@@ -159,6 +159,12 @@ describe('which conversation a mail is in', () => {
     }
   });
 
+  it('leaves a list its own posters, though a stranger stays apart in a thread of others', () => {
+    const post = mail({ listId: 'garden.lists.example', from: { address: 'eve@evil.test' } });
+    expect(chat({ mail: post, newcomer: true }).kind).toBe('list');
+    expect(chat({ mail: post, newcomer: true, threadChat: trip }).kind).toBe('newcomer');
+  });
+
   it('makes one conversation of each list', () => {
     const post = mail({
       listId: 'garden.lists.example',

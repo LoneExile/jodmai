@@ -237,6 +237,15 @@ describe('who a mail stands with, once more is known', () => {
     expect(await chats()).toContain('newcomer eve@example.com,eve@work.example: Me too');
   });
 
+  // As a code host's notices are: the address to answer at stands in List-Post alone.
+  it('places list mail whose posting address is nowhere else on it', async () => {
+    await arrive('dee@example.com', 'Review wanted', [
+      'List-Id: <repo.lists.example>',
+      'List-Post: <mailto:reply+abc@reply.lists.example>',
+    ]);
+    expect(await chats()).toEqual(['list : Review wanted']);
+  });
+
   it('sets apart a forged answer from outside a thread once he writes to whom it claims', async () => {
     const first = `${keys + 1}@mail.example`;
     await arrive('ann@example.com', 'Lunch');
