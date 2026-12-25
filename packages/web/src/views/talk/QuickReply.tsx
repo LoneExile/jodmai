@@ -258,6 +258,9 @@ export function QuickReply({
     if (text.trim() && address.data) make().catch((error) => setProblem(why(error)));
   };
 
+  /** Counts switches that lost the draft: a Send that waited on one does not go. */
+  const lost = useRef(0);
+
   /**
    * Answered another way: the draft is made anew around the same words. One that holds files is
    * made at once, and takes them over.
@@ -292,6 +295,7 @@ export function QuickReply({
         now.saver.stop();
         await localDrafts.delete(now.saver.key);
         if (latest.current) localStorage.setItem(kept(chat.id), latest.current);
+        lost.current++;
         return setProblem('No answer came, and the reply was made anew: its files are in Drafts.');
       }
       take(now);
@@ -342,7 +346,10 @@ export function QuickReply({
     const shown = new Set(everyone.map((one) => one.address.toLowerCase()));
     try {
       // A choice just made is the one that goes.
+      const before = lost.current;
       await switching.current;
+      // Its files stayed behind: he sees that first.
+      if (lost.current !== before) return;
       const loaded = await make();
       // What the line shows is what goes.
       loaded.saver.edit({ text: latest.current, ...(topic.fresh && { subject: topic.subject }) });
