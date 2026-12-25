@@ -38,7 +38,7 @@ const product = (await at('../../../packages/worker/src/index.ts')).default;
 const other = (await at('./peer-worker.ts')).default;
 
 const PORT = Number(new URL(settings.apiUrl as string).port);
-const bucketUrl = `http://127.0.0.1:${PORT}/${process.env.MAIL_BUCKET}`;
+const bucketUrl = `http://127.0.0.1:${PORT}/${settings.bucket.bucket}`;
 const written = new Map<string, Date>();
 
 /** The bucket as a Worker sees it, on the same objects the S3 side serves. */
@@ -146,7 +146,7 @@ const refused = (status: number, code: number) => ({
 });
 
 async function sending(mail: Handed, authorization: string) {
-  const tokens = [process.env.MAIL_SEND_TOKEN, settings.peerToken];
+  const tokens = [settings.sendToken, settings.peerToken];
   if (!tokens.includes(authorization.replace(/^Bearer /, ''))) return refused(401, 10101);
   if (!mail.from.endsWith(`@${domain}`)) return refused(403, 10204);
   // As the provider does: the Message-ID is its own, whatever the mail said.

@@ -1,7 +1,10 @@
 /**
  * The mail loop's settings, from the environment alone: the addresses and keys of a real run
  * never appear in this repository. `LOOP_STAND_IN=1` runs it against the stand-in instead.
+ * All are named `LOOP_`, so that a server's own `.env` is never taken for them.
  */
+import { isAbsolute, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { STAND_IN } from './stand-in-env.ts';
 
 if (process.env.LOOP_STAND_IN) Object.assign(process.env, STAND_IN);
@@ -10,6 +13,14 @@ function need(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`the mail loop needs ${name}`);
   return value;
+}
+
+/** Where copies of real mail may be written: nowhere in the repository. */
+function outside(path: string | undefined): string | undefined {
+  if (!path) return undefined;
+  const from = relative(fileURLToPath(new URL('../../..', import.meta.url)), path);
+  if (isAbsolute(path) && (from === '..' || from.startsWith(`..${sep}`))) return path;
+  throw new Error('LOOP_EVIDENCE must be an absolute path outside the repository');
 }
 
 export const PORT = Number(process.env.LOOP_PORT || 3320);
@@ -23,9 +34,17 @@ export const settings = {
   bcc: need('LOOP_BCC').toLowerCase(),
   bounce: need('LOOP_BOUNCE').toLowerCase(),
   defer: need('LOOP_DEFER').toLowerCase(),
-  account: need('MAIL_ACCOUNT_ID'),
+  account: need('LOOP_ACCOUNT_ID'),
   /** Set for a stand-in only. */
-  apiUrl: process.env.MAIL_API_URL || undefined,
+  apiUrl: process.env.LOOP_API_URL || undefined,
+  /** What Jodmai itself sends and fetches with. */
+  sendToken: need('LOOP_SEND_TOKEN'),
+  bucket: {
+    bucket: need('LOOP_BUCKET'),
+    endpoint: need('LOOP_ENDPOINT'),
+    accessKeyId: need('LOOP_ACCESS_KEY_ID'),
+    secretAccessKey: need('LOOP_SECRET_ACCESS_KEY'),
+  },
   peerToken: need('LOOP_PEER_SEND_TOKEN'),
   peerBucket: {
     bucket: need('LOOP_PEER_BUCKET'),
@@ -41,8 +60,5 @@ export const settings = {
   retryMs: Number(process.env.LOOP_RETRY_MINUTES || 0) * 60_000,
   bigMegabytes: Number(process.env.LOOP_BIG_MB || 18),
   /** Where the stored copies are written for checks made outside, such as of their DKIM. */
-  evidence: process.env.LOOP_EVIDENCE || undefined,
+  evidence: outside(process.env.LOOP_EVIDENCE),
 };
-// What the app itself reads is checked here too, so that a missing one is said before it starts.
-for (const name of ['MAIL_BUCKET', 'MAIL_ENDPOINT', 'MAIL_ACCESS_KEY_ID']) need(name);
-for (const name of ['MAIL_SECRET_ACCESS_KEY', 'MAIL_SEND_TOKEN']) need(name);

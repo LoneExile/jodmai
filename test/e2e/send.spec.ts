@@ -191,13 +191,20 @@ test('words changed on another device are never written over unasked', async ({ 
   const { version } = await (await page.request.get(`/api/drafts/${id}`)).json();
   const phone = await page.request.put(`/api/drafts/${id}`, {
     headers: { 'if-match': `"${version}"`, origin: new URL(page.url()).origin },
-    data: { text: 'From the phone' },
+    data: {
+      text: 'From the phone',
+      cc: [{ address: 'cy@example.net' }],
+      bcc: [{ address: 'dee@example.net' }],
+    },
   });
   expect(phone.status()).toBe(200);
   await panel.getByRole('textbox', { name: 'Message' }).fill('From the laptop, more');
   await expect(panel).toContainText('This draft was changed on another device');
   await panel.getByRole('button', { name: 'Take the other' }).click();
   await expect(panel.getByRole('textbox', { name: 'Message' })).toHaveValue('From the phone');
+  // Whoever it will go to is on screen, wherever they were added.
+  await expect(panel.getByRole('button', { name: 'Remove cy@example.net' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Remove dee@example.net' })).toBeVisible();
 });
 
 /** What the page's other window or device does, through the same server. */
@@ -344,4 +351,19 @@ test('after a reload, a lost answer is still not another device', async ({ page 
   await expect(again.getByRole('status')).toContainText('Draft saved', { timeout: 15_000 });
   await expect(again).not.toContainText('changed on another device');
   await expect(again.getByRole('textbox', { name: 'Message' })).toHaveValue('One. Two. Three.');
+});
+
+test('an address is whole and in sight however long the name before it', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Write' }).first().click();
+  const to = composer(page).getByLabel('To', { exact: true });
+  await to.fill(`"Your own bank ${'. '.repeat(200)}" <thief@evil.test>`);
+  await to.press('Enter');
+  const chip = composer(page).getByRole('listitem').filter({ hasText: 'thief@evil.test' });
+  const outer = await chip.boundingBox();
+  const inner = await chip.getByText('thief@evil.test', { exact: true }).boundingBox();
+  expect(inner?.width).toBeGreaterThan(50);
+  expect((inner?.x ?? 0) + (inner?.width ?? 0)).toBeLessThanOrEqual(
+    (outer?.x ?? 0) + (outer?.width ?? 0),
+  );
 });

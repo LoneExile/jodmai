@@ -6,7 +6,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { fingerprint } from '../../../packages/core/src/fingerprint.ts';
 import { parseMail } from '../../../packages/core/src/mime.ts';
 import { virtualAuthenticator } from '../passkey.ts';
@@ -26,6 +26,19 @@ let page: Page;
 /** The Message-ID the provider gave the first mail, and the one of the app's answer. */
 let first = '';
 let answered = '';
+
+// The log of a real run shows no address: they are named by their part in the loop, and
+// what holds them is compared as true or false.
+const ROLES = new Map(
+  (['me', 'peer', 'bcc', 'bounce', 'defer'] as const).map((role) => [settings[role], role]),
+);
+const role = (address: string) => ROLES.get(address.toLowerCase()) ?? 'another';
+
+/** Types what a failed step must not repeat. */
+const typeAddress = (field: Locator, value: string) =>
+  field.fill(value).catch(() => {
+    throw new Error('an address could not be typed into its field');
+  });
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const bare = (id: string) => id.replace(/^<|>$/g, '');
@@ -102,7 +115,7 @@ async function files(id: string): Promise<Map<string, string>> {
 }
 
 const taken = (result: Awaited<ReturnType<typeof send>>['result']) => {
-  expect(result.kind, JSON.stringify(result)).toBe('accepted');
+  expect(result.kind === 'refused' ? result.code : result.kind).toBe('accepted');
   return result.kind === 'accepted' ? result.providerMessageId : '';
 };
 
@@ -114,10 +127,13 @@ test('a Thai mail arrives with the verdicts of the receiving server, as it was s
   const raw = await stored((await newest(subject)).id, 'small');
   const mail = await parseMail(raw, { trustedAuthServId: 'mx.cloudflare.net' });
   // Without these the loop proves nothing of a mail from outside.
-  expect(mail.authResults).toMatchObject({ spf: 'pass', dkim: 'pass', dmarc: 'pass' });
+  const { spf, dkim, dmarc } = mail.authResults;
+  expect({ spf, dkim, dmarc }).toEqual({ spf: 'pass', dkim: 'pass', dmarc: 'pass' });
   expect(mail.from?.name).toBe('สมชาย ใจดี');
   expect(mail.text.replace(/\r\n/g, '\n').trim()).toBe(HELLO);
-  expect(bare(mail.messageId ?? ''), 'the id the provider answered with').toBe(bare(first));
+  expect(bare(mail.messageId ?? '') === bare(first), 'it has the id the provider answered').toBe(
+    true,
+  );
 });
 
 test('files with Thai names and a picture in the text arrive byte for byte', async () => {
@@ -162,22 +178,24 @@ test('a reply from the screen keeps the thread, and the blind copy shows to nobo
   await page.getByRole('button', { name: 'Reply', exact: true }).first().click();
   const panel = page.getByRole('dialog');
   await panel.getByRole('button', { name: 'Cc', exact: true }).click();
-  await panel.getByLabel('Bcc', { exact: true }).fill(settings.bcc);
+  await typeAddress(panel.getByLabel('Bcc', { exact: true }), settings.bcc);
   await panel.getByRole('textbox', { name: 'Message' }).fill('ได้เลยครับ เจอกัน');
   await panel.getByRole('button', { name: 'Send', exact: true }).click();
   let copies: Arrival[] = [];
   await expect(async () => {
     copies = await arrivals(`Re: ${subject}`);
-    expect(copies.map((one) => one.to).sort()).toEqual([settings.bcc, settings.peer].sort());
+    expect(copies.map((one) => role(one.to)).sort()).toEqual(['bcc', 'peer']);
   }).toPass(WAIT);
   for (const copy of copies) {
-    expect(bare(copy.mail.inReplyTo[0] ?? '')).toBe(bare(first));
-    expect(copy.mail.references.map(bare)).toContain(bare(first));
-    expect(headOf(copy.raw)).not.toMatch(/^(resent-)?bcc:/im);
-    expect(copy.mail.text).toContain('ได้เลยครับ เจอกัน');
+    expect(bare(copy.mail.inReplyTo[0] ?? '') === bare(first), 'it answers the first').toBe(true);
+    expect(copy.mail.references.map(bare).includes(bare(first)), 'it cites the first').toBe(true);
+    expect(/^(resent-)?bcc:/im.test(headOf(copy.raw)), 'no Bcc header').toBe(false);
+    expect(copy.mail.text.includes('ได้เลยครับ เจอกัน'), 'the words written').toBe(true);
   }
   const toPeer = copies.find((one) => one.to === settings.peer) as Arrival;
-  expect(headOf(toPeer.raw).toLowerCase()).not.toContain(settings.bcc);
+  expect(headOf(toPeer.raw).toLowerCase().includes(settings.bcc), 'the blind one shows').toBe(
+    false,
+  );
   answered = toPeer.mail.messageId ?? '';
   expect(new Set(copies.map((one) => one.mail.messageId)).size).toBe(1);
 });
@@ -227,7 +245,7 @@ async function write(to: string, subject: string, body: string) {
   await page.goto('/inbox');
   await page.getByRole('button', { name: 'Write' }).first().click();
   const panel = page.getByRole('dialog');
-  await panel.getByLabel('To', { exact: true }).fill(to);
+  await typeAddress(panel.getByLabel('To', { exact: true }), to);
   await panel.getByLabel('Subject').fill(subject);
   await panel.getByRole('textbox', { name: 'Message' }).fill(body);
   await panel.getByRole('button', { name: 'Send', exact: true }).click();
@@ -237,7 +255,7 @@ async function write(to: string, subject: string, body: string) {
 const states = async (subject: string) =>
   Object.fromEntries(
     ((await newest(subject, 'sent')).send?.recipients ?? []).map((one) => [
-      one.address.toLowerCase(),
+      role(one.address),
       one.state,
     ]),
   );
@@ -247,13 +265,13 @@ test('a delivery and a bounce are told on the screen', async () => {
   const subject = `events ${RUN}`;
   await write(`${settings.peer}, ${settings.bounce}`, subject, 'One of you does not exist.');
   await expect(async () => {
-    expect(await states(subject)).toEqual({
-      [settings.peer]: 'delivered',
-      [settings.bounce]: 'bounced',
-    });
+    expect(await states(subject)).toEqual({ peer: 'delivered', bounce: 'bounced' });
   }).toPass(WAIT);
   await arrived(subject, 'sent');
-  await expect(page.getByRole('main')).toContainText(`Not delivered to ${settings.bounce}`);
+  const told = `Not delivered to ${settings.bounce}`;
+  await expect
+    .poll(async () => (await page.getByRole('main').innerText()).includes(told))
+    .toBe(true);
 });
 
 test('a mail turned away is tried again, and recognised as the same mail', async () => {
@@ -270,7 +288,7 @@ test('a mail turned away is tried again, and recognised as the same mail', async
   expect(new Set(prints).size).toBe(1);
   if (settings.events) {
     await expect(async () => {
-      expect(await states(subject)).toEqual({ [settings.defer]: 'delivered' });
+      expect(await states(subject)).toEqual({ defer: 'delivered' });
     }).toPass(WAIT);
   }
 });

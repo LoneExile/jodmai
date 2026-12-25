@@ -69,11 +69,16 @@ export type Arrival = {
   taken: boolean;
 };
 
+/** Mail kept before this run began is left unread: the other side names each by its time. */
+const SINCE = Date.now() - 10 * 60_000;
+const keptAt = (key: string) => Number(key.slice(key.lastIndexOf('/') + 1).split('-')[0]);
+
 /** Everything the other side holds under this subject, turned away or taken. */
 export async function arrivals(subject: string): Promise<Arrival[]> {
   const found: Arrival[] = [];
   for (const folder of ['inbound', 'failed']) {
-    for (const { key } of await store.list(`${prefix}${folder}/`, 1000)) {
+    for (const { key } of await store.list(`${prefix}${folder}/`, Number.MAX_SAFE_INTEGER)) {
+      if (keptAt(key) < SINCE) continue;
       const object = await store.get(key);
       if (!object) continue;
       const mail = await parseMail(object.bytes, { trustedAuthServId: 'mx.cloudflare.net' });

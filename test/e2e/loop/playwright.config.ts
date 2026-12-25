@@ -19,6 +19,8 @@ export default defineConfig({
   // A real provider takes minutes, not milliseconds.
   timeout: settings.waitMs + 60_000,
   use: { baseURL: ORIGIN },
+  // What Playwright keeps of a failure shows the screen, with the addresses of a real run.
+  preserveOutput: 'never',
   projects: [
     {
       name: 'chromium',
