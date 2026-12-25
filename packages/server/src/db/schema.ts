@@ -174,6 +174,8 @@ export interface DB {
     subject: Generated<string>;
     body_text: Generated<string>;
     body_html: string | null;
+    quoted_text: Generated<string | null>;
+    quoted_html: Generated<string | null>;
     in_reply_to: string | null;
     refs: Generated<string[]>;
     created_at: Created;

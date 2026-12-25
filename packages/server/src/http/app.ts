@@ -10,13 +10,16 @@ import { requireUser } from './require-user.ts';
 import { actionRoutes } from './routes/actions.ts';
 import { addressRoutes } from './routes/addresses.ts';
 import { authRoutes } from './routes/auth.ts';
+import { draftRoutes } from './routes/drafts.ts';
 import { eventRoutes } from './routes/events.ts';
 import { health } from './routes/health.ts';
 import { labelRoutes } from './routes/labels.ts';
 import { messageRoutes } from './routes/messages.ts';
+import { outboxRoutes } from './routes/outbox.ts';
 import { peopleRoutes } from './routes/people.ts';
 import { poked } from './routes/poke.ts';
 import { pushRoutes } from './routes/push.ts';
+import { replyRoutes } from './routes/replies.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { threadRoutes } from './routes/threads.ts';
 import { securityHeaders } from './security-headers.ts';
@@ -26,6 +29,14 @@ const PUBLIC =
   /^\/api\/(setup\/(state|register\/(options|verify))|auth\/(passkey\/(options|verify)|recover))$/;
 const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 const MAX_BODY = 64 * 1024;
+/** A draft holds the mail quoted under it; a file, what a mail can carry. */
+const MAX_DRAFT_BODY = 3 * 1024 * 1024;
+const MAX_FILE_BODY = 19 * 1024 * 1024;
+const DRAFT = /^\/api\/drafts(\/|$)/;
+const DRAFT_FILE = /^\/api\/drafts\/[^/]+\/files$/;
+
+const upTo = (maxSize: number) =>
+  bodyLimit({ maxSize, onError: (c) => c.json({ error: 'too large' }, 413) });
 
 function api(deps: Deps): Hono<Env> {
   const routes = new Hono<Env>();
@@ -46,7 +57,12 @@ function api(deps: Deps): Hono<Env> {
     }
     return PUBLIC.test(c.req.path) ? next() : signedIn(c, next);
   });
-  routes.use(bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: 'too large' }, 413) }));
+  const [small, draft, file] = [upTo(MAX_BODY), upTo(MAX_DRAFT_BODY), upTo(MAX_FILE_BODY)];
+  routes.use((c, next) => {
+    const { path } = c.req;
+    if (DRAFT_FILE.test(path)) return file(c, next);
+    return (DRAFT.test(path) ? draft : small)(c, next);
+  });
 
   routes.route('/', authRoutes(deps));
   routes.route('/addresses', addressRoutes(deps));
@@ -57,6 +73,9 @@ function api(deps: Deps): Hono<Env> {
   routes.route('/', labelRoutes(deps));
   routes.route('/', eventRoutes(deps));
   routes.route('/', peopleRoutes(deps));
+  routes.route('/', draftRoutes(deps));
+  routes.route('/', outboxRoutes(deps));
+  routes.route('/', replyRoutes(deps));
   routes.route('/', pushRoutes(deps));
   routes.all('*', (c) => c.json({ error: 'not found' }, 404));
   return routes;

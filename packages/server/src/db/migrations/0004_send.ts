@@ -17,6 +17,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       subject text not null default '',
       body_text text not null default '',
       body_html text,
+      -- A forwarded mail, sent under his words as it was.
+      quoted_text text,
+      quoted_html text,
       in_reply_to text,
       refs text[] not null default '{}',
       created_at timestamptz not null default now(),

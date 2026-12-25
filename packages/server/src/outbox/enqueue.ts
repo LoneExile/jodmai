@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { addressKey, untagged } from '@jodmai/core/address';
 import { UnreadableMail } from '@jodmai/core/mime';
+import { escapeHtml } from '@jodmai/core/reply';
 import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
 import { lockOwner } from '../ingest/derived.ts';
@@ -77,6 +78,20 @@ async function undoSeconds(trx: Db, ownerId: string): Promise<number> {
     : DEFAULT_UNDO_SECONDS;
 }
 
+/** His words, and under them what a forward sends along. */
+function body(draft: {
+  body_text: string;
+  body_html: string | null;
+  quoted_text: string | null;
+  quoted_html: string | null;
+}): { text: string; html: string | null } {
+  const { body_text: words, body_html: written, quoted_text: under, quoted_html: asSent } = draft;
+  const text = under ? `${words}\n\n${under}` : words;
+  if (!asSent) return { text, html: written };
+  const above = written ?? `<div>${words.split('\n').map(escapeHtml).join('<br>')}</div>`;
+  return { text, html: `${above}\n${asSent}` };
+}
+
 /**
  * Queues one send of a draft. Asked again while that send stands, or after it went, it
  * answers with the same one and queues nothing.
@@ -132,8 +147,7 @@ export async function enqueueSend(
       cc: draft.cc_list,
       bcc: draft.bcc_list,
       subject: draft.subject,
-      text: draft.body_text,
-      html: draft.body_html,
+      ...body(draft),
       inReplyTo: draft.in_reply_to,
       references: draft.refs,
       files: await Promise.all(

@@ -1,5 +1,7 @@
 /** What the server answers when the page reads mail. */
-import type { Verdict } from './types.ts';
+import type { OutboxState } from './outbox-state.ts';
+import type { ReplyMode } from './reply.ts';
+import type { Addr, Verdict } from './types.ts';
 
 /** Pictures a reader sees in place; anything else is a file whatever refers to it. */
 export const PICTURE_TYPES = /^image\/(png|jpeg|gif|webp|avif)$/;
@@ -107,6 +109,56 @@ export type Listed = {
   marks: Marks;
 };
 
+/** Where the sending of a mail of his stands. */
+export type SendState = {
+  outboxId: string;
+  state: Exclude<OutboxState, 'cancelled'>;
+  /** Until then it can be undone. */
+  sendAfter: string;
+  /** Why it did not go, or waits; `code` names a refusal. */
+  reason: string | null;
+  code: string | null;
+  recipients: { address: string; state: string }[];
+};
+
+export type DraftMode = 'new' | ReplyMode;
+
+export type DraftFile = {
+  id: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  /** A picture the text shows where it stands. */
+  inline: boolean;
+};
+
+/** A mail being written. Its version grows with every change. */
+export type Draft = {
+  id: string;
+  version: number;
+  mode: DraftMode;
+  /** The conversation it answers in. */
+  threadId: string | null;
+  from: string;
+  to: Addr[];
+  cc: Addr[];
+  bcc: Addr[];
+  subject: string;
+  text: string;
+  html: string | null;
+  /** What a forward sends along under his words; he reads it, and does not edit it. */
+  quoted: string | null;
+  files: DraftFile[];
+  /** Set while a send of it stands: it cannot be changed then. */
+  send: SendState | null;
+  updatedAt: string;
+};
+
+export type DraftListed = Pick<Draft, 'id' | 'subject' | 'to' | 'threadId' | 'updatedAt'> & {
+  preview: string;
+  state: SendState['state'] | null;
+};
+
 export type Summary = {
   id: string;
   from: Person;
@@ -120,6 +172,8 @@ export type Summary = {
   starred: boolean;
   attachments: number;
   marks: Marks;
+  /** For a mail sent from here: where its sending stands. */
+  send?: SendState;
 };
 
 export type ThreadView = {

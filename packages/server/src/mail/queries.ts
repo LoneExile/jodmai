@@ -6,6 +6,7 @@ import type {
   Marks,
   MessageView,
   Person,
+  SendState,
   Summary,
   ThreadView,
 } from '@jodmai/core/api';
@@ -15,6 +16,7 @@ import { type RawBuilder, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import type { Derived, ParticipantRole } from '../db/schema.ts';
 import { ownerAddresses } from '../ingest/derived.ts';
+import { sendStates } from '../outbox/state.ts';
 import { latestSeq } from './changes.ts';
 
 /** Messages of a conversation given at once; the rest come when asked for. */
@@ -404,9 +406,11 @@ function summary(
   row: Row,
   owner: Acquaintances,
   { to, cc, unlisted }: { to: Person[]; cc: Person[]; unlisted: number },
+  send?: SendState,
 ): Summary {
   const { from, marks } = judge(row, owner);
   return {
+    ...(send && { send }),
     id: row.id,
     from,
     marks,
@@ -502,10 +506,14 @@ export async function threadView(
       page.map((row) => row.id),
     )
     .execute();
+  const sends = await sendStates(
+    db,
+    page.map((row) => row.id),
+  );
   return {
     id: threadId,
     subject: newest.subject,
-    messages: page.map((row) => summary(row, owner, of(row.id))),
+    messages: page.map((row) => summary(row, owner, of(row.id), sends.get(row.id))),
     earlier: rows.length > PAGE ? writeCursor({ at: oldest.at, id: oldest.id }) : null,
     seq,
     labels: labelled.map((row) => row.label_id),
@@ -545,7 +553,8 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
     .orderBy(sql`string_to_array(part_id, '.')::int[]`)
     .execute();
   const { to, cc, bcc, replyTo, unlisted } = of(id);
-  const { attachments: _, ...rest } = summary(row, owner, { to, cc, unlisted });
+  const send = (await sendStates(db, [row.id])).get(row.id);
+  const { attachments: _, ...rest } = summary(row, owner, { to, cc, unlisted }, send);
   const sender = await db
     .selectFrom('person_addresses as a')
     .innerJoin('people as p', 'p.id', 'a.person_id')

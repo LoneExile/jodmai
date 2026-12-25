@@ -1,0 +1,166 @@
+/** The draft a reply or a forward starts as, made from the message itself. */
+import { buildReply, escapeHtml, quoteForReply, type ReplyMode } from '@jodmai/core/reply';
+import type { Addr, ParsedMail } from '@jodmai/core/types';
+import type { BlobStore } from '../blobs/index.ts';
+import type { Db } from '../db/client.ts';
+import { fault, lockOwner, sendStateOf } from '../ingest/derived.ts';
+import type { Log } from '../log.ts';
+import { judgeMessage } from '../mail/queries.ts';
+import type { MailReader } from '../mail/reader.ts';
+import { DraftError, keepFile, type NewFile, ownAddresses } from './drafts.ts';
+
+export type ReplyDeps = { db: Db; blobs: BlobStore; reader: MailReader; log: Log };
+
+const named = (one: Addr) => (one.name ? `${one.name} <${one.address}>` : one.address);
+
+/** What a forward says above the mail it sends on. Its Bcc is nobody's business. */
+function header(mail: ParsedMail, subject: string, at: string): string[] {
+  return [
+    ...(mail.from ? [`From: ${named(mail.from)}`] : []),
+    `Date: ${at}`,
+    `Subject: ${subject}`,
+    ...(mail.to.length > 0 ? [`To: ${mail.to.map(named).join(', ')}`] : []),
+    ...(mail.cc.length > 0 ? [`Cc: ${mail.cc.map(named).join(', ')}`] : []),
+  ];
+}
+
+export async function replyDraft(
+  { db, blobs, reader, log }: ReplyDeps,
+  ownerId: string,
+  request: { messageId: string; mode: ReplyMode; timeZone?: string },
+): Promise<string> {
+  const message = await db
+    .selectFrom('messages')
+    .select([
+      'id',
+      'blob',
+      'direction',
+      'wire_id',
+      'subject',
+      'from_name',
+      'from_addr',
+      'received_at',
+      'sent_at',
+      'body_text',
+    ])
+    .where('id', '=', request.messageId)
+    .where('owner_id', '=', ownerId)
+    .executeTakeFirst();
+  if (!message) throw new DraftError('gone');
+  const forward = request.mode === 'forward';
+  const raw = await blobs.get(message.blob);
+  // A forward takes the whole mail with it; a reply needs only what its headers say.
+  let whole = true;
+  const mail = await (forward ? reader.parse(raw) : reader.headers(raw)).catch(async (error) => {
+    log.error(`a mail to be sent on could not be read whole: ${fault(error)}`);
+    whole = false;
+    return reader.headers(raw);
+  });
+
+  const addresses = await ownAddresses(db, ownerId);
+  if (!addresses.fallback) throw new DraftError('no_sender');
+  const delivery = await db
+    .selectFrom('deliveries')
+    .select('envelope_to')
+    .where('message_ref', '=', message.id)
+    .where('envelope_to', 'is not', null)
+    .orderBy('claims', 'desc')
+    .executeTakeFirst();
+  // The id the world knows it by. What was sent from here is known by the provider's, and
+  // where that was never heard, by none. A hashed id is ours alone and is never written.
+  const own = await sendStateOf(db, message.id);
+  const wire = message.wire_id && !message.wire_id.startsWith('sha256:') ? message.wire_id : null;
+  const wireId = wire ?? (own ? null : mail.messageId);
+  const reply = buildReply({
+    target: {
+      wireId,
+      references: mail.references.length > 0 ? mail.references : mail.inReplyTo.slice(0, 1),
+      from: mail.from,
+      replyTo: mail.replyTo,
+      to: mail.to,
+      cc: mail.cc,
+      bcc: mail.bcc,
+      subject: mail.subject || message.subject,
+      direction: message.direction,
+      deliveredTo: delivery?.envelope_to ?? null,
+      listPost: mail.listPost,
+    },
+    me: addresses.all,
+    sendable: addresses.sendable,
+    fallbackFrom: addresses.fallback,
+    mode: request.mode,
+  });
+
+  const signature = addresses.signature(reply.from);
+  const signed = signature ? `-- \n${signature}` : '';
+  const signedHtml = signature
+    ? `<p>-- <br>${signature.split('\n').map(escapeHtml).join('<br>')}</p>`
+    : '';
+  const at = message.sent_at ?? message.received_at;
+  const author = mail.from ? named(mail.from) : (message.from_name ?? message.from_addr ?? '');
+  const quote = quoteForReply({
+    at,
+    name: mail.from?.name || mail.from?.address || author,
+    text: message.body_text,
+    ...(request.timeZone && { timeZone: request.timeZone }),
+  });
+  const text = forward
+    ? signed && `\n\n${signed}`
+    : ['', '', ...(signed ? [signed, ''] : []), quote.text].join('\n');
+  const html = forward ? null : `<p></p>${signedHtml}${quote.html}`;
+  let quotedText: string | null = null;
+  let quotedHtml: string | null = null;
+  const files: NewFile[] = [];
+  if (forward) {
+    const lines = header(mail, mail.subject || message.subject, mail.dateText ?? at.toUTCString());
+    quotedText = `---------- Forwarded message ----------\n${lines.join('\n')}\n\n${message.body_text}`;
+    if (whole && mail.html !== null) {
+      let original = mail.html;
+      // A mail that looks like a trick is sent on with its links off, as it is read.
+      const verdict = await judgeMessage(db, ownerId, message.id);
+      if (verdict?.marks.suspicious) original = (await reader.defuse(original)).html;
+      quotedHtml = `<p>---------- Forwarded message ----------<br>${lines.map(escapeHtml).join('<br>')}</p>\n${original}`;
+    }
+    if (whole) {
+      for (const part of mail.parts) {
+        const read = await reader.part(message.blob, async () => raw, part.partId);
+        if (!read) continue;
+        files.push({
+          filename: part.filename,
+          contentType: part.contentType,
+          bytes: read.bytes,
+          contentId: part.placed ? part.contentId : null,
+        });
+      }
+    } else {
+      // Unreadable or too much to take apart: it goes along as it came.
+      files.push({ filename: 'original.eml', contentType: 'application/octet-stream', bytes: raw });
+    }
+  }
+
+  return db.transaction().execute(async (trx) => {
+    await lockOwner(trx, ownerId);
+    const { id } = await trx
+      .insertInto('drafts')
+      .values({
+        owner_id: ownerId,
+        mode: request.mode,
+        reply_to: message.id,
+        from_address: reply.from,
+        to_list: JSON.stringify(reply.to),
+        cc_list: JSON.stringify(reply.cc),
+        bcc_list: JSON.stringify(reply.bcc),
+        subject: reply.subject,
+        body_text: text,
+        body_html: html,
+        quoted_text: quotedText,
+        quoted_html: quotedHtml,
+        in_reply_to: reply.inReplyTo,
+        refs: reply.references,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    for (const file of files) await keepFile(trx, blobs, ownerId, id, file);
+    return id;
+  });
+}

@@ -163,7 +163,7 @@ export function fitReferences(ids: string[], maxBytes = 2000): string[] {
 const MOST_QUOTED = 50_000;
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
-const escaped = (value: string) => value.replace(/[&<>"]/g, (c) => ENTITIES[c] as string);
+export const escapeHtml = (value: string) => value.replace(/[&<>"]/g, (c) => ENTITIES[c] as string);
 
 /** `Tue, 22 Dec 2026 at 09:05`, built from parts: the joining words differ between runtimes. */
 function when(at: Date, timeZone: string | undefined): string {
@@ -210,6 +210,6 @@ export function quoteForReply(q: {
       opening,
       ...lines.map((line) => (line.startsWith('>') ? `>${line}` : line ? `> ${line}` : '>')),
     ].join('\n'),
-    html: `<p>${escaped(opening)}</p>\n<blockquote>${lines.map(escaped).join('<br>\n')}</blockquote>`,
+    html: `<p>${escapeHtml(opening)}</p>\n<blockquote>${lines.map(escapeHtml).join('<br>\n')}</blockquote>`,
   };
 }
