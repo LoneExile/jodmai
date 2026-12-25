@@ -197,6 +197,7 @@ white. One that sets any colour is shown on white, as sent.
 ## Known limits
 
 - One account.
+- A blocked sender cannot be unblocked yet: their mail goes to Spam from then on.
 - No address suggestions while writing, and a picture goes as an attached file, not in the text.
 - Notifications are sorted by fixed English and Thai word lists; what they miss stays unread in the
   list. There is no offline reading yet.
