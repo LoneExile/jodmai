@@ -183,6 +183,27 @@ describe('sending', () => {
     expect(await problems()).toEqual([]);
   });
 
+  it('says so when the provider answers that one of them bounced', async () => {
+    const { outboxId, messageId } = await queue({ cc: [{ address: 'bo@example.net' }] });
+    pass(8);
+    await sendNext(
+      sender({
+        outbound: {
+          send: async () => ({
+            kind: 'accepted',
+            providerMessageId: 'id@example.org',
+            recipients: [
+              { address: 'ann@example.com', state: 'delivered' },
+              { address: 'bo@example.net', state: 'bounced' },
+            ],
+          }),
+        },
+      }),
+    );
+    expect((await row(outboxId)).state).toBe('sent');
+    expect(await problems()).toEqual([{ message_id: messageId, kind: 'send_problem' }]);
+  });
+
   it('keeps the file it will send while it waits', async () => {
     const { outboxId } = await queue();
     const { blob } = await row(outboxId);

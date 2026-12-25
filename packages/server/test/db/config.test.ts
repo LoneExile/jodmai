@@ -73,6 +73,30 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...env, STORAGE: 'disk' })).toThrow(/STORAGE/);
   });
 
+  it('sends only with a bucket, an account and a token, over TLS', () => {
+    const bucket = { MAIL_BUCKET: 'b', MAIL_ACCESS_KEY_ID: 'k', MAIL_SECRET_ACCESS_KEY: 's' };
+    expect(loadConfig(env)).toMatchObject({ sendDailyLimit: 200 });
+    expect(loadConfig({ ...env, ...bucket }).mail?.send).toBeUndefined();
+    const sending = { ...env, ...bucket, MAIL_SEND_TOKEN: 't', MAIL_ACCOUNT_ID: 'a' };
+    expect(loadConfig({ ...sending, SEND_DAILY_LIMIT: '50' })).toMatchObject({
+      sendDailyLimit: 50,
+      mail: { send: { accountId: 'a', sendToken: 't' } },
+    });
+    expect(loadConfig({ ...sending, MAIL_API_URL: 'http://localhost:9/v4/' }).mail?.send).toEqual({
+      accountId: 'a',
+      sendToken: 't',
+      apiUrl: 'http://localhost:9/v4',
+    });
+    expect(() => loadConfig({ ...env, MAIL_SEND_TOKEN: 't' })).toThrow(/MAIL_BUCKET/);
+    expect(() => loadConfig({ ...sending, MAIL_ACCOUNT_ID: '' })).toThrow(/MAIL_ACCOUNT_ID/);
+    for (const address of ['http://api.example.com', 'https://u:p@api.example.com', 'nonsense']) {
+      expect(() => loadConfig({ ...sending, MAIL_API_URL: address })).toThrow(/MAIL_API_URL/);
+    }
+    for (const limit of ['0', '-1', '1.5', 'many']) {
+      expect(() => loadConfig({ ...env, SEND_DAILY_LIMIT: limit })).toThrow(/SEND_DAILY_LIMIT/);
+    }
+  });
+
   it('reads the optional settings', () => {
     const config = loadConfig({
       ...env,

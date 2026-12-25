@@ -48,14 +48,16 @@ export function outboundContract(name: string, factory: OutboundSetup): void {
     it('hands the message over unchanged and reports every recipient', async () => {
       const { sender, accepted } = await factory();
       const recipients = ['a@example.net', 'b@example.net'];
-      const result = await sender.send({ from: 'me@example.org', recipients, mime: raw });
+      // What the app builds is text: headers in ASCII, a body that may not be.
+      const mime = new TextEncoder().encode('Subject: hi\r\n\r\nสวัสดี \t\r\n');
+      const result = await sender.send({ from: 'me@example.org', recipients, mime });
       expect(result).toMatchObject({
         kind: 'accepted',
         providerMessageId: expect.stringMatching(/./),
       });
       if (result.kind !== 'accepted') return;
       expect(result.recipients.map((r) => r.address)).toEqual(recipients);
-      expect(await accepted()).toEqual([raw]);
+      expect(await accepted()).toEqual([mime]);
     });
   });
 }

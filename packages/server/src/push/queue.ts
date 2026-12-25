@@ -188,6 +188,26 @@ const dueNotifications = (db: Db, now: Date) =>
     .limit(BATCH)
     .execute();
 
+/** What is wrong with the send of a mail now, if anything still is. */
+async function problemOf(db: Db, messageId: string) {
+  const send = await db
+    .selectFrom('outbox')
+    .select(['id', 'state'])
+    .where('message_id', '=', messageId)
+    .where('replaced_by', 'is', null)
+    .executeTakeFirst();
+  if (send?.state === 'failed' || send?.state === 'unknown') return send.state;
+  if (send?.state !== 'sent') return null;
+  const missed = await db
+    .selectFrom('outbox_recipients')
+    .select('address')
+    .where('outbox_id', '=', send.id)
+    .where('state', 'in', ['bounced', 'suppressed', 'failed', 'complained'])
+    .limit(1)
+    .executeTakeFirst();
+  return missed ? 'bounced' : null;
+}
+
 /** What a queued notification says to a device, and where a press on it leads. */
 async function telling(
   db: Db,
@@ -200,16 +220,11 @@ async function telling(
     .executeTakeFirst();
   if (!mail) return null;
   if (due.kind === 'send_problem') {
-    const send = await db
-      .selectFrom('outbox')
-      .select('state')
-      .where('message_id', '=', due.message_id)
-      .where('replaced_by', 'is', null)
-      .executeTakeFirst();
-    if (send?.state !== 'failed' && send?.state !== 'unknown') return null;
+    const what = await problemOf(db, due.message_id);
+    if (!what) return null;
     return {
       url: `/sent/${mail.thread_id}`,
-      alert: (prefs) => problemPayload(mail.subject, send.state === 'unknown', prefs),
+      alert: (prefs) => problemPayload(mail.subject, what, prefs),
     };
   }
   const verdict = await judgeMessage(db, due.owner_id, due.message_id);

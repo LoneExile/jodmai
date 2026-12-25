@@ -13,6 +13,9 @@ import { consoleLog as log } from './log.ts';
 import { createMailReader } from './mail/reader.ts';
 import { runSweep } from './mail/sweep.ts';
 import { resolvePublic } from './net/public-address.ts';
+import { runEvents } from './outbox/events.ts';
+import { openSending } from './outbox/open.ts';
+import { runSender } from './outbox/sender.ts';
 import { vapidKeys } from './push/keys.ts';
 import { runNotifier } from './push/queue.ts';
 import { pushSender } from './push/send.ts';
@@ -60,12 +63,32 @@ try {
   const notifier = runNotifier({ db, log, clock, send }, stop.signal);
   const puller =
     source && pull && runPuller({ db, blobs, reader, log, source, status: pull }, stop.signal);
+  const sending = config.mail?.send && openSending(config.mail, config.mail.send);
+  const sender =
+    sending &&
+    runSender(
+      {
+        db,
+        blobs,
+        outbound: sending.provider.outbound,
+        markers: sending.markers,
+        log,
+        clock,
+        dailyLimit: config.sendDailyLimit,
+      },
+      stop.signal,
+    );
+  const events =
+    sending?.provider.events &&
+    runEvents({ db, log, clock, events: sending.provider.events }, stop.signal);
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, () => {
       stop.abort();
       server.close(async () => {
         // The message in hand is finished; being killed first loses nothing either.
         await puller;
+        await sender;
+        await events;
         await indexer;
         await sweep;
         await notifier;

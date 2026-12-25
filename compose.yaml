@@ -20,6 +20,9 @@ services:
       MAIL_ACCESS_KEY_ID: ${MAIL_ACCESS_KEY_ID:-}
       MAIL_SECRET_ACCESS_KEY: ${MAIL_SECRET_ACCESS_KEY:-}
       POKE_SECRET: ${POKE_SECRET:-}
+      MAIL_SEND_TOKEN: ${MAIL_SEND_TOKEN:-}
+      MAIL_ACCOUNT_ID: ${MAIL_ACCOUNT_ID:-}
+      SEND_DAILY_LIMIT: ${SEND_DAILY_LIMIT:-}
     volumes:
       - data:/data
     read_only: true

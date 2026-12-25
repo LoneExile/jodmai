@@ -35,7 +35,11 @@ export type Config = {
     endpoint?: string;
     accessKeyId: string;
     secretAccessKey: string;
+    /** Sending through Email Sending; without it the app only receives. */
+    send?: { accountId: string; sendToken: string; apiUrl?: string };
   };
+  /** Recipients the server sends to in any 24 hours, at most. */
+  sendDailyLimit: number;
   /** Signs the Worker's word that mail is waiting. */
   pokeSecret?: string;
   /**
@@ -57,6 +61,17 @@ function appUrl(value: string, problems: string[]): URL {
     problems.push('APP_URL must use https for anything but localhost');
   }
   return url ?? new URL('http://localhost');
+}
+
+/** Where the sending token goes: over TLS, but for a stand-in on this machine. */
+function apiUrl(value: string, problems: string[]): string {
+  const url = URL.parse(value);
+  const secure =
+    url?.protocol === 'https:' || (url?.protocol === 'http:' && LOCAL_HOST.test(url.hostname));
+  if (!url || !secure || url.username || url.password || url.search || url.hash) {
+    problems.push('MAIL_API_URL must be an https address, or http on localhost');
+  }
+  return value.replace(/\/+$/, '');
 }
 
 const PREFIX = /^(0|[1-9]\d{0,2})$/;
@@ -158,8 +173,23 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
         ...(env.MAIL_ENDPOINT && { endpoint: env.MAIL_ENDPOINT }),
         accessKeyId: required('MAIL_ACCESS_KEY_ID'),
         secretAccessKey: required('MAIL_SECRET_ACCESS_KEY'),
+        ...(env.MAIL_SEND_TOKEN && {
+          send: {
+            accountId: required('MAIL_ACCOUNT_ID'),
+            sendToken: env.MAIL_SEND_TOKEN,
+            ...(env.MAIL_API_URL && { apiUrl: apiUrl(env.MAIL_API_URL, problems) }),
+          },
+        }),
       }
     : undefined;
+  // Without the bucket a send could not be noted before it goes.
+  if (env.MAIL_SEND_TOKEN && !env.MAIL_BUCKET) {
+    problems.push('MAIL_SEND_TOKEN needs MAIL_BUCKET: a send is noted in the mail bucket');
+  }
+  const sendDailyLimit = Number(env.SEND_DAILY_LIMIT || 200);
+  if (!(Number.isInteger(sendDailyLimit) && sendDailyLimit > 0)) {
+    problems.push('SEND_DAILY_LIMIT must be a whole number above 0');
+  }
 
   const config: Config = {
     appUrl: url ? appUrl(url, problems) : new URL('http://localhost'),
@@ -171,6 +201,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     webDir: env.WEB_DIR || fileURLToPath(new URL('../../web/dist', import.meta.url)),
     ...(env.SETUP_CODE && { setupCode: env.SETUP_CODE }),
     ...(mail && { mail }),
+    sendDailyLimit,
     ...(env.POKE_SECRET && { pokeSecret: env.POKE_SECRET }),
   };
   const { TRUSTED_PROXY: peers, TRUSTED_PROXY_HEADER: header } = env;

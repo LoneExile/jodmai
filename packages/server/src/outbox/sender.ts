@@ -10,6 +10,7 @@ import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
 import { fault } from '../ingest/derived.ts';
 import type { Log } from '../log.ts';
+import { queueProblem } from '../push/queue.ts';
 import type { Marker, SendMarkers } from './markers.ts';
 import { stripBcc } from './mime.ts';
 import { held, moved, notSent, type Send, sent, takeBack } from './settle.ts';
@@ -121,6 +122,12 @@ async function apply(trx: Db, send: Send, outcome: Outcome, now: Date): Promise<
           .where('outbox_id', '=', send.id)
           .where('address', '=', address)
           .execute();
+      }
+      if (
+        send.message_id &&
+        outcome.recipients.some((one) => one.state === 'bounced' || one.state === 'suppressed')
+      ) {
+        await queueProblem(trx, send.owner_id, send.message_id, now);
       }
       return;
     case 'refused':
