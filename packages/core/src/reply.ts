@@ -2,7 +2,9 @@
  * What a reply or a forward starts out as. Everything comes from the message answered and from
  * which addresses are the owner's; who it goes to is decided here and shown before it is sent.
  */
+
 import { addressKey, parseAddress, untagged } from './address.ts';
+import { splitText } from './quote.ts';
 import { forwardSubject, replySubject } from './subject.ts';
 import type { Addr } from './types.ts';
 
@@ -212,4 +214,23 @@ export function quoteForReply(q: {
     ].join('\n'),
     html: `<p>${escapeHtml(opening)}</p>\n<blockquote>${lines.map(escapeHtml).join('<br>\n')}</blockquote>`,
   };
+}
+
+/**
+ * The text with the signature of one address in place of another's: `-- ` and the lines under
+ * it. A signature he has changed by hand is his words and stays. With none before, the new one
+ * goes under what he wrote, above what is quoted, where `add` says a signature belongs.
+ */
+export function resign(text: string, old: string, next: string, add: boolean): string {
+  const block = (signature: string) => `-- \n${signature}`;
+  if (old) {
+    if (!text.includes(block(old))) return text;
+    if (next) return text.replace(block(old), () => block(next));
+    return text.replace(`\n\n${block(old)}`, '').replace(block(old), '');
+  }
+  if (!next || !add) return text;
+  const at = splitText(text).quoteStart ?? text.length;
+  const own = text.slice(0, at).replace(/\n+$/, '');
+  const under = text.slice(at);
+  return `${own}\n\n${block(next)}${under && `\n\n${under}`}`;
 }

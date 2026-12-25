@@ -9,6 +9,7 @@ import { fault, lockOwner, sendStateOf } from '../ingest/derived.ts';
 import type { Log } from '../log.ts';
 import { judgeMessage } from '../mail/queries.ts';
 import type { MailReader } from '../mail/reader.ts';
+import { readSettings } from '../mail/settings.ts';
 import { DraftError, keepFile, type NewFile, ownAddresses, replaceDraft } from './drafts.ts';
 import { stripBcc } from './mime.ts';
 
@@ -139,7 +140,8 @@ export async function replyDraft(
     request,
   );
 
-  const signature = addresses.signature(reply.from);
+  const signs = forward || (await readSettings(db, ownerId)).signOnReplies;
+  const signature = signs ? addresses.signature(reply.from) : '';
   const signed = signature ? `-- \n${signature}` : '';
   const signedHtml = signature
     ? `<p>-- <br>${signature.split('\n').map(escapeHtml).join('<br>')}</p>`

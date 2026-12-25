@@ -161,14 +161,61 @@ test('an address being typed is offered from those he has written to', async ({ 
   const composer = page.getByRole('dialog');
   const to = composer.getByRole('combobox', { name: 'To' });
   await to.fill('marr');
-  await expect(composer.getByRole('option')).toHaveText(/Theo Marr.*theo@marr\.example/);
+  const offered = composer.getByRole('listbox', { name: 'People' }).getByRole('option');
+  await expect(offered).toHaveText(/Theo Marr.*theo@marr\.example/);
   // Escape puts the list away and leaves the window.
   await to.press('Escape');
-  await expect(composer.getByRole('option')).toHaveCount(0);
+  await expect(offered).toHaveCount(0);
   await expect(composer).toBeVisible();
   await to.fill('mar');
   await to.press('Enter');
   await expect(composer.getByRole('button', { name: 'Remove theo@marr.example' })).toBeVisible();
   await expect(to).toHaveValue('');
+  await discard(page);
+});
+
+test('a signature is written for each address, and follows the From line', async ({ page }) => {
+  await open(page);
+  await page.goto('/settings/addresses');
+  const addresses = page.getByRole('list', { name: 'Your addresses' });
+  await expect(addresses.getByRole('listitem').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Add address' }).click();
+  await page.getByLabel('Address', { exact: true }).fill('shop@example.org');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(addresses).toContainText('shop@example.org');
+  await page.getByRole('button', { name: 'Edit shop@example.org' }).click();
+  await page.getByLabel('Name').fill('The Shop');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(addresses.getByRole('listitem').filter({ hasText: 'shop@' })).toContainText(
+    'The Shop · can send',
+  );
+
+  await page.getByRole('button', { name: 'Signature', exact: true }).click();
+  for (const [address, signature] of [
+    ['me@example.org', 'Arin'],
+    ['shop@example.org', 'The Shop\nOpen daily'],
+  ] as const) {
+    await page.getByRole('button', { name: address, exact: true }).click();
+    await page.getByLabel(`Signature of ${address}`).fill(signature);
+    await page.getByRole('button', { name: 'Save signature' }).click();
+    await expect(page.getByRole('status')).toHaveText('Saved');
+  }
+
+  await page.goto('/inbox');
+  await page.getByRole('button', { name: 'Write' }).first().click();
+  const composer = page.getByRole('dialog');
+  const body = composer.getByRole('textbox', { name: 'Message' });
+  const from = composer.getByRole('combobox', { name: 'From' });
+  await from.selectOption('me@example.org');
+  await expect(body).toHaveValue('\n\n-- \nArin');
+  await body.fill('See you.\n\n-- \nArin');
+  await from.selectOption('shop@example.org');
+  await expect(body).toHaveValue('See you.\n\n-- \nThe Shop\nOpen daily');
+  // And in formatted words.
+  await composer.getByRole('button', { name: 'Formatting' }).click();
+  await from.selectOption('me@example.org');
+  await expect(body).toContainText('Arin');
+  await expect(body).not.toContainText('Open daily');
+  await expect(body).toContainText('See you.');
   await discard(page);
 });

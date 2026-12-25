@@ -1,5 +1,11 @@
 import { splitText } from '@jodmai/core/quote';
-import { buildReply, fitReferences, quoteForReply, type ReplyInput } from '@jodmai/core/reply';
+import {
+  buildReply,
+  fitReferences,
+  quoteForReply,
+  type ReplyInput,
+  resign,
+} from '@jodmai/core/reply';
 import { forwardSubject, replySubject } from '@jodmai/core/subject';
 import { describe, expect, it } from 'vitest';
 
@@ -270,5 +276,30 @@ describe('quoteForReply', () => {
     expect(text.isWellFormed()).toBe(true);
     expect(text).toContain('…');
     expect(text).not.toContain('tail');
+  });
+});
+
+describe('the signature follows the From address', () => {
+  const quoted = 'On Sun, 1 Nov 2026 at 10:00, Ann wrote:\n> Lunch?';
+
+  it('takes the place of the other one, above what is quoted', () => {
+    const text = `Yes.\n\n-- \nArin\n\n${quoted}`;
+    expect(resign(text, 'Arin', 'The Shop\nOpen daily', true)).toBe(
+      `Yes.\n\n-- \nThe Shop\nOpen daily\n\n${quoted}`,
+    );
+    expect(resign(text, 'Arin', '', true)).toBe(`Yes.\n\n${quoted}`);
+    expect(resign('\n\n-- \nArin', 'Arin', '$& co', true)).toBe('\n\n-- \n$& co');
+  });
+
+  it('leaves what he changed by hand', () => {
+    expect(resign('Hi\n\n-- \nArin, on holiday', 'The Shop', 'Arin', true)).toBe(
+      'Hi\n\n-- \nArin, on holiday',
+    );
+  });
+
+  it('is put in where there was none and one belongs', () => {
+    expect(resign('', '', 'Arin', true)).toBe('\n\n-- \nArin');
+    expect(resign(`Yes.\n\n${quoted}`, '', 'Arin', true)).toBe(`Yes.\n\n-- \nArin\n\n${quoted}`);
+    expect(resign('Yes.', '', 'Arin', false)).toBe('Yes.');
   });
 });

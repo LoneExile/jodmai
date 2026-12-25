@@ -227,7 +227,11 @@ describe('reading', () => {
   });
 
   it('starts a new account on the desk layout', async () => {
-    expect(await get('/api/settings')).toEqual({ layout: 'desk', theme: 'system' });
+    expect(await get('/api/settings')).toEqual({
+      layout: 'desk',
+      theme: 'system',
+      signOnReplies: true,
+    });
   });
 
   it('knows nothing of another owner’s mail', async () => {

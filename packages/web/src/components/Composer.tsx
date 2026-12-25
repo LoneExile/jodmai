@@ -5,6 +5,7 @@
 import type { Draft, DraftFile } from '@jodmai/core/api';
 import { htmlToText } from '@jodmai/core/html-text';
 import { splitText } from '@jodmai/core/quote';
+import { resign } from '@jodmai/core/reply';
 import { useQuery } from '@tanstack/react-query';
 import {
   Image as ImageIcon,
@@ -25,7 +26,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { ApiError, get } from '../api/client.ts';
+import { fetchAddresses } from '../api/addresses.ts';
+import { ApiError } from '../api/client.ts';
 import {
   actOnSend,
   deleteDraft,
@@ -35,7 +37,9 @@ import {
   sendDraft,
   uploadFile,
 } from '../api/drafts.ts';
+import { fetchSettings } from '../api/settings.ts';
 import { createFrom, isBlank, type Opened, openDraft } from '../drafts/open.ts';
+import { resignHtml } from '../drafts/resign.ts';
 import { localDrafts } from '../drafts/store.ts';
 import { fileSize, hasThai } from '../views/desk/format.ts';
 import { Alert } from './Alert.tsx';
@@ -46,8 +50,6 @@ import { addAddresses, inWords, Recipients, readAddresses } from './Recipients.t
 import { SendPanel } from './SendState.tsx';
 import type { Pending } from './UndoToast.tsx';
 import { notSent, why } from './why.ts';
-
-type Own = { address: string; canSend: boolean; enabled: boolean; displayName: string };
 
 const MENTIONS_A_FILE = /\battach(?:ed|ment|ments|ing)?\b|แนบ/i;
 
@@ -154,11 +156,25 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
     savedAt.current = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
 
-  const own = useQuery({
-    queryKey: ['addresses'],
-    queryFn: () => get<Own[]>('/addresses'),
-  });
+  const own = useQuery({ queryKey: ['addresses'], queryFn: fetchAddresses });
+  const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
   const senders = own.data?.filter((one) => one.canSend && one.enabled) ?? [];
+
+  /** The signature goes with the address it is written from. */
+  const sendFrom = (from: string) => {
+    const signature = (address: string) =>
+      senders.find((one) => one.address === address)?.signature.trim() ?? '';
+    const old = signature(fields.from || (senders[0]?.address ?? ''));
+    const next = signature(from);
+    const add = mode === 'new' || mode === 'forward' || (settings.data?.signOnReplies ?? true);
+    if (fields.html === null) {
+      saver.edit({ from, text: resign(fields.text, old, next, add) });
+    } else {
+      const html = resignHtml(fields.html, old, next, add);
+      saver.edit({ from, html, text: htmlToText(html) });
+      setGeneration((n) => n + 1);
+    }
+  };
 
   const startIn = mode === 'new' || mode === 'forward' ? 'to' : 'body';
   // Where the writing starts, once, when it opens.
@@ -495,7 +511,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
               aria-label="From"
               value={fields.from}
               disabled={frozen}
-              onChange={(event) => saver.edit({ from: event.target.value })}
+              onChange={(event) => sendFrom(event.target.value)}
               className="h-9 min-w-0 bg-transparent text-body"
             >
               {senders.map((one) => (

@@ -477,22 +477,24 @@ describe('the same place in the other layout', () => {
 });
 
 describe('the layout', () => {
+  const fresh = { layout: 'desk', theme: 'system', signOnReplies: true };
+
   it('is kept for the account, beside whatever else it chose', async () => {
-    expect(await get('/api/settings')).toEqual({ layout: 'desk', theme: 'system' });
+    expect(await get('/api/settings')).toEqual(fresh);
     await server.db
       .insertInto('settings')
       .values({ owner_id: owner, data: JSON.stringify({ theme: 'dark' }) })
       .execute();
     expect((await patch('/api/settings', { layout: 'talk' })).status).toBe(204);
-    expect(await get('/api/settings')).toEqual({ layout: 'talk', theme: 'dark' });
+    expect(await get('/api/settings')).toEqual({ ...fresh, layout: 'talk', theme: 'dark' });
     expect((await patch('/api/settings', { layout: 'desk' })).status).toBe(204);
-    expect(await get('/api/settings')).toEqual({ layout: 'desk', theme: 'dark' });
+    expect(await get('/api/settings')).toEqual({ ...fresh, theme: 'dark' });
   });
 
   it('refuses anything else', async () => {
     for (const body of [{}, { layout: 'other' }, { layout: 'talk', theme: 'dark' }]) {
       expect((await patch('/api/settings', body)).status).toBe(400);
     }
-    expect(await get('/api/settings')).toEqual({ layout: 'desk', theme: 'system' });
+    expect(await get('/api/settings')).toEqual(fresh);
   });
 });

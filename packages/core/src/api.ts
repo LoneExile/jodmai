@@ -305,7 +305,21 @@ export type MessageView = Omit<Summary, 'attachments'> & {
   auth: { spf: Verdict; dkim: Verdict; dmarc: Verdict; verified: boolean };
 };
 
-export type Settings = { layout: 'desk' | 'talk'; theme: 'system' | 'light' | 'dark' };
+export type Settings = {
+  layout: 'desk' | 'talk';
+  theme: 'system' | 'light' | 'dark';
+  /** The signature goes on replies too; else only on new and forwarded mail. */
+  signOnReplies: boolean;
+};
+/** One of the owner's addresses, as Settings lists and changes it. */
+export type OwnAddress = {
+  address: string;
+  kind: 'primary' | 'alias' | 'external';
+  canSend: boolean;
+  enabled: boolean;
+  displayName: string;
+  signature: string;
+};
 
 /** Somebody a conversation is with, and what was chosen about them. */
 export type ChatMember = Person & {

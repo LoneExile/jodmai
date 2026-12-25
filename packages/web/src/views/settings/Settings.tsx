@@ -1,13 +1,17 @@
-import { ArrowLeft, Bell, PanelLeft, ShieldBan } from 'lucide-react';
+import { ArrowLeft, AtSign, Bell, PanelLeft, Signature as Pen, ShieldBan } from 'lucide-react';
 import type { Me } from '../../api/auth.ts';
 import { useLayout } from '../../layout.tsx';
 import { navigate } from '../../navigate.ts';
 import { Account } from '../desk/Rail.tsx';
+import { Addresses } from './Addresses.tsx';
 import { Blocked } from './Blocked.tsx';
 import { Layout } from './Layout.tsx';
 import { Notifications } from './Notifications.tsx';
+import { Signature } from './Signature.tsx';
 
 const PAGES = [
+  { path: '/settings/addresses', name: 'Addresses', Icon: AtSign, Page: Addresses },
+  { path: '/settings/signature', name: 'Signature', Icon: Pen, Page: Signature },
   { path: '/settings/notifications', name: 'Notifications', Icon: Bell, Page: Notifications },
   { path: '/settings/blocked', name: 'Blocked senders', Icon: ShieldBan, Page: Blocked },
   { path: '/settings/layout', name: 'Layout', Icon: PanelLeft, Page: Layout },

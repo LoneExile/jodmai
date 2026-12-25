@@ -626,6 +626,31 @@ describe('a draft that takes another one over', () => {
   });
 });
 
+describe('the signature on replies', () => {
+  it('is left off replies when he says so, and kept on forwards', async () => {
+    const me = await server.db.selectFrom('addresses').select('address').executeTakeFirstOrThrow();
+    await browser.request(`/api/addresses/${encodeURIComponent(me.address)}`, {
+      method: 'PATCH',
+      json: { signature: 'Arin' },
+    });
+    const asked = await deliver(lunch(), me.address);
+    const signed = async (mode: 'sender' | 'forward') =>
+      (await reply(asked, mode)).text.includes('-- \nArin');
+    expect(await signed('sender')).toBe(true);
+    const off = await browser.request('/api/settings', {
+      method: 'PATCH',
+      json: { signOnReplies: false },
+    });
+    expect(off.status).toBe(204);
+    expect(await signed('sender')).toBe(false);
+    expect(await signed('forward')).toBe(true);
+    for (const json of [{}, { signOnReplies: 'no' }, { layout: 'desk', theme: 'dark' }]) {
+      const bad = await browser.request('/api/settings', { method: 'PATCH', json });
+      expect(bad.status, JSON.stringify(json)).toBe(400);
+    }
+  });
+});
+
 describe('health', () => {
   it('says how long a mail has been waiting to be sent', async () => {
     await send(await fresh());

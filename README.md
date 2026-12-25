@@ -124,6 +124,9 @@ once Cloudflare has accepted it.
 browser at once, and on the server when you pause. If another device changed it meanwhile, you are
 asked which words stay.
 
+Your addresses are under Settings, Addresses, and each one that sends can have its own signature
+under Settings, Signature. It changes with the From line.
+
 After **Send** you have a few seconds to undo. A mail that did not go says why, stays in Drafts and
 can be tried again. When the answer was lost on the way, it says that it may or may not have gone:
 ask the other side, then send it again or mark it as arrived. Jodmai never sends that one again by
