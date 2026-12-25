@@ -240,6 +240,11 @@ Node 26.13 or newer and pnpm. `pnpm install`, then `pnpm check` for lint, types 
 `pnpm test` (it starts PostgreSQL in Docker, and the growth and load tests take a while), and
 `pnpm e2e` for the browser tests (`pnpm exec playwright install chromium` once).
 
+`pnpm loop` sends real mail round a domain you can spare: another address writes, Jodmai
+fetches and answers on screen, and what was sent is compared with what arrived. Its settings
+are environment variables, listed in `test/e2e/loop/settings.ts`; with `LOOP_STAND_IN=1` it
+runs against a stand-in for the provider and needs none.
+
 ## Licence
 
 Copyright 2026 LoneExile. Licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE) and

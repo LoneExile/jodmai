@@ -3,6 +3,8 @@ import { ORIGIN } from './settings.ts';
 
 export default defineConfig({
   testDir: '.',
+  // The mail loop has its own config: it needs its settings and can take an hour.
+  testIgnore: 'loop/**',
   // One server with one database: the specs run one after another, in file order.
   workers: 1,
   fullyParallel: false,

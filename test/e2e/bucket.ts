@@ -7,7 +7,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
 type Stored = { body: Buffer; meta: Record<string, string> };
-type Handed = { from: string; recipients: string[]; mime_message: string };
+export type Handed = { from: string; recipients: string[]; mime_message: string };
 
 const escaped = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -17,7 +17,13 @@ function answer(response: ServerResponse, status: number, xml = '', headers = {}
   response.end(xml);
 }
 
-export function startBucket(port: number): Promise<void> {
+/** Answers a send in the provider's place, instead of the listing kept at `/sent`. */
+export type Sending = (
+  mail: Handed,
+  authorization: string,
+) => Promise<{ status: number; body: unknown }>;
+
+export function startBucket(port: number, sending?: Sending): Promise<void> {
   const objects = new Map<string, Stored>();
   const sent: Handed[] = [];
   let outcome = 'accept';
@@ -52,7 +58,11 @@ export function startBucket(port: number): Promise<void> {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
     if (url.pathname.endsWith('/email/sending/send_raw')) {
-      return send(response, JSON.parse(Buffer.concat(chunks).toString()) as Handed);
+      const mail = JSON.parse(Buffer.concat(chunks).toString()) as Handed;
+      if (!sending) return send(response, mail);
+      const answered = await sending(mail, request.headers.authorization ?? '');
+      response.writeHead(answered.status, { 'content-type': 'application/json' });
+      return response.end(JSON.stringify(answered.body));
     }
     if (url.pathname === '/outcome') {
       outcome = Buffer.concat(chunks).toString();
