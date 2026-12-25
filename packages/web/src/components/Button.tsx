@@ -5,6 +5,7 @@ const VARIANTS = {
   secondary: 'border border-line bg-bg-raised font-semibold hover:bg-bg-hover',
   link: 'text-accent font-semibold hover:underline',
   quiet: 'text-text hover:bg-bg-hover',
+  warn: 'bg-warn text-on-warn font-semibold hover:opacity-90',
 };
 
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: keyof typeof VARIANTS };

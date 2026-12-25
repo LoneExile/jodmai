@@ -11,7 +11,14 @@ import type {
   Summary,
   ThreadView,
 } from '@jodmai/core/api';
-import { hasFailed, impersonationSigns, listName, nameKeys, sameName } from '@jodmai/core/sender';
+import {
+  hasFailed,
+  imitatedDomain,
+  impersonationSigns,
+  listName,
+  nameKeys,
+  sameName,
+} from '@jodmai/core/sender';
 import type { Addr, Verdict } from '@jodmai/core/types';
 import { type RawBuilder, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
@@ -153,9 +160,19 @@ export async function acquaintances(db: Db, ownerId: string) {
   // His full name: a first name alone is many people's.
   const full = owner?.name.trim() ?? '';
   const his = [...RESERVED, ...(/\s/.test(full) ? nameKeys(full) : [])];
+  const own = await db
+    .selectFrom('addresses')
+    .select('address')
+    .where('owner_id', '=', ownerId)
+    .execute();
+  const domains = new Set(
+    [...known, ...own.map((row) => row.address)].map((one) => one.slice(one.lastIndexOf('@') + 1)),
+  );
   return {
     /** The address is one of the owner's. */
     mine: await ownerAddresses(db, ownerId),
+    /** The domain of his or of somebody he knows that the address is made to be taken for. */
+    imitated: (address: string) => imitatedDomain(address, domains),
     /** He has written to it, said he knows it or named it. */
     knows: (key: string) => known.has(key),
     /** He has said he knows it. */
@@ -240,18 +257,23 @@ export function judge(row: Row, owner: Acquaintances): Judgement {
 
   const keys = you || accepted || !name ? [] : nameKeys(name);
   const posesAsAddress = !accepted && signs.includes('name_address_mismatch');
+  // A domain registered to be mistaken passes its own checks.
+  const looksLike = you || accepted || !address ? null : owner.imitated(address);
   const posesAsOwner = owner.reserved(keys);
   const posesAs = posesAsOwner || row.mine ? null : owner.elsewhere(keys, key);
   // Under somebody's name from an address not his: perhaps his new one, if the check passed.
   const doubtful = !row.verified || failed || unusualAddress;
   const imitation =
-    posesAsAddress || (doubtful && (posesAs !== null || (posesAsOwner && !row.mine)));
+    posesAsAddress ||
+    looksLike !== null ||
+    (doubtful && (posesAs !== null || (posesAsOwner && !row.mine)));
 
   const from: Person =
-    posesAsAddress || posesAsOwner || posesAs !== null
+    posesAsAddress || posesAsOwner || posesAs !== null || looksLike !== null
       ? {
           name: null,
           address,
+          ...(looksLike !== null && { looksLike }),
           ...(imitation && name && { claimed: name }),
           ...(!imitation && posesAs !== null && { notTheirs: posesAs }),
         }
@@ -551,10 +573,14 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
       html: string | null;
       too_complex: boolean;
       unreadable: boolean;
+      automated: boolean;
+      seen_before: boolean;
     }
   >`
     select ${columns}, m.blob, m.sent_at, m.date_text, m.body_text, m.quote_start, m.signature_start,
-        m.has_html, m.html, m.too_complex, m.unreadable
+        m.has_html, m.html, m.too_complex, m.unreadable, m.automated,
+        exists (select 1 from messages e where e.owner_id = m.owner_id and e.from_key = m.from_key
+          and e.received_at < m.received_at) as seen_before
       from messages m where m.owner_id = ${ownerId} and m.id = ${id}
   `.execute(db);
   const row = rows[0];
@@ -571,6 +597,7 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
   const { to, cc, bcc, replyTo, unlisted } = of(id);
   const send = (await sendStates(db, [row.id])).get(row.id);
   const { attachments: _, ...rest } = summary(row, owner, { to, cc, unlisted }, send);
+  const judged = judge(row, owner);
   const sender = await db
     .selectFrom('person_addresses as a')
     .innerJoin('people as p', 'p.id', 'a.person_id')
@@ -607,6 +634,15 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
         ? { personId: sender.id, notify: sender.notify }
         : null,
     auth: { spf: row.spf, dkim: row.dkim, dmarc: row.dmarc, verified: row.verified },
+    acceptable:
+      sender && rest.marks.suspicious && !judged.failed && row.verified && !row.mine
+        ? sender.id
+        : null,
+    firstContact: !row.mine && !row.seen_before && !owner.knows(row.from_key ?? ''),
+    repliesElsewhere:
+      row.list_id === null && !row.automated && !row.mine
+        ? elsewhere(row.from_addr, replyTo)
+        : null,
   };
   return {
     view,
@@ -615,6 +651,15 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
     tooComplex: row.too_complex,
   };
 }
+
+/** The first address of `replyTo` under another domain than the sender's. */
+const elsewhere = (from: string | null, replyTo: Person[]) => {
+  const domain = (address: string) => address.slice(address.lastIndexOf('@') + 1).toLowerCase();
+  if (!from) return null;
+  return (
+    replyTo.find((one) => one.address && domain(one.address) !== domain(from))?.address ?? null
+  );
+};
 
 const sum = (parts: { size: number }[]) => parts.reduce((total, part) => total + part.size, 0);
 export const tooManyPictures = (count: number, bytes: number) =>

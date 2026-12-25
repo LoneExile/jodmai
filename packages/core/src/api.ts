@@ -81,6 +81,8 @@ export type Person = {
   claimed?: string;
   /** It wrote under the name of this person, whom the owner knows at another address. */
   notTheirs?: string;
+  /** Its domain is made to be taken for this one, which he knows. */
+  looksLike?: string;
 };
 
 /** What a reader is told about a message besides what is in it. */
@@ -284,6 +286,12 @@ export type MessageView = Omit<Summary, 'attachments'> & {
   picturesTooLarge: boolean;
   /** Whom a choice about notifications is for; null for his own mail. */
   sender: { personId: string; notify: NotifyChoice | null } | null;
+  /** Of a trick only by its looks, not by a failed check: whom he may say he knows. */
+  acceptable: string | null;
+  /** He does not know this address, and nothing came from it before. */
+  firstContact: boolean;
+  /** Where a reply goes when that is another domain than the sender's, and no list's. */
+  repliesElsewhere: string | null;
   /** Has HTML that is too much to lay out; the original can be downloaded. */
   tooComplex: boolean;
   attachments: Attachment[];

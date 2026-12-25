@@ -204,6 +204,52 @@ export function listName(name: string): string | null {
   return `${local.charAt(0).toUpperCase()}${local.slice(1)} via ${list.trim()}`;
 }
 
+/** The labels of a domain as the eye takes them, without the hyphens an imitator moves about. */
+const drawn = (domain: string) =>
+  domainToUnicode(domain)
+    .toLowerCase()
+    .split('.')
+    .map((label) =>
+      Array.from(
+        label.normalize('NFKD').replace(ACCENTS, '$1'),
+        (letter) => LOOKS_LIKE.get(letter) ?? letter,
+      )
+        .join('')
+        .replaceAll('-', '')
+        .replaceAll('rn', 'm')
+        .replaceAll('vv', 'w')
+        .replace(/[1i]/g, 'l')
+        .replaceAll('0', 'o'),
+    );
+
+/** Under this many letters two domains read alike too easily by chance. */
+const SHORTEST_IMITATED = 6;
+
+/**
+ * The domain of `known` that an address's domain is made to be taken for: by letters that pass
+ * for each other, or by standing inside a domain of somebody else. Null for his own domains,
+ * what is under them, and the same name under a country's ending.
+ */
+export function imitatedDomain(address: string, known: Iterable<string>): string | null {
+  const domain = domainOf(address);
+  const theirs = Array.from(known);
+  const under = (a: string, b: string) => a === b || a.endsWith(`.${b}`);
+  if (theirs.some((one) => under(domain, one) || under(one, domain))) return null;
+  const labels = drawn(domain);
+  // Every run of labels: `example.com` is read in `mail.example.com.evil.example` too.
+  const runs = new Set<string>();
+  for (let from = 0; from < labels.length; from++) {
+    for (let to = from + 1; to <= labels.length; to++) runs.add(labels.slice(from, to).join(''));
+  }
+  return (
+    theirs.find((one) => {
+      const name = drawn(one).join('');
+      if (name.length < SHORTEST_IMITATED || !runs.has(name)) return false;
+      return !(domain.startsWith(`${one}.`) && /^[a-z]{2}$/.test(domain.slice(one.length + 1)));
+    }) ?? null
+  );
+}
+
 export function impersonationSigns(mail: Pick<ParsedMail, 'from'>): ImpersonationSign[] {
   const { from } = mail;
   if (!from) return [];

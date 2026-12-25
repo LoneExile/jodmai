@@ -1,12 +1,15 @@
 import { type Attachment, type MessageView, pictureLookup, type Summary } from '@jodmai/core/api';
 import { htmlToText } from '@jodmai/core/html-text';
 import { BREAK, unspacedBreaker } from '@jodmai/core/line-breaks';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, FileText, ImageIcon, TriangleAlert } from 'lucide-react';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { acceptPerson } from '../../api/chats.ts';
 import { explain } from '../../api/errors.ts';
+import { refresh } from '../../api/live.ts';
 import { fetchMessage } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
+import { Button } from '../../components/Button.tsx';
 import { Fallible } from '../../components/Fallible.tsx';
 import { MessageFrame } from '../../components/MessageFrame.tsx';
 import { SendLine } from '../../components/SendState.tsx';
@@ -283,13 +286,24 @@ function Files({ message, bodyShown }: { message: MessageView; bodyShown: boolea
   );
 }
 
-function Warnings({ message }: { message: MessageView }) {
-  const { marks, from } = message;
+function Warnings({
+  message,
+  onSpam,
+}: {
+  message: MessageView;
+  onSpam?: (() => void) | undefined;
+}) {
+  const { marks, from, acceptable } = message;
+  const queries = useQueryClient();
+  const known = useMutation({ mutationFn: acceptPerson, onSuccess: () => refresh(queries) });
   if (!marks.suspicious && !marks.unverified) return null;
   const address = from.address ?? 'nobody';
-  const said = from.claimed
-    ? `It calls itself “${from.claimed}”, but it was sent from ${address}.`
-    : `It says it is from ${address}, and nothing shows that it is.`;
+  const calls = from.claimed ? `It calls itself “${from.claimed}”, but it` : 'It';
+  const said = from.looksLike
+    ? `${calls} was sent from ${address}, which looks like ${from.looksLike} and is not it.`
+    : from.claimed
+      ? `${calls} was sent from ${address}.`
+      : `It says it is from ${address}, and nothing shows that it is.`;
   return (
     <div role="note" className="mb-4 flex gap-3 rounded-md bg-warn-soft p-4 text-small">
       <TriangleAlert className="size-5 shrink-0 text-warn" aria-hidden="true" />
@@ -302,8 +316,39 @@ function Warnings({ message }: { message: MessageView }) {
           {marks.unusualAddress && ' The address has letters that pass for others.'}
           {marks.suspicious && ' Do not type a password anywhere it sends you.'}
         </p>
+        {marks.suspicious && (onSpam || acceptable) && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {onSpam && (
+              <Button variant="warn" onClick={onSpam}>
+                Move to spam
+              </Button>
+            )}
+            {acceptable && (
+              <Button
+                variant="link"
+                disabled={known.isPending}
+                onClick={() => known.mutate(acceptable)}
+              >
+                I know this sender
+              </Button>
+            )}
+          </div>
+        )}
+        {known.isError && <Alert>{explain(known.error)}</Alert>}
       </div>
     </div>
+  );
+}
+
+/** What is worth knowing of a sender that is no sign of a trick. */
+function Notes({ message }: { message: MessageView }) {
+  const { firstContact, repliesElsewhere } = message;
+  if (!firstContact && !repliesElsewhere) return null;
+  return (
+    <p className="mb-3 break-words text-caption text-text-muted">
+      {firstContact && 'First mail from this address. '}
+      {repliesElsewhere && `A reply goes to ${repliesElsewhere}, not to the sender.`}
+    </p>
   );
 }
 
@@ -407,11 +452,14 @@ export function Message({
   summary,
   first,
   sought,
+  onSpam,
 }: {
   summary: Summary;
   first: boolean;
   /** The mail a search came here for: opened, and brought into sight. */
   sought?: boolean;
+  /** Takes the conversation to Spam, where that can be done from here. */
+  onSpam?: () => void;
 }) {
   const [open, setOpen] = useState(first || !summary.seen);
   const article = useRef<HTMLElement>(null);
@@ -508,7 +556,8 @@ export function Message({
       {message.isPending && <p className="text-text-muted">Loading…</p>}
       {message.data && (
         <>
-          <Warnings message={message.data} />
+          <Warnings message={message.data} onSpam={onSpam} />
+          <Notes message={message.data} />
           <LinksOff linksOff={message.data.linksOff} />
           <Content message={message.data} />
         </>

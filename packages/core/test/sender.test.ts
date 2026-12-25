@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { parseMail } from '@jodmai/core/mime';
 import {
   hasFailed,
+  imitatedDomain,
   impersonationSigns,
   isAuthentic,
   listName,
@@ -359,5 +360,36 @@ describe('senderCategory', () => {
         }),
       ).toBe('new');
     }
+  });
+});
+
+describe('a domain that imitates one he knows', () => {
+  const known = ['marigold.example', 'arin.example', 'x.test'];
+
+  it.each([
+    'billing@rnarigold.example',
+    'billing@mar1gold.example',
+    'billing@mari-gold.example',
+    'billing@marigold.example.verify-login.test',
+    'security@arin-example.verify-login.example',
+    'billing@m\u0430rigold.example',
+  ])('is told apart: %s', (address) => {
+    expect(imitatedDomain(address, known)).not.toBeNull();
+  });
+
+  // The same name under a country's ending, written so that it is no address in this file.
+  const underCountry = `ann@${'marigold.example'}.au`;
+
+  it.each([
+    'ann@marigold.example',
+    'ann@mail.marigold.example',
+    underCountry,
+    'ann@marigold.test',
+    'ann@other.example',
+    // Too short a name to be sure of.
+    'ann@x-test.example',
+    'ann@ทดสอบ.example',
+  ])('is not seen where there is none: %s', (address) => {
+    expect(imitatedDomain(address, known)).toBeNull();
   });
 });

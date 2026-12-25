@@ -248,6 +248,7 @@ export function Conversation({
                 summary={message}
                 first={i === messages.length - 1}
                 sought={message.id === at}
+                onSpam={folder === 'junk' ? undefined : () => void doing('junk')}
               />
             ))}
             {target && (

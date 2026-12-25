@@ -298,3 +298,16 @@ test('every file is listed, the pictures of the body folded away and not counted
   await expect(files.getByRole('link', { name: /cat\.png/ })).toBeVisible();
   await expect(files.getByRole('link', { name: /dog\.png/ })).toBeVisible();
 });
+
+test('a trick can be sent to Spam from its own warning', async ({ page }) => {
+  await open(page);
+  await page.goto('/inbox');
+  await read(page, 'Verify by text');
+  const warning = page.getByRole('note').filter({ hasText: 'This message may be a trick.' });
+  // Its check did not fail, so he may also say that he knows who sent it.
+  await expect(warning.getByRole('button', { name: 'I know this sender' })).toBeVisible();
+  await warning.getByRole('button', { name: 'Move to spam' }).click();
+  await expect(rows(page).filter({ hasText: 'Verify by text' })).toHaveCount(0);
+  await page.goto('/junk');
+  await read(page, 'Verify by text');
+});

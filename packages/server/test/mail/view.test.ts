@@ -89,6 +89,46 @@ const stranger = (name: string, subject: string, auth: 'pass' | 'fail' = 'pass')
     ),
     auth,
   );
+it('is suspicious of a domain made to be taken for one he writes to', async () => {
+  // It passes every check of its own domain, which is the point of registering it.
+  const near = await arrive(trick('Billing <billing@fr1ends.example>', 'bill'));
+  const message = await shown(near, 'bill');
+  expect(message.marks.suspicious).toBe(true);
+  expect(message.from).toEqual({
+    name: null,
+    address: 'billing@fr1ends.example',
+    claimed: 'Billing',
+    looksLike: 'friends.example',
+  });
+  expect(message.linksOff?.links).toHaveLength(2);
+  const real = await arrive(trick('Billing <billing@mail.friends.example>', 'bill 2'));
+  expect((await view(real)).marks.suspicious).toBe(false);
+});
+
+it('says who is new, where a reply would go, and whom he may say he knows', async () => {
+  const from = { From: 'Ken <ken@fresh.example>', ...passed('fresh.example') };
+  const first = await view(
+    await arrive(eml({ ...from, Subject: 'f1', 'Reply-To': 'pay@other.example' })),
+  );
+  expect(first).toMatchObject({
+    firstContact: true,
+    repliesElsewhere: 'pay@other.example',
+    acceptable: null,
+  });
+  const next = await view(await arrive(eml({ ...from, Subject: 'f2' })));
+  expect(next).toMatchObject({ firstContact: false, repliesElsewhere: null });
+
+  const near = await arrive(trick('Billing <billing@fr1ends.example>', 'bill 3'));
+  const { acceptable } = await view(near);
+  expect(acceptable).toEqual(expect.any(String));
+  const failed = await view(
+    await arrive(eml({ From: 'Noi Srisai <noi@friends.example>', Subject: 'f3' }), 'fail'),
+  );
+  expect(failed.acceptable).toBeNull();
+  expect((await browser.post(`/api/people/${acceptable}/accept`)).status).toBe(204);
+  expect((await view(near)).marks.suspicious).toBe(false);
+});
+
 it('offers no choice about notifications on a mail that only claims its sender', async () => {
   const from = { From: 'Noi Srisai <noi@friends.example>', Subject: 'Bill' };
   expect((await view(await arrive(eml(from), 'fail'))).sender).toBeNull();
