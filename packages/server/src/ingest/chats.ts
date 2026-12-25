@@ -4,7 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import { addressKey, untagged } from '@jodmai/core/address';
-import { type ChatRef, chatFor } from '@jodmai/core/chat';
+import { type ChatKind, type ChatRef, chatFor } from '@jodmai/core/chat';
 import { sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import { ensurePeople } from './records.ts';
@@ -72,8 +72,34 @@ async function contacts(trx: Db, ownerId: string, addresses: { address: string; 
   };
 }
 
-/** Places every message of a thread by the rules, the first one deciding for the rest. */
-export async function assignThread(trx: Db, ownerId: string, threadId: string): Promise<void> {
+type Kept = { id: string; kind: ChatKind; key: string; memberIds: string[] };
+
+/** The conversations some messages are in now. */
+async function standing(trx: Db, ids: string[]): Promise<Map<string, Kept>> {
+  if (ids.length === 0) return new Map();
+  const rows = await trx
+    .selectFrom('chats')
+    .select(['id', 'kind', 'key'])
+    .where('id', 'in', ids)
+    .execute();
+  return new Map(rows.map((row) => [row.id, { ...row, memberIds: [] }]));
+}
+
+/**
+ * Places the messages of a thread by the rules, the first one deciding for the rest. Who a
+ * mail went to is read only for those whose place may have changed, so that a mail arriving in
+ * a long conversation of many does not read it all again.
+ *
+ * @param most at most this many besides the first; a long thread placed at once would hold up
+ *   the server
+ * @returns how many are still in no conversation
+ */
+export async function assignThread(
+  trx: Db,
+  ownerId: string,
+  threadId: string,
+  most = Number.POSITIVE_INFINITY,
+): Promise<number> {
   const rows = await trx
     .selectFrom('messages')
     .select([
@@ -96,57 +122,85 @@ export async function assignThread(trx: Db, ownerId: string, threadId: string): 
     .orderBy('received_at')
     .orderBy('id')
     .execute();
-  if (rows.length === 0) return;
-  const participants = await trx
-    .selectFrom('message_participants')
-    .select(['message_id', 'role', 'address'])
-    .where(
-      'message_id',
-      'in',
-      rows.map((row) => row.id),
-    )
-    .orderBy('position')
-    .execute();
-  const lists = Map.groupBy(participants, (row) => row.message_id);
-  const { me, personFor } = await contacts(trx, ownerId, [
-    ...participants.filter((row) => row.role !== 'reply-to'),
-    ...rows.flatMap((row) => (row.from_addr ? [{ address: row.from_addr }] : [])),
-  ]);
-
   // The mail that began the thread speaks first: the one that hangs under no other.
   const present = new Set(rows.map((row) => row.id));
   const starter = rows.find((row) => !row.parent_id || !present.has(row.parent_id)) ?? rows[0];
-  const ordered = [starter as (typeof rows)[number], ...rows.filter((row) => row !== starter)];
+  if (!starter) return 0;
+  const chats = await standing(trx, [
+    ...new Set(rows.flatMap((row) => (row.chat_id ? [row.chat_id] : []))),
+  ]);
   const wrote = rows.some((row) => row.direction === 'out');
-  let threadChat: ChatRef | null = null;
-  const placed = ordered.map((row) => {
-    const of = (role: string) =>
-      (lists.get(row.id) ?? [])
-        .filter((one) => one.role === role)
-        .map(({ address }) => ({ address }));
-    const chat = chatFor({
-      direction: row.direction,
-      authentic: row.verified,
-      newcomer: row.newcomer,
-      me,
-      personFor,
-      threadChat,
-      inThreadHeWrote: wrote,
-      mail: {
-        from: row.from_addr ? { address: row.from_addr } : null,
-        to: of('to'),
-        cc: of('cc'),
-        bcc: of('bcc'),
-        listId: row.list_id,
-        listUnsubscribe: row.list_unsubscribe,
-        precedence: row.precedence,
-        autoSubmitted: row.auto_submitted,
-      },
+
+  type Message = (typeof rows)[number];
+  // A mail that failed a check, or crashed in, does not speak for the thread.
+  const speaks = (chat: ChatRef) => chat.kind !== 'unverified' && chat.kind !== 'newcomer';
+  const read = async (messages: Message[], threadChat: ChatRef | null) => {
+    if (messages.length === 0) return [];
+    const participants = await trx
+      .selectFrom('message_participants')
+      .select(['message_id', 'role', 'address'])
+      .where(
+        'message_id',
+        'in',
+        messages.map((row) => row.id),
+      )
+      .where('role', '<>', 'reply-to')
+      .orderBy('position')
+      .execute();
+    const lists = Map.groupBy(participants, (row) => row.message_id);
+    const { me, personFor } = await contacts(trx, ownerId, [
+      ...participants,
+      ...messages.flatMap((row) => (row.from_addr ? [{ address: row.from_addr }] : [])),
+    ]);
+    let current = threadChat;
+    return messages.map((row) => {
+      const of = (role: string) =>
+        (lists.get(row.id) ?? [])
+          .filter((one) => one.role === role)
+          .map(({ address }) => ({ address }));
+      const chat = chatFor({
+        direction: row.direction,
+        authentic: row.verified,
+        newcomer: row.newcomer,
+        me,
+        personFor,
+        threadChat: current,
+        inThreadHeWrote: wrote,
+        mail: {
+          from: row.from_addr ? { address: row.from_addr } : null,
+          to: of('to'),
+          cc: of('cc'),
+          bcc: of('bcc'),
+          listId: row.list_id,
+          listUnsubscribe: row.list_unsubscribe,
+          precedence: row.precedence,
+          autoSubmitted: row.auto_submitted,
+        },
+      });
+      // Where the first does not speak for the thread, the next that does.
+      if (!current && speaks(chat)) current = chat;
+      return { row, chat: { ...chat, key: bounded(chat.key) }, speaks: chat };
     });
-    // A mail that failed a check, or crashed in, does not speak for the thread.
-    if (!threadChat && chat.kind !== 'unverified' && chat.kind !== 'newcomer') threadChat = chat;
-    return { row, chat: { ...chat, key: bounded(chat.key) } };
-  });
+  };
+
+  const [first] = await read([starter], null);
+  if (!first) return 0;
+  const threadChat = speaks(first.speaks) ? first.speaks : null;
+  const threadKey = threadChat && bounded(threadChat.key);
+  /** Its place cannot have changed: it is where the thread is, or in an entry of its own. */
+  const settled = (row: Message) => {
+    const chat = row.chat_id ? chats.get(row.chat_id) : undefined;
+    if (!chat) return false;
+    if (row.newcomer) return chat.kind === 'newcomer';
+    if (chat.kind === 'unverified') return !row.verified;
+    return chat.key === threadKey;
+  };
+  const others = rows.filter((row) => row !== starter && !settled(row));
+  // What has no place yet goes first when not all can be done at once. Where the first mail
+  // does not speak, their order decides who does: they are placed together.
+  if (threadChat) others.sort((a, b) => Number(a.chat_id !== null) - Number(b.chat_id !== null));
+  const taken = threadChat ? others.slice(0, most) : others;
+  const placed = [first, ...(await read(taken, threadChat))];
 
   const ids = new Map<string, string>();
   for (const { row, chat } of placed) {
@@ -181,5 +235,8 @@ export async function assignThread(trx: Db, ownerId: string, threadId: string): 
       .where('id', '=', row.id)
       .execute();
   }
+  // Where the thread is now may be newer than what was left where it was.
+  for (const row of rows) if (row.chat_id) touched.add(row.chat_id);
   await refreshChats(trx, [...touched]);
+  return others.slice(taken.length).filter((row) => row.chat_id === null).length;
 }

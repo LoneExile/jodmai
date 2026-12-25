@@ -20,6 +20,9 @@ type Work = (deps: IndexDeps, id: string) => Promise<boolean>;
 const index: Work = async (deps, id) => (await indexDelivery(deps, id)).attention;
 const build: Work = async (deps, id) => (await rebuild(deps, id)) === 'attention';
 
+/** Messages of one thread put in their conversations before others get their turn. */
+const AT_ONCE = 10;
+
 /** Mail taken in before conversations of Talk were kept is put in them, thread by thread. */
 export async function assignMissingChats(db: Db, signal?: AbortSignal): Promise<void> {
   const threads = await db
@@ -29,11 +32,14 @@ export async function assignMissingChats(db: Db, signal?: AbortSignal): Promise<
     .where('chat_id', 'is', null)
     .execute();
   for (const { owner_id: ownerId, thread_id: threadId } of threads) {
-    if (signal?.aborted) return;
-    await db.transaction().execute(async (trx) => {
-      await lockOwner(trx, ownerId);
-      await assignThread(trx, ownerId, threadId);
-    });
+    // A long conversation of many a few at a time: others are served in between.
+    for (let left = 1; left > 0; ) {
+      if (signal?.aborted) return;
+      left = await db.transaction().execute(async (trx) => {
+        await lockOwner(trx, ownerId);
+        return assignThread(trx, ownerId, threadId, AT_ONCE);
+      });
+    }
   }
 }
 
