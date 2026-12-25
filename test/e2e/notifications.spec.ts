@@ -3,6 +3,9 @@ import { expect, type Page, test } from '@playwright/test';
 import { eml, jodmai, read, receive, signIn } from './mail.ts';
 import { ORIGIN } from './settings.ts';
 
+// Chromium itself: its headless shell, which Playwright takes otherwise, may refuse the
+// permission to notify however it is granted.
+test.use({ channel: 'chromium' });
 test.describe.configure({ mode: 'serial' });
 
 async function open(page: Page) {
