@@ -11,7 +11,7 @@ import type { Db } from '../db/client.ts';
 import { fault } from '../ingest/derived.ts';
 import type { Log } from '../log.ts';
 import { judgeMessage } from '../mail/queries.ts';
-import { pushPayload } from './payload.ts';
+import { type Alert, type Prefs, problemPayload, pushPayload } from './payload.ts';
 import type { PushSend } from './send.ts';
 
 /** How long a notification is still worth sending; older mail is history by then. */
@@ -148,6 +148,30 @@ export async function queueNotification(
     .execute();
 }
 
+/** Queued where a send fails; one that fails again is told of again. */
+export async function queueProblem(
+  trx: Db,
+  ownerId: string,
+  messageId: string,
+  now: Date,
+): Promise<void> {
+  const fresh = { queued_at: now, next_at: now, sent_at: null };
+  await trx
+    .insertInto('notifications')
+    .values({
+      ...fresh,
+      owner_id: ownerId,
+      message_id: messageId,
+      kind: 'send_problem',
+      mark: null,
+      sign_in: false,
+    })
+    .onConflict((conflict) =>
+      conflict.columns(['message_id', 'kind']).doUpdateSet({ ...fresh, attempts: 0, served: [] }),
+    )
+    .execute();
+}
+
 export type NotifierDeps = { db: Db; log: Log; clock: () => Date; send: PushSend };
 
 type Due = Awaited<ReturnType<typeof dueNotifications>>[number];
@@ -164,6 +188,44 @@ const dueNotifications = (db: Db, now: Date) =>
     .limit(BATCH)
     .execute();
 
+/** What a queued notification says to a device, and where a press on it leads. */
+async function telling(
+  db: Db,
+  due: Due,
+): Promise<{ url: string; alert: (prefs: Prefs) => Alert } | null> {
+  const mail = await db
+    .selectFrom('messages')
+    .select(['thread_id', 'subject', 'body_text'])
+    .where('id', '=', due.message_id)
+    .executeTakeFirst();
+  if (!mail) return null;
+  if (due.kind === 'send_problem') {
+    const send = await db
+      .selectFrom('outbox')
+      .select('state')
+      .where('message_id', '=', due.message_id)
+      .where('replaced_by', 'is', null)
+      .executeTakeFirst();
+    if (send?.state !== 'failed' && send?.state !== 'unknown') return null;
+    return {
+      url: `/sent/${mail.thread_id}`,
+      alert: (prefs) => problemPayload(mail.subject, send.state === 'unknown', prefs),
+    };
+  }
+  const verdict = await judgeMessage(db, due.owner_id, due.message_id);
+  if (!verdict) return null;
+  const about = {
+    from: verdict.from,
+    you: verdict.marks.you,
+    subject: mail.subject,
+    text: mail.body_text,
+  };
+  return {
+    url: `/inbox/${mail.thread_id}`,
+    alert: (prefs) => pushPayload(about, { mark: due.mark, signIn: due.sign_in }, prefs),
+  };
+}
+
 async function deliver({ db, log, clock, send }: NotifierDeps, due: Due): Promise<void> {
   const settle = (change: object) =>
     db.updateTable('notifications').set(change).where('id', '=', due.id).execute();
@@ -178,33 +240,15 @@ async function deliver({ db, log, clock, send }: NotifierDeps, due: Due): Promis
     .where('owner_id', '=', due.owner_id)
     .execute();
   const waiting = devices.filter((device) => !due.served.includes(device.id));
-  const verdict = await judgeMessage(db, due.owner_id, due.message_id);
-  const mail = await db
-    .selectFrom('messages')
-    .select(['thread_id', 'subject', 'body_text'])
-    .where('id', '=', due.message_id)
-    .executeTakeFirst();
-  if (!verdict || !mail) return;
-  const about = {
-    from: verdict.from,
-    you: verdict.marks.you,
-    subject: mail.subject,
-    text: mail.body_text,
-  };
+  const said = await telling(db, due);
+  // Gone, or no longer so: a failed mail since sent again is nothing to tell of.
+  if (!said) return void (await settle({ sent_at: clock() }));
 
   const served = [...due.served];
   let missed = 0;
   for (const device of waiting) {
-    const alert = pushPayload(
-      about,
-      { mark: due.mark, signIn: due.sign_in },
-      { preview: device.preview, showCodes: device.show_codes },
-    );
-    const payload = JSON.stringify({
-      ...alert,
-      url: `/inbox/${mail.thread_id}`,
-      tag: due.message_id,
-    });
+    const alert = said.alert({ preview: device.preview, showCodes: device.show_codes });
+    const payload = JSON.stringify({ ...alert, url: said.url, tag: due.message_id });
     let status = 0;
     try {
       status = await send(device, payload);

@@ -48,7 +48,7 @@ const whole = (value: string, max: number) => value.length <= max && !value.incl
  * A message id as it is stored and compared: itself if it is short printable ASCII, else
  * its hash, so that no header is too long or too strange to keep.
  */
-const idKey = (id: string) =>
+export const idKey = (id: string) =>
   id.length <= MAX_ID && /^[ -~]*$/.test(id)
     ? id
     : `sha256:${createHash('sha256').update(id).digest('hex')}`;

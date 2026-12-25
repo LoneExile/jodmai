@@ -30,7 +30,10 @@ export async function sweepBlobs({ db, blobs, clock, log }: SweepDeps): Promise<
         const { rows } = await sql<{ used: boolean }>`
           select exists (select 1 from messages m where m.blob = b.sha256)
               or exists (select 1 from deliveries d
-                         where d.blob = b.sha256 and d.state <> 'indexed') as used
+                         where d.blob = b.sha256 and d.state <> 'indexed')
+              or exists (select 1 from outbox o
+                         where o.blob = b.sha256 and o.state not in ('sent', 'cancelled'))
+              or exists (select 1 from draft_files f where f.blob = b.sha256) as used
             from blobs b where b.sha256 = ${sha256} and b.unused_since < ${before}
             for update
         `.execute(trx);

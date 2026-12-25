@@ -1,5 +1,8 @@
 /** The tables of the migrations, as Kysely sees them. */
-import type { Verdict } from '@jodmai/core/types';
+import type { OutboxState } from '@jodmai/core/outbox-state';
+import type { ReplyMode } from '@jodmai/core/reply';
+import type { Addr, Verdict } from '@jodmai/core/types';
+import type { RecipientState } from '@jodmai/providers/types';
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
 
 /** Read as a Date; set by the database unless given. */
@@ -158,6 +161,62 @@ export interface DB {
     served: Generated<string[]>;
     sent_at: Date | null;
   };
+  drafts: {
+    id: Generated<string>;
+    owner_id: string;
+    version: Generated<number>;
+    mode: Generated<'new' | ReplyMode>;
+    reply_to: string | null;
+    from_address: string;
+    to_list: ColumnType<Addr[], string | undefined, string>;
+    cc_list: ColumnType<Addr[], string | undefined, string>;
+    bcc_list: ColumnType<Addr[], string | undefined, string>;
+    subject: Generated<string>;
+    body_text: Generated<string>;
+    body_html: string | null;
+    in_reply_to: string | null;
+    refs: Generated<string[]>;
+    created_at: Created;
+    updated_at: Created;
+  };
+  draft_files: {
+    id: Generated<string>;
+    draft_id: string;
+    owner_id: string;
+    blob: string;
+    filename: string;
+    content_type: string;
+    size: number;
+    content_id: string | null;
+    created_at: Created;
+  };
+  outbox: {
+    id: Generated<string>;
+    owner_id: string;
+    draft_id: string;
+    message_id: string | null;
+    blob: string;
+    from_address: string;
+    state: Generated<OutboxState>;
+    send_after: Date;
+    next_at: Date;
+    attempts: Generated<number>;
+    first_tried_at: Date | null;
+    claimed_at: Date | null;
+    sent_at: Date | null;
+    code: string | null;
+    reason: string | null;
+    provider_message_id: string | null;
+    replaced_by: string | null;
+    created_at: Created;
+  };
+  outbox_recipients: {
+    outbox_id: string;
+    address: string;
+    state: Generated<'pending' | 'failed' | RecipientState['state'] | 'deferred' | 'complained'>;
+    detail: string | null;
+  };
+  provider_events: { id: string; outbox_id: string | null; received_at: Created };
   removed_ids: {
     owner_id: string;
     message_id: string;

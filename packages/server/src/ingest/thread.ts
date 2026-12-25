@@ -907,6 +907,24 @@ export async function removeMail(trx: Db, ownerId: string, ids: string[]): Promi
   for (const { thread_id } of threads) await summarize(context, thread_id);
 }
 
+/**
+ * Takes out a mail that never left. Unlike mail removed for good it was seen by nobody: it
+ * adds nobody to its conversation, and its id stays free.
+ */
+export async function unsendMail(trx: Db, ownerId: string, id: string): Promise<void> {
+  const context = await contextOf(trx, ownerId);
+  const mail = await trx
+    .selectFrom('messages')
+    .select('thread_id')
+    .where('id', '=', id)
+    .where('owner_id', '=', ownerId)
+    .executeTakeFirst();
+  if (!mail) return;
+  await trx.updateTable('messages').set({ severed: true }).where('parent_id', '=', id).execute();
+  await trx.deleteFrom('messages').where('id', '=', id).execute();
+  await summarize(context, mail.thread_id);
+}
+
 /** Places a mail just inserted in a thread of its own, and whatever it bears on. */
 export async function placeMail(trx: Db, ownerId: string, messageId: string): Promise<void> {
   const context = await contextOf(trx, ownerId);

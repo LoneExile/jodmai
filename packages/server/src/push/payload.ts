@@ -31,6 +31,12 @@ function senderOf({ from, you }: About): string {
   return from.address ?? 'an unknown sender';
 }
 
+/** A mail of his that did not go, or may not have. */
+export function problemPayload(subject: string, unknown: boolean, { preview }: Prefs): Alert {
+  const title = unknown ? 'A mail may not have been sent' : 'A mail was not sent';
+  return preview === 'minimal' ? { title } : { title, body: clip(subject, MOST_SUBJECT) };
+}
+
 export function pushPayload(
   mail: About,
   { mark, signIn }: Decided,

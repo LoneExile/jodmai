@@ -87,6 +87,28 @@ export async function ownerAddresses(db: Db, ownerId: string) {
 export const lockOwner = (trx: Db, ownerId: string) =>
   sql`select pg_advisory_xact_lock(hashtext(${`index:${ownerId}`}))`.execute(trx);
 
+/** For a mail queued on this server: whether it has gone. Null for any other mail. */
+export async function sendStateOf(db: Db, messageId: string): Promise<'sent' | 'unsent' | null> {
+  const sends = await db
+    .selectFrom('outbox')
+    .select('state')
+    .where('message_id', '=', messageId)
+    .execute();
+  if (sends.length === 0) return null;
+  return sends.some((send) => send.state === 'sent') ? 'sent' : 'unsent';
+}
+
+/** A mail of this server's own sending arrived from nowhere. */
+export const sentArrival = (blob: string, at: Date, unreadable = false) => ({
+  blob,
+  receivedAt: at,
+  auth: { spf: 'unknown', dkim: 'unknown', dmarc: 'unknown' } as const,
+  imported: false,
+  fromSent: true,
+  junk: false,
+  unreadable,
+});
+
 /** Read from the delivery alone, so that it does not matter who indexes it, or when. */
 export const arrivalOf = (delivery: Delivery, unreadable: boolean) => ({
   key: delivery.mail_key,
@@ -123,10 +145,11 @@ export async function writeParts(
   { message, participants, attachments }: Prepared,
   mine: (address: string) => boolean,
   attachmentIds = new Map<string, string>(),
+  unsent = false,
 ): Promise<void> {
   await ensurePeople(trx, ownerId, others(participants, mine, ['from', 'to', 'cc', 'bcc']), false);
-  // Who the owner wrote to is someone he knows.
-  if (message.direction === 'out') {
+  // Who the owner wrote to is someone he knows; a mail still waiting to go may never go.
+  if (message.direction === 'out' && !unsent) {
     await ensurePeople(trx, ownerId, others(participants, mine, ['to', 'cc', 'bcc']), true);
   }
   if (participants.length > 0) {
@@ -151,7 +174,13 @@ export async function writeParts(
   }
 }
 
-type Message = { id: string; owner_id: string; blob: string; fingerprint: string };
+type Message = {
+  id: string;
+  owner_id: string;
+  blob: string;
+  fingerprint: string;
+  received_at: Date;
+};
 
 /** The deliveries of a message, the one it was made from first. */
 const copiesOf = (db: Db, message: Message) =>
@@ -177,9 +206,14 @@ async function rewrite(
 ): Promise<void> {
   const copies = await copiesOf(trx, message);
   const first = copies[0];
-  if (!first) return;
+  // What was sent from here is made of its own file, whatever copies came back.
+  const sending = await sendStateOf(trx, message.id);
+  const arrival = sending
+    ? sentArrival(message.blob, message.received_at, !complete)
+    : first && arrivalOf(first, !complete);
+  if (!arrival) return;
   const mine = await ownerAddresses(trx, message.owner_id);
-  const prepared = await prepare(mail, arrivalOf(first, !complete), mine);
+  const prepared = await prepare(mail, arrival, mine);
   // The facts of its arrival stay as they are, and so does what sending wrote.
   const {
     blob: _blob,
@@ -209,6 +243,9 @@ async function rewrite(
   await trx.deleteFrom('message_citations').where('message_id', '=', id).execute();
   await trx.deleteFrom('message_participants').where('message_id', '=', id).execute();
   await trx.deleteFrom('attachments').where('message_id', '=', id).execute();
+  if (sending) {
+    await trx.updateTable('messages').set({ verified: true }).where('id', '=', id).execute();
+  }
   await writeParts(
     trx,
     ownerId,
@@ -216,6 +253,7 @@ async function rewrite(
     { ...prepared, message: { ...prepared.message, direction } },
     mine,
     new Map(kept.map((row) => [row.part_id, row.id])),
+    sending === 'unsent',
   );
   await placeMail(trx, ownerId, id);
 }
@@ -230,7 +268,7 @@ async function rewrite(
 export async function rebuild(deps: IndexDeps, messageId: string): Promise<Derived | null> {
   const message = await deps.db
     .selectFrom('messages')
-    .select(['id', 'owner_id', 'blob', 'fingerprint'])
+    .select(['id', 'owner_id', 'blob', 'fingerprint', 'received_at'])
     .where('id', '=', messageId)
     .executeTakeFirst();
   if (!message) return null;
