@@ -468,3 +468,62 @@ test('what is done to all updates is done to those not yet loaded', async ({ pag
   await page.getByRole('main').getByRole('button', { name: 'Archive all' }).click();
   await expect(page.getByRole('main').getByText('No updates.')).toBeVisible();
 });
+
+test('a mail arriving while the draft is made does not change whom Send reaches', async ({
+  page,
+}) => {
+  await open(page);
+  const jon = 'jon@picnic.example';
+  await acquaint('ivy@picnic.example', 'Ivy Picnic', 'Hello again', 'Hi.');
+  await arrive('Picnic plan', 'Who brings food?', 'Ivy Picnic <ivy@picnic.example>', {
+    to: `me@example.org, ${jon}`,
+  });
+  await page.reload();
+  await chat(page, 'Who brings food?').click();
+  const main = page.getByRole('main');
+  await expect(main.getByText('To:').locator('..')).toContainText(jon);
+  // Out of reach while he types: the words are kept, and there is no draft.
+  await page.route('**/api/replies', (route) =>
+    route.request().method() === 'POST' ? route.abort() : route.continue(),
+  );
+  await line(page).fill('Our private figure is 4200.');
+  await expect(main.getByRole('alert')).toBeVisible();
+  await page.unroute('**/api/replies');
+  await slowDrafts(page);
+  await main.getByRole('button', { name: 'Send', exact: true }).click();
+  // She adds somebody: an answer to this newer mail would reach them too.
+  await arrive('Re: Picnic plan', 'Adding a friend.', 'Ivy Picnic <ivy@picnic.example>', {
+    to: `me@example.org, ${jon}, eve@picnic.example`,
+    headers: [`In-Reply-To: ${id('Picnic plan')}`],
+  });
+  await expect
+    .poll(async () => (await sent('Re: Picnic plan')).length, { timeout: 30_000 })
+    .toBe(1);
+  const [mail] = await sent('Re: Picnic plan');
+  expect(mail?.recipients.toSorted()).toEqual(['ivy@picnic.example', jon]);
+});
+
+test('what is chosen while a draft is being opened is what stands', async ({ page }) => {
+  await open(page);
+  await acquaint('hal@open.example', 'Hal Open', 'Old news', 'The old secret.');
+  await page.reload();
+  await openChat(page, 'Hal Open');
+  const main = page.getByRole('main');
+  await page.route('**/api/drafts/*', async (route) => {
+    if (route.request().method() === 'GET') await new Promise((done) => setTimeout(done, 2500));
+    await route.continue();
+  });
+  // Made at once, and then slow to open.
+  const made = page.waitForResponse('**/api/replies');
+  await line(page).fill('About something else entirely.');
+  await made;
+  await main.getByRole('button', { name: /^Topic:/ }).click();
+  await main.getByRole('radio', { name: /Start a new topic/ }).check();
+  await main.getByRole('textbox', { name: 'New subject' }).fill('Newer matter');
+  await main.getByRole('textbox', { name: 'New subject' }).press('Enter');
+  // Sent at once: it waits for the draft, which has to give way first.
+  await main.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(async () => (await sent('Newer matter')).length, { timeout: 30_000 }).toBe(1);
+  const [mail] = await sent('Newer matter');
+  expect(mail?.mime_message).not.toMatch(/^(In-Reply-To|References):/im);
+});

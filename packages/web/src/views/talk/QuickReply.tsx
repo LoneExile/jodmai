@@ -10,7 +10,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Image, Maximize2, Paperclip, Send, X } from 'lucide-react';
 import { type KeyboardEvent, type RefObject, useEffect, useReducer, useRef, useState } from 'react';
 import { fetchReplyAddress, startLine } from '../../api/chats.ts';
-import { createDraft, deleteDraft, removeFile, sendDraft, uploadFile } from '../../api/drafts.ts';
+import { ApiError } from '../../api/client.ts';
+import {
+  createDraft,
+  deleteDraft,
+  fetchDraft,
+  removeFile,
+  sendDraft,
+  uploadFile,
+} from '../../api/drafts.ts';
 import { refresh } from '../../api/live.ts';
 import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
@@ -178,8 +186,10 @@ export function QuickReply({
 
   /** What the line would answer as things stand. */
   const answering = topic.fresh || !target ? 'new' : `${target.messageId} ${target.mode}`;
-  const choice = useRef({ answering, topic, target, address: address.data });
-  choice.current = { answering, topic, target, address: address.data };
+  /** What he chose himself; a mail that only arrives changes the target, not this. */
+  const chosen = `${picked?.messageId} ${picked?.mode} ${topic.fresh}`;
+  const choice = useRef({ chosen, answering, topic, target, address: address.data });
+  choice.current = { chosen, answering, topic, target, address: address.data };
 
   /**
    * The draft, made with the first thing he does; for a new topic, one that answers nothing. It is
@@ -189,8 +199,11 @@ export function QuickReply({
     if (holding.current) return Promise.resolve(holding.current);
     making.current ??= (async () => {
       let old = replaces;
+      let at = choice.current;
       for (;;) {
-        const { answering, topic, target, address } = choice.current;
+        // Only a choice of his moves it on: a mail that arrives meanwhile does not.
+        if (choice.current.chosen !== at.chosen) at = choice.current;
+        const { answering, topic, target, address } = at;
         let made: Draft;
         if (topic.fresh || !target) {
           const to =
@@ -209,11 +222,14 @@ export function QuickReply({
         } else {
           made = await startLine(target.messageId, target.mode, old);
         }
-        if (choice.current.answering !== answering) {
+        const opened =
+          choice.current.chosen === at.chosen ? await openDraft(made.id, () => {}) : null;
+        // Chosen otherwise on the way, also while it was being opened.
+        if (choice.current.chosen !== at.chosen) {
+          opened?.saver.stop();
           old = { id: made.id, version: made.version };
           continue;
         }
-        const opened = await openDraft(made.id, () => {});
         if (!opened) throw new Error('gone');
         const loaded = {
           saver: opened.saver,
@@ -266,15 +282,25 @@ export function QuickReply({
       now.saver.stop();
       await localDrafts.delete(now.saver.key);
     } catch (error) {
+      setTopic({ fresh: false, subject: '' });
+      // The answer may be lost after the server swapped the drafts: then the old one is gone.
+      const gone = await fetchDraft(now.saver.id).then(
+        () => false,
+        (lost) => lost instanceof ApiError && lost.status === 404,
+      );
+      if (gone) {
+        now.saver.stop();
+        await localDrafts.delete(now.saver.key);
+        if (latest.current) localStorage.setItem(kept(chat.id), latest.current);
+        return setProblem('No answer came, and the reply was made anew: its files are in Drafts.');
+      }
       take(now);
       now.saver.edit({});
-      setTopic({ fresh: false, subject: '' });
       setProblem(`The reply stays as it was, so that its files are kept. ${why(error)}`);
     }
   };
 
   // Another mail chosen, or another topic.
-  const chosen = `${picked?.messageId} ${picked?.mode} ${topic.fresh}`;
   const applied = useRef(chosen);
   const switching = useRef(Promise.resolve());
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when he chooses otherwise
@@ -313,6 +339,7 @@ export function QuickReply({
     setBusy(true);
     // Whether the request to send was made: only then can it have gone.
     let asked = false;
+    const shown = new Set(everyone.map((one) => one.address.toLowerCase()));
     try {
       // A choice just made is the one that goes.
       await switching.current;
@@ -320,6 +347,14 @@ export function QuickReply({
       // What the line shows is what goes.
       loaded.saver.edit({ text: latest.current, ...(topic.fresh && { subject: topic.subject }) });
       const { id, version } = await loaded.saver.flush();
+      const going = loaded.saver.fields;
+      if (
+        [...going.to, ...going.cc, ...going.bcc].some((o) => !shown.has(o.address.toLowerCase()))
+      ) {
+        return setProblem(
+          'Who this goes to has changed. Look at the names, then press Send again.',
+        );
+      }
       asked = true;
       const queued = await sendDraft(id, version);
       loaded.saver.stop();
