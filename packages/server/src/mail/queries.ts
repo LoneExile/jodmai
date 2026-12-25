@@ -574,11 +574,12 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
       too_complex: boolean;
       unreadable: boolean;
       automated: boolean;
+      list_unsubscribe: boolean;
       seen_before: boolean;
     }
   >`
     select ${columns}, m.blob, m.sent_at, m.date_text, m.body_text, m.quote_start, m.signature_start,
-        m.has_html, m.html, m.too_complex, m.unreadable, m.automated,
+        m.has_html, m.html, m.too_complex, m.unreadable, m.automated, m.list_unsubscribe,
         exists (select 1 from messages e where e.owner_id = m.owner_id and e.from_key = m.from_key
           and e.received_at < m.received_at) as seen_before
       from messages m where m.owner_id = ${ownerId} and m.id = ${id}
@@ -643,6 +644,7 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
       row.list_id === null && !row.automated && !row.mine
         ? elsewhere(row.from_addr, replyTo)
         : null,
+    unsubscribable: row.list_unsubscribe && !row.mine && !rest.marks.suspicious,
   };
   return {
     view,

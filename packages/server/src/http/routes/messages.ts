@@ -3,6 +3,7 @@ import { type Context, Hono } from 'hono';
 import { sql } from 'kysely';
 import type { Deps } from '../../deps.ts';
 import { storedMessage, tooManyPictures } from '../../mail/queries.ts';
+import { oneClickPost, unsubscribe } from '../../mail/unsubscribe.ts';
 import type { Env } from '../env.ts';
 import { isId } from '../params.ts';
 
@@ -28,7 +29,8 @@ export function download(
 
 const missing = (c: Context) => c.json({ error: 'not found' }, 404);
 
-export function messageRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
+export function messageRoutes(deps: Deps): Hono<Env> {
+  const { db, blobs, reader, log, oneClick = oneClickPost() } = deps;
   const routes = new Hono<Env>();
 
   /** The HTML with its links taken out; none of it when that cannot be done. */
@@ -56,6 +58,17 @@ export function messageRoutes({ db, blobs, reader, log }: Deps): Hono<Env> {
     // What could not be made safe to show is read as words, and the page says why.
     const unshown = html !== null && body.html === null;
     return c.json({ ...view, ...body, tooComplex: tooComplex || unshown } satisfies MessageView);
+  });
+
+  routes.post('/messages/:id/unsubscribe', async (c) => {
+    const id = c.req.param('id');
+    if (!isId(id)) return missing(c);
+    const leaving = { db, blobs, log, post: oneClick };
+    const done = await unsubscribe(leaving, c.get('user').id, id);
+    if (done === 'gone') return missing(c);
+    if (done === 'refused') return c.json({ error: 'this list cannot be left from here' }, 422);
+    if (done === 'failed') return c.json({ error: 'the list did not take it' }, 502);
+    return c.json(done);
   });
 
   routes.get('/messages/:id/raw', async (c) => {

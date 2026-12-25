@@ -297,6 +297,8 @@ export type MessageView = Omit<Summary, 'attachments'> & {
   firstContact: boolean;
   /** Where a reply goes when that is another domain than the sender's, and no list's. */
   repliesElsewhere: string | null;
+  /** A list's mail that says how to leave the list, and is no trick. */
+  unsubscribable: boolean;
   /** Has HTML that is too much to lay out; the original can be downloaded. */
   tooComplex: boolean;
   attachments: Attachment[];

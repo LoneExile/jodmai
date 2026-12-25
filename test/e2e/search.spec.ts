@@ -1,6 +1,6 @@
 /** Search in both layouts: words inside Thai, what is opened, the filters, Spam said as such. */
 import { expect, type Page, test } from '@playwright/test';
-import { eml, receive, signIn } from './mail.ts';
+import { eml, read, receive, signIn } from './mail.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -111,4 +111,29 @@ test('Talk finds the person and opens the conversation at the mail', async ({ pa
   ).toBeInViewport();
   await page.keyboard.press('g');
   await page.keyboard.press('l');
+});
+
+test('a list is left on his yes, and by a mail where the list asks for one', async ({ page }) => {
+  await open(page);
+  await receive(
+    eml('Weekly seeds', 'Plant now.', {
+      from: 'Seeds <news@seeds.example>',
+      headers: [
+        'List-Id: <seeds.example>',
+        'List-Unsubscribe: <mailto:leave@seeds.example?subject=leave%20seeds>',
+      ],
+    }),
+    'news@seeds.example',
+  );
+  await page.goto('/updates');
+  await read(page, 'Weekly seeds');
+  const button = page.getByRole('main').getByRole('button', { name: 'Unsubscribe' });
+  page.once('dialog', (dialog) => void dialog.dismiss());
+  await button.click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  page.once('dialog', (dialog) => void dialog.accept());
+  await button.click();
+  const draft = page.getByRole('dialog');
+  await expect(draft.getByLabel('Subject')).toHaveValue('leave seeds');
+  await expect(draft).toContainText('leave@seeds.example');
 });

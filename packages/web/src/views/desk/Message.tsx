@@ -7,9 +7,10 @@ import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from '
 import { acceptPerson } from '../../api/chats.ts';
 import { explain } from '../../api/errors.ts';
 import { refresh } from '../../api/live.ts';
-import { fetchMessage } from '../../api/mail.ts';
+import { fetchMessage, unsubscribe } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
+import { useCompose } from '../../components/ComposeProvider.tsx';
 import { Fallible } from '../../components/Fallible.tsx';
 import { MessageFrame } from '../../components/MessageFrame.tsx';
 import { SendLine } from '../../components/SendState.tsx';
@@ -448,6 +449,50 @@ function Opened({ message, onShown }: { message: MessageView; onShown: () => voi
   );
 }
 
+/** Asks a list to stop, on his click and his yes: by request, a mail of his, or its page. */
+function Unsubscribe({ id, from }: { id: string; from: string }) {
+  const queries = useQueryClient();
+  const compose = useCompose();
+  const leave = useMutation({
+    mutationFn: () => unsubscribe(id),
+    onSuccess: (left) => {
+      if (left.done !== 'draft') return;
+      refresh(queries);
+      compose.open(left.draftId);
+    },
+  });
+  const left = leave.data;
+  if (left?.done === 'sent') {
+    return <span className="shrink-0 text-small text-text-muted">Asked to unsubscribe</span>;
+  }
+  if (left?.done === 'page') {
+    return (
+      <a
+        href={left.url}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="shrink-0 text-small font-semibold text-accent underline"
+      >
+        Open the list’s page
+      </a>
+    );
+  }
+  return (
+    <span className="flex shrink-0 flex-col items-end gap-1">
+      <Button
+        variant="secondary"
+        disabled={leave.isPending}
+        onClick={() => {
+          if (window.confirm(`Ask ${from} to stop writing to you?`)) leave.mutate();
+        }}
+      >
+        Unsubscribe
+      </Button>
+      {leave.isError && <Alert>{explain(leave.error)}</Alert>}
+    </span>
+  );
+}
+
 export function Message({
   summary,
   first,
@@ -542,6 +587,7 @@ export function Message({
           </p>
         </div>
         <span className="shrink-0 text-caption text-text-muted">{fullTime(summary.at)}</span>
+        {message.data?.unsubscribable && <Unsubscribe id={summary.id} from={name} />}
         <a
           href={`/api/messages/${summary.id}/raw`}
           download

@@ -380,13 +380,10 @@ export async function parseMail(
 const MAX_LONE_HEADERS = 64 * 1024;
 
 /** What the header block alone says, to list a message whose body cannot be read. */
-export async function parseHeaders(
-  raw: Uint8Array,
-  opts: { trustedAuthServId?: string } = {},
-): Promise<ParsedMail> {
+/** The headers alone: up to the first blank line, or the last whole line that fits. */
+function headerBlock(raw: Uint8Array): Uint8Array {
   const start = withoutLead(raw).subarray(0, MAX_LONE_HEADERS);
   let end = start.indexOf(10);
-  // Up to the first blank line, or the last whole line that fits.
   while (end >= 0) {
     const next = start.indexOf(10, end + 1);
     if (next < 0 || next - end === 1 || (next - end === 2 && start[end + 1] === 13)) break;
@@ -395,7 +392,38 @@ export async function parseHeaders(
   const block = new Uint8Array(end + 2);
   block.set(start.subarray(0, end + 1));
   block[end + 1] = 10;
-  return parseMail(block, opts);
+  return block;
+}
+
+export async function parseHeaders(
+  raw: Uint8Array,
+  opts: { trustedAuthServId?: string } = {},
+): Promise<ParsedMail> {
+  return parseMail(headerBlock(raw), opts);
+}
+
+const LONGEST_LEAVING_URL = 2000;
+
+/**
+ * How a list says it can be left (RFC 2369): the first https address and the first mail
+ * address it names, and whether the former may be posted to without a page (RFC 8058).
+ */
+export async function listLeaving(
+  raw: Uint8Array,
+): Promise<{ https: string | null; mailto: string | null; oneClick: boolean }> {
+  const { email } = await read(headerBlock(raw));
+  const value = (name: string) => email.headers.find((h) => h.key === name)?.value ?? '';
+  const targets = Array.from(
+    value('list-unsubscribe').matchAll(/<\s*([^<>\s]+)\s*>/g),
+    (found) => found[1] as string,
+  ).filter((target) => target.length <= LONGEST_LEAVING_URL);
+  const https = targets.find((target) => /^https:\/\//i.test(target)) ?? null;
+  return {
+    https,
+    mailto: targets.find((target) => /^mailto:/i.test(target)) ?? null,
+    oneClick:
+      https !== null && /^\s*List-Unsubscribe=One-Click\s*$/i.test(value('list-unsubscribe-post')),
+  };
 }
 
 /** The decoded bytes of every attachment, by the `partId` `parseMail` gave it. */

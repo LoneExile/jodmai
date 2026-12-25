@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
+  listLeaving,
   MailTooComplex,
   parseHeaders,
   parseMail,
@@ -595,5 +596,34 @@ describe('what the review found', () => {
     const mail = await parseMail(text(`To: ${many}\n\n${'y'.repeat(2_000_000)}\n`));
     expect(mail.to).toHaveLength(1000);
     expect(mail.text.length).toBeLessThanOrEqual(1_000_000);
+  });
+});
+
+describe('how a list is left', () => {
+  const mail = (...headers: string[]) =>
+    new TextEncoder().encode(
+      ['Subject: s', ...headers, '', 'Body <https://not.example/x>'].join('\r\n'),
+    );
+
+  it('takes the first web and mail address of the header', async () => {
+    const ways = await listLeaving(
+      mail(
+        'List-Unsubscribe: <mailto:leave@list.example?subject=off>,',
+        ' <https://list.example/u/1>, <https://list.example/u/2>',
+        'List-Unsubscribe-Post: List-Unsubscribe=One-Click',
+      ),
+    );
+    expect(ways).toEqual({
+      https: 'https://list.example/u/1',
+      mailto: 'mailto:leave@list.example?subject=off',
+      oneClick: true,
+    });
+  });
+
+  it('posts to nothing that does not ask for it, and takes no other scheme', async () => {
+    const plain = await listLeaving(mail('List-Unsubscribe: <http://list.example/u>'));
+    expect(plain).toEqual({ https: null, mailto: null, oneClick: false });
+    const page = await listLeaving(mail('List-Unsubscribe: <https://list.example/u>'));
+    expect(page.oneClick).toBe(false);
   });
 });
