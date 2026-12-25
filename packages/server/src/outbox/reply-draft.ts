@@ -1,5 +1,6 @@
 /** The draft a reply or a forward starts as, made from the message itself. */
 import { buildReply, escapeHtml, quoteForReply, type ReplyMode } from '@jodmai/core/reply';
+import { impersonationSigns } from '@jodmai/core/sender';
 import type { Addr, ParsedMail } from '@jodmai/core/types';
 import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
@@ -13,6 +14,12 @@ import { stripBcc } from './mime.ts';
 export type ReplyDeps = { db: Db; blobs: BlobStore; reader: MailReader; log: Log };
 
 const named = (one: Addr) => (one.name ? `${one.name} <${one.address}>` : one.address);
+
+/** A name that reads as another address is left behind: the address speaks for itself. */
+const honest = (one: Addr): Addr =>
+  impersonationSigns({ from: one }).includes('name_address_mismatch')
+    ? { address: one.address }
+    : one;
 
 /** What a forward says above the mail it sends on. Its Bcc is nobody's business. */
 function header(mail: ParsedMail, subject: string, at: string): string[] {
@@ -99,9 +106,10 @@ export async function replyDraft(
     : '';
   const at = message.sent_at ?? message.received_at;
   const author = mail.from ? named(mail.from) : (message.from_name ?? message.from_addr ?? '');
+  const writer = mail.from && honest(mail.from);
   const quote = quoteForReply({
     at,
-    name: mail.from?.name || mail.from?.address || author,
+    name: writer?.name || writer?.address || author,
     text: message.body_text,
     ...(request.timeZone && { timeZone: request.timeZone }),
   });
@@ -158,9 +166,9 @@ export async function replyDraft(
         mode: request.mode,
         reply_to: message.id,
         from_address: reply.from,
-        to_list: JSON.stringify(reply.to),
-        cc_list: JSON.stringify(reply.cc),
-        bcc_list: JSON.stringify(reply.bcc),
+        to_list: JSON.stringify(reply.to.map(honest)),
+        cc_list: JSON.stringify(reply.cc.map(honest)),
+        bcc_list: JSON.stringify(reply.bcc.map(honest)),
         subject: reply.subject,
         body_text: text,
         body_html: html,

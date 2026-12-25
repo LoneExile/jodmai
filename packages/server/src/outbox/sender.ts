@@ -201,6 +201,11 @@ async function attempt(deps: SenderDeps, send: Taken, signal?: AbortSignal): Pro
     marker = await markers.read(send.id);
     if (marker === 'cancelled') return finish({ kind: 'withdrawn' });
     if (marker) return finish({ kind: 'unknown', reason: NOTED });
+    // A day of tries is up. A database put back from a backup may still hold as waiting what
+    // was given up since, and he may have sent something else in its place.
+    if (send.first_tried_at && clock().getTime() - send.first_tried_at.getTime() >= DAY_MS) {
+      return finish({ kind: 'retry', reason: send.reason ?? UNREACHABLE });
+    }
     mime = stripBcc(await blobs.get(send.blob));
     writing = true;
     await markers.write(send.id, 'sending', clock());

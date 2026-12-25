@@ -7,6 +7,7 @@ import { fetchDraft, sendDraft } from '../api/drafts.ts';
 import { type Listed, listDrafts } from '../drafts/open.ts';
 import { Button } from './Button.tsx';
 import { useCompose } from './ComposeProvider.tsx';
+import { called } from './Recipients.tsx';
 import { TOAST } from './UndoToast.tsx';
 
 /** The server's reason as a sentence of its own. */
@@ -100,8 +101,7 @@ export function SendLine({ send }: { send: SendState }) {
 
 const SEEN = 'jodmai.failures-seen';
 const seen = (): string[] => JSON.parse(sessionStorage.getItem(SEEN) ?? '[]') as string[];
-const name = (draft: Listed) =>
-  draft.to.map((one) => one.name || one.address).join(', ') || 'no one';
+const name = (draft: Listed) => draft.to.map(called).join(', ') || 'no one';
 
 /** A mail that did not go is never left for him to find out. */
 export function Failures() {

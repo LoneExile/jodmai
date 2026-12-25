@@ -60,6 +60,9 @@ export const holds = (server: Fields, words: Fields) =>
   line(server.cc) === line(words.cc) &&
   line(server.bcc) === line(words.bcc);
 
+/** Of the words whose answer never came, the first and the latest are remembered. */
+const REMEMBERED = 4;
+
 const only = ({ from, to, cc, bcc, subject, text, html }: Fields): Fields => ({
   from,
   to,
@@ -201,7 +204,10 @@ export class DraftSaver {
       this.options.onKey?.(made.id);
     } else {
       const { id } = this.record;
-      this.ours.push(fields);
+      // A try of the same words adds nothing: offline, one is made every few seconds.
+      const last = this.ours.at(-1);
+      if (!last || !holds(last, fields)) this.ours.push(fields);
+      if (this.ours.length > 2 * REMEMBERED) this.ours.splice(REMEMBERED, 1);
       // Kept before it goes: after a reload a lost answer is still known for one.
       this.record = { ...this.record, sent: this.ours };
       await this.store.put(this.record);

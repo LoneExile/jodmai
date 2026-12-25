@@ -586,6 +586,19 @@ describe('when it cannot go', () => {
     expect(fake.sent).toHaveLength(0);
   });
 
+  it('is not tried again a day after its first try, as after a restore that forgot giving up', async () => {
+    const { outboxId } = await queue();
+    pass(8);
+    fake.faults.send = 'retry';
+    await sendNext(sender());
+    // As a backup made then still has it: waiting. He was told since that it had not gone.
+    fake.faults.send = 'accepted';
+    pass(25 * HOURS);
+    while (await sendNext(sender()));
+    expect(fake.sent).toHaveLength(0);
+    expect(await row(outboxId)).toMatchObject({ state: 'failed', code: 'gave_up' });
+  });
+
   it('never waits longer than an hour, whatever it is told', async () => {
     const { outboxId } = await queue();
     pass(8);

@@ -137,6 +137,20 @@ describe('DraftSaver', () => {
     expect(draft.state).toBe('saved');
   });
 
+  it('remembers a few of the words whose answer never came, however long it is offline', async () => {
+    fail = () => new TypeError('offline');
+    const draft = saver();
+    draft.edit({ text: 'a' });
+    await pass(60_000);
+    // What the server last took, and these words once.
+    expect(kept.get('d1')?.sent).toHaveLength(2);
+    for (let n = 0; n < 50; n++) {
+      draft.edit({ text: `a${n}` });
+      await pass(1100);
+    }
+    expect(kept.get('d1')?.sent?.length).toBeLessThanOrEqual(8);
+  });
+
   it('takes the other device’s words when told to', async () => {
     const theirs = { ...fields('theirs'), id: 'd1', version: 7 };
     fail = (n) => (n === 1 ? new ApiError(409, 'stale', { draft: theirs }) : null);

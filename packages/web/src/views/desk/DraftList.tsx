@@ -3,6 +3,7 @@
 import { explain } from '../../api/errors.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
+import { called } from '../../components/Recipients.tsx';
 import { useDrafts } from '../../components/SendState.tsx';
 import { hasThai, shortTime } from './format.ts';
 
@@ -19,7 +20,7 @@ export function DraftList() {
       {drafts.data?.length === 0 && <p className="p-3 text-text-muted">No drafts.</p>}
       <ul aria-label="Drafts" className="flex flex-col gap-0.5 px-2">
         {drafts.data?.map((draft) => {
-          const to = draft.to.map((one) => one.name || one.address).join(', ');
+          const to = draft.to.map(called).join(', ');
           const badge =
             draft.state === 'failed' || draft.state === 'unknown' ? BADGE[draft.state] : '';
           const note = badge || (draft.here ? 'Only on this device' : '');

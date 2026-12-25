@@ -172,6 +172,16 @@ describe('a reply', () => {
     ]);
   });
 
+  it('leaves behind a name that reads as another address than the one it goes to', async () => {
+    const asked = await deliver(
+      lunch().replace(
+        'Subject: Lunch',
+        'Reply-To: "support@bank.example . . . ." <thief@evil.test>\r\nSubject: Lunch',
+      ),
+    );
+    expect((await reply(asked, 'sender')).to).toEqual([{ address: 'thief@evil.test' }]);
+  });
+
   it('goes out naming what it answers, and shows in that conversation', async () => {
     const asked = await deliver(lunch());
     const draft = await reply(asked);

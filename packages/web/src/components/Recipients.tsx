@@ -33,6 +33,13 @@ export function readAddresses(input: string): { found: Addr[]; rest: string } {
   return { found, rest: rest.join(', ') };
 }
 
+/**
+ * What a line of text calls an address: the name it came with, unless that reads as an
+ * address itself. A full-width @ reads as one too.
+ */
+export const called = (one: Addr) =>
+  one.name && !one.name.normalize('NFKC').includes('@') ? one.name : one.address;
+
 /** The list with those added that are not in it yet. */
 export function addAddresses(list: Addr[], more: Addr[]): Addr[] {
   const seen = new Set(list.map((one) => one.address.toLowerCase()));
@@ -91,12 +98,16 @@ export function Recipients({ label, value, typed, disabled, short, onChange, ref
         {value.map((one) => (
           <li
             key={one.address}
-            className="flex max-w-full items-center gap-1.5 rounded-full border border-line bg-bg-subtle py-0.5 pr-1 pl-3 text-small"
+            className="flex max-w-full items-center gap-1.5 rounded-2xl border border-line bg-bg-subtle py-0.5 pr-1 pl-3 text-small"
           >
-            {/* The address is always there: a name is whatever its sender chose. */}
-            <span className="truncate">
-              {one.name && <span className="mr-1.5">{one.name}</span>}
-              <span className={one.name ? 'text-text-muted' : ''}>{one.address}</span>
+            {/* The address is always whole and in sight: a name is whatever its sender chose,
+                so it is the name that is cut short, and the address takes a line of its own
+                where both do not fit. */}
+            <span className="flex min-w-0 flex-wrap gap-x-1.5">
+              {one.name && <span className="max-w-full truncate">{one.name}</span>}
+              <span className={`min-w-0 break-all ${one.name ? 'text-text-muted' : ''}`}>
+                {one.address}
+              </span>
             </span>
             <button
               type="button"

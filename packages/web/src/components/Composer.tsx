@@ -42,7 +42,7 @@ import { Alert } from './Alert.tsx';
 import { Button } from './Button.tsx';
 import { useCompose } from './ComposeProvider.tsx';
 import { asHtml, isFormatted, RichText } from './Editor.tsx';
-import { addAddresses, Recipients, readAddresses } from './Recipients.tsx';
+import { addAddresses, called, Recipients, readAddresses } from './Recipients.tsx';
 import { SendPanel } from './SendState.tsx';
 import type { Pending } from './UndoToast.tsx';
 import { why } from './why.ts';
@@ -132,7 +132,9 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
   const mode = server?.mode ?? 'new';
 
   const [typed, setTyped] = useState({ to: '', cc: '', bcc: '' });
-  const [more, setMore] = useState(fields.cc.length + fields.bcc.length > 0);
+  const [asked, setMore] = useState(false);
+  // Never out of sight while anyone is on them, wherever those came from.
+  const more = asked || fields.cc.length + fields.bcc.length > 0;
   const [formatting, setFormatting] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [wide, setWide] = useState(false);
@@ -270,7 +272,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
       const queued = await sendDraft(id, version);
       saver.stop();
       await localDrafts.delete(id);
-      const names = [...all.to, ...all.cc, ...all.bcc].map((one) => one.name || one.address);
+      const names = [...all.to, ...all.cc, ...all.bcc].map(called);
       onSent({
         outboxId: queued.outboxId,
         draftId: id,
