@@ -8,6 +8,7 @@ const member = (name: string, address: string): ChatMember => ({
   address,
   known: true,
   notify: null,
+  blocked: false,
 });
 
 describe('names in a conversation', () => {

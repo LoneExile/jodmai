@@ -260,6 +260,7 @@ export type ChatMember = Person & {
   /** Null of an address that is only claimed. */
   personId: string | null;
   notify: NotifyChoice | null;
+  blocked: boolean;
 };
 
 /** A conversation of Talk in its tab's list. */

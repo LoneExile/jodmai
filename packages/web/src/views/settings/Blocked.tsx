@@ -4,6 +4,7 @@ import { explain } from '../../api/errors.ts';
 import { refresh } from '../../api/live.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
+import { called } from '../../components/Recipients.tsx';
 import { Avatar } from '../desk/Avatar.tsx';
 
 export function Blocked() {
@@ -27,7 +28,9 @@ export function Blocked() {
       {blocked.data?.length === 0 && <p className="text-text-muted">Nobody is blocked.</p>}
       <ul aria-label="Blocked senders">
         {blocked.data?.map((person) => {
-          const name = person.name || (person.addresses[0] as string);
+          const address = person.addresses[0] as string;
+          // A name that reads as an address never stands for one.
+          const name = called({ address, name: person.name, known: true });
           return (
             <li key={person.id} className="flex items-center gap-3 border-b border-line py-3">
               <Avatar name={name} />

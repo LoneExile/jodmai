@@ -95,8 +95,10 @@ async function membersOf(
     name: string;
     address: string;
     notify: NotifyChoice | null;
+    blocked: boolean;
   }>`
-    select distinct on (k.chat_id, k.person_id) k.chat_id, pe.id, pe.name, pe.notify, a.address
+    select distinct on (k.chat_id, k.person_id)
+        k.chat_id, pe.id, pe.name, pe.notify, pe.blocked, a.address
       from chat_members k
       join people pe on pe.id = k.person_id
       join person_addresses a on a.person_id = pe.id
@@ -118,7 +120,8 @@ async function membersOf(
       owner,
     );
     const list = members.get(row.chat_id) ?? [];
-    list.push({ id: row.id, person: { ...person, personId: row.id, notify: row.notify } });
+    const { id: personId, notify, blocked } = row;
+    list.push({ id: personId, person: { ...person, personId, notify, blocked } });
     members.set(row.chat_id, list);
   }
   for (const list of members.values()) {
@@ -137,7 +140,15 @@ type Latest = { list_id: string | null; from_addr: string | null };
 const facts = (kind: ChatKind, latest: Latest | undefined, members: Member[]) => ({
   members:
     kind === 'unverified'
-      ? [{ name: null, address: latest?.from_addr ?? null, personId: null, notify: null }]
+      ? [
+          {
+            name: null,
+            address: latest?.from_addr ?? null,
+            personId: null,
+            notify: null,
+            blocked: false,
+          },
+        ]
       : members.map((member) => member.person),
   ...(kind === 'list' && latest?.list_id && { list: latest.list_id }),
 });

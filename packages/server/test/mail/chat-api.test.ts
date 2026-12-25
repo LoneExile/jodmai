@@ -339,6 +339,13 @@ describe('where a conversation goes, and who is who', () => {
       { id, name: 'Pest', addresses: ['pest@example.net'] },
     ]);
     expect(await subjects('inbox')).toEqual([]);
+    // Where they are still shown, as in a group, they are shown as blocked.
+    const still = await server.db
+      .selectFrom('chat_members')
+      .select('chat_id')
+      .where('person_id', '=', id)
+      .executeTakeFirstOrThrow();
+    expect((await view(still.chat_id)).members).toMatchObject([{ blocked: true }]);
 
     const seq = (await get<{ seq: number }>('/api/changes?since=0')).seq;
     expect((await browser.post(`/api/people/${id}/unblock`)).status).toBe(204);

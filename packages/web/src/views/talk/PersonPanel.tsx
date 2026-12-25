@@ -1,9 +1,9 @@
 /** Beside a conversation: whether it rings, who is in it, where it goes, and its files. */
 import type { ChatMember, ChatView, NotifyChoice as Choice } from '@jodmai/core/api';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Download, EyeOff, Paperclip, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Eye, EyeOff, Paperclip, X } from 'lucide-react';
 import { useState } from 'react';
-import { acceptPerson, changeChat, fetchChatFiles } from '../../api/chats.ts';
+import { acceptPerson, changeChat, fetchChatFiles, unblockPerson } from '../../api/chats.ts';
 import { explain } from '../../api/errors.ts';
 import { refresh } from '../../api/live.ts';
 import { chooseNotify } from '../../api/push.ts';
@@ -119,16 +119,26 @@ function Member({
               I know {shortName(member)}
             </Button>
           )}
-          <Button
-            variant="link"
-            onClick={() => {
-              const sure = `Block ${name}? Their mail then goes to spam.`;
-              if (window.confirm(sure)) onBlock(member.personId as string, name);
-            }}
-          >
-            <EyeOff className="size-4" aria-hidden="true" />
-            Block sender
-          </Button>
+          {member.blocked ? (
+            <Button
+              variant="link"
+              onClick={() => onDone(() => unblockPerson(member.personId as string))}
+            >
+              <Eye className="size-4" aria-hidden="true" />
+              Unblock sender
+            </Button>
+          ) : (
+            <Button
+              variant="link"
+              onClick={() => {
+                const sure = `Block ${name}? Their mail then goes to spam.`;
+                if (window.confirm(sure)) onBlock(member.personId as string, name);
+              }}
+            >
+              <EyeOff className="size-4" aria-hidden="true" />
+              Block sender
+            </Button>
+          )}
         </div>
       )}
     </li>
