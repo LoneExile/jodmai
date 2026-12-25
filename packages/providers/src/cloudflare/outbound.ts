@@ -21,6 +21,8 @@ const REFUSALS: Record<string, string> = {
   '400 10201': 'Cloudflare did not get the length of the request',
   '400 10202': 'Cloudflare says the mail is not valid',
   '400 10205': 'a recipient, or the sender, is on the suppression list',
+  // Seen for a token Cloudflare does not know: a request it cannot sign in for sends nothing.
+  '401 10000': 'Cloudflare refused the sending token',
   '401 10101': 'Cloudflare refused the sending token',
   '401 10103': 'the sending token is of the wrong kind',
   '403 10102': 'the sending token may not send',
