@@ -1,0 +1,116 @@
+/**
+ * Which conversation of Talk a mail is in, and which tab a conversation is in. A conversation
+ * is the set of other participants of a thread's first mail, so it does not move when
+ * somebody is added later. The first rule that fits decides.
+ */
+import { addressKey, untagged } from './address.ts';
+import { isAutomated } from './sender.ts';
+import type { Addr, ParsedMail } from './types.ts';
+
+export type Lane = 'people' | 'updates' | 'new';
+export type ChatKind =
+  | 'direct'
+  | 'group'
+  | 'list'
+  | 'update'
+  | 'self'
+  | 'blind'
+  | 'unverified'
+  /** Somebody writing into a thread they take no part in. */
+  | 'newcomer';
+export type ChatRef = { key: string; kind: ChatKind; memberIds: string[] };
+
+export type ChatInput = {
+  direction: 'in' | 'out';
+  mail: ParsedMail;
+  /** The sender check did not fail: imported and sent mail count as passing it. */
+  authentic: boolean;
+  /** It came into a thread its sender takes no part in. */
+  newcomer: boolean;
+  /** The owner's addresses, as comparison keys. */
+  me: ReadonlySet<string>;
+  personFor(addressKey: string): { id: string; known: boolean };
+  /** The conversation of the thread's first mail, once there is one. */
+  threadChat: ChatRef | null;
+  /** He has written in this thread. */
+  inThreadHeWrote: boolean;
+};
+
+/** More than the two of them see what is said there. */
+const many = (chat: ChatRef) =>
+  chat.kind === 'list' || chat.kind === 'blind' || chat.memberIds.length > 1;
+
+export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
+  const { direction, mail, me, personFor, threadChat } = input;
+  const mine = (key: string) => me.has(key) || me.has(untagged(key));
+  const keys = (list: Addr[]) => list.map((one) => addressKey(one.address));
+  /** The people behind these addresses, each once, his own left out. */
+  const people = (list: string[]) =>
+    [...new Set(list.filter((key) => !mine(key)).map((key) => personFor(key).id))].sort();
+
+  const from = mail.from ? addressKey(mail.from.address) : null;
+  const shown = keys([...mail.to, ...mail.cc]);
+  const blind = keys(mail.bcc);
+  const incoming = direction === 'in';
+  const blindCopied =
+    incoming && mail.listId === null && !(from !== null && mine(from)) && !shown.some(mine);
+  const chat = (kind: ChatKind, key: string, memberIds: string[]) => ({
+    key,
+    kind,
+    memberIds,
+    blindCopied,
+  });
+  const between = (ids: string[]) =>
+    chat(ids.length > 1 ? 'group' : 'direct', `talk:${ids.join(',')}`, ids);
+
+  if (incoming) {
+    // Who it is from is all a conversation goes by: a mail that names nobody is nobody's.
+    if (from === null) return chat('unverified', 'unverified:', []);
+    if (!input.authentic && (mine(from) || personFor(from).known)) {
+      return chat('unverified', `unverified:${from}`, []);
+    }
+    if (input.newcomer && !mine(from)) {
+      const { id } = personFor(from);
+      return chat('newcomer', `new:${id}`, [id]);
+    }
+  }
+
+  if (threadChat) {
+    if (many(threadChat)) {
+      // What passes between him and one person only is not shown as if the rest saw it.
+      const toHimAlone = shown.length > 0 && shown.every(mine);
+      const others = incoming
+        ? toHimAlone
+          ? people([from as string])
+          : []
+        : people([...shown, ...blind]);
+      if (others.length === 1) return between(others);
+    }
+    return { ...threadChat, blindCopied };
+  }
+
+  if (incoming) {
+    if (mail.listId !== null) return chat('list', `list:${mail.listId}`, people([from as string]));
+    if (isAutomated(mail) && !input.inThreadHeWrote && !mine(from as string)) {
+      const { id } = personFor(from as string);
+      return chat('update', `upd:${id}`, [id]);
+    }
+    // He was not named: whoever else was is none of this conversation.
+    if (blindCopied) return between(people([from as string]));
+  } else if (people(shown).length === 0) {
+    const hidden = people(blind);
+    if (hidden.length > 1) return chat('blind', `bcc:${hidden.join(',')}`, hidden);
+  }
+
+  const all = people([...(from === null ? [] : [from]), ...shown, ...blind]);
+  return all.length === 0 ? chat('self', 'self', []) : between(all);
+}
+
+/** `override` is where the owner moved it; what failed a check or crashed in stays under New. */
+export function laneFor(chat: { kind: ChatKind; anyKnown: boolean; override: Lane | null }): Lane {
+  if (chat.kind === 'unverified' || chat.kind === 'newcomer') return 'new';
+  if (chat.override) return chat.override;
+  if (chat.kind === 'list' || chat.kind === 'update') return 'updates';
+  if (chat.kind === 'self' || chat.kind === 'blind') return 'people';
+  return chat.anyKnown ? 'people' : 'new';
+}

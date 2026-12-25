@@ -215,7 +215,9 @@ export function impersonationSigns(mail: Pick<ParsedMail, 'from'>): Impersonatio
   return signs;
 }
 
-const NO_REPLY = /(^|[-_.+])(no|do[-_.]?not)[-_.]?reply($|[-_.+])/;
+/** A mailbox that only a machine writes from. */
+const NO_REPLY =
+  /(^|[-_.+])(no|do[-_.]?not)[-_.]?reply($|[-_.+])|^(notifications?|mailer-daemon|postmaster)($|[-_.+])/;
 
 /** What a mail's headers say of how it was sent. */
 export type Heading = Pick<
