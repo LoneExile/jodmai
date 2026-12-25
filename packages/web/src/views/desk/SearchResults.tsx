@@ -24,7 +24,10 @@ const FILTERS = /\b(?:from|after|before):(?:"[^"]*"?|\S*)|\bhas:attachment\b/gi;
 const PLACES = { spam: 'Spam', bin: 'Bin' } as const;
 
 /** What a result opens: its thread, or in Talk its conversation at that mail. */
-export type Opened = Pick<Found, 'chatId' | 'place'> & { threadId: string; messageId?: string };
+export type Opened = Pick<Found, 'chatId' | 'lane' | 'place'> & {
+  threadId: string;
+  messageId?: string;
+};
 
 const without = (q: string, part: RegExp) => q.replace(part, '').replace(/\s+/g, ' ').trim();
 const adding = (q: string, part: string) => `${q.trim()} ${part}`.trim();
@@ -116,21 +119,27 @@ const Heading = ({ children }: { children: ReactNode }) => (
   <h2 className="px-3 pt-3 pb-1 text-caption font-semibold text-text-muted">{children}</h2>
 );
 
-function People({ people, onOpen }: { people: FoundPerson[]; onOpen: (chat: string) => void }) {
+function People({
+  people,
+  onOpen,
+}: {
+  people: FoundPerson[];
+  onOpen: (person: FoundPerson) => void;
+}) {
   return (
     <ul aria-label="People found" className="flex flex-col gap-0.5">
-      {people.map(({ personId, person, chatId }) => (
-        <li key={personId}>
+      {people.map((found) => (
+        <li key={found.personId}>
           <button
             type="button"
-            onClick={() => onOpen(chatId)}
+            onClick={() => onOpen(found)}
             className="flex w-full items-center gap-3 rounded-lg p-3 text-left hover:bg-bg-hover"
           >
-            <Avatar name={personName(person)} />
+            <Avatar name={personName(found.person)} />
             <span className="min-w-0 flex-1">
-              {person.name && <span className="block truncate">{person.name}</span>}
-              {person.address && (
-                <Address address={person.address} className="text-small text-text-muted" />
+              {found.person.name && <span className="block truncate">{found.person.name}</span>}
+              {found.person.address && (
+                <Address address={found.person.address} className="text-small text-text-muted" />
               )}
             </span>
           </button>
@@ -167,7 +176,7 @@ export function SearchResults({
   open: string | null;
   onOpen: (opened: Opened) => void;
   /** Talk lists the people found. */
-  onPerson?: (chat: string) => void;
+  onPerson?: (person: FoundPerson) => void;
 }) {
   const q = useSearch();
   const [asked, setAsked] = useState(q);
@@ -236,6 +245,7 @@ export function SearchResults({
               onOpen({
                 threadId: item.id,
                 chatId: item.chatId,
+                lane: item.lane,
                 messageId: item.messageId,
                 place: item.place,
               })

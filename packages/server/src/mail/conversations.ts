@@ -252,6 +252,15 @@ async function unreadTabs(
   };
 }
 
+/** The tab each of these conversations is in. */
+export async function lanesOf(db: Db, ownerId: string, chatIds: string[]) {
+  const { rows } = await sql<{ id: string; lane: Lane }>`
+    with c as (${chosen(ownerId)} and c.id = any(${chatIds}::uuid[]))
+    select c.id, ${LANE} as lane from c
+  `.execute(db);
+  return new Map(rows.map((row) => [row.id, row.lane]));
+}
+
 /** One conversation of the owner, with its tab. */
 async function one(db: Db, ownerId: string, chatId: string): Promise<Chosen | undefined> {
   const { rows } = await sql<Chosen>`

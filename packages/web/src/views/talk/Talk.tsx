@@ -63,10 +63,10 @@ export function Talk({ me }: { me: Me }) {
   const q = useSearch();
   /** Counts the results opened, so that a conversation already open goes to the mail again. */
   const [sought, setSought] = useState(0);
-  const openFound = ({ threadId, chatId, messageId, place }: Opened) => {
+  const openFound = ({ threadId, chatId, lane: tab, messageId, place }: Opened) => {
     if (place) return go({ view: place === 'spam' ? 'junk' : 'trash', id: threadId });
     if (!chatId) return go({ view: 'archive', id: threadId });
-    navigate(`/talk/people/${chatId}`, { at: messageId ?? '' });
+    navigate(`/talk/${tab ?? 'people'}/${chatId}`, { at: messageId ?? '' });
     setSought((n) => n + 1);
   };
   const undo = () => {
@@ -164,7 +164,7 @@ export function Talk({ me }: { me: Me }) {
             <SearchResults
               open={id}
               onOpen={openFound}
-              onPerson={(chat) => go({ view: 'people', id: chat })}
+              onPerson={({ lane: tab, chatId }) => go({ view: tab, id: chatId })}
             />
           </div>
         ) : lane ? (

@@ -101,7 +101,8 @@ test('Talk finds the person and opens the conversation at the mail', async ({ pa
   // The same search, as Talk lists it.
   await expect(field(page)).toHaveValue('zeb@seek');
   await page.getByRole('list', { name: 'People found' }).getByRole('button').click();
-  await expect(page).toHaveURL(/\/talk\/people\//);
+  // Somebody he has never written to is under New.
+  await expect(page).toHaveURL(/\/talk\/new\//);
   await field(page).fill('end: zebrafinch');
   await results(page).getByRole('button').first().click();
   // So long a mail is a letter here, of which the conversation shows the beginning.

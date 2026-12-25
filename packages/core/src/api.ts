@@ -121,8 +121,9 @@ export type Aside = 'spam' | 'bin' | null;
 /** The newest mail of a conversation that answers a search; `id` is its thread's. */
 export type Found = Listed & {
   messageId: string;
-  /** The conversation of Talk it is in. */
+  /** The conversation of Talk it is in, and that conversation's tab. */
   chatId: string | null;
+  lane: Lane | null;
   place: Aside;
 };
 
@@ -140,7 +141,7 @@ export type FoundFile = {
 };
 
 /** Somebody whose name or address answers a search, and the conversation of Talk with them. */
-export type FoundPerson = { personId: string; person: Person; chatId: string };
+export type FoundPerson = { personId: string; person: Person; chatId: string; lane: Lane };
 
 export type SearchPage = {
   items: Found[];
@@ -262,6 +263,10 @@ export type Chosen = { id: string; name: string; address: string; notify: Notify
 export type Blocked = { id: string; name: string; addresses: string[] };
 /** What this device is told of a mail. */
 export type PushSettings = { preview: 'full' | 'minimal'; showCodes: boolean };
+
+/** What leaving a list came to: asked of it, a mail to send it, or its page to open. */
+export type Unsubscribed =
+  { done: 'sent' } | { done: 'draft'; draftId: string } | { done: 'page'; url: string };
 
 export type MessageView = Omit<Summary, 'attachments'> & {
   threadId: string;

@@ -3,9 +3,10 @@
  * `messages.search`. Spam and Bin are looked at only when asked for, and what lies there says so.
  */
 import type { Aside, Found, FoundFile, FoundPerson, SearchPage } from '@jodmai/core/api';
-import { asks, type SearchQuery, UNSEEN_CHARS } from '@jodmai/core/search';
+import { asks, CURLY, type SearchQuery, STRAIGHT, UNSEEN_CHARS } from '@jodmai/core/search';
 import { type RawBuilder, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
+import { lanesOf } from './conversations.ts';
 import {
   acquaintances,
   addressee,
@@ -26,9 +27,13 @@ const BEFORE_THE_WORD = 30;
 const has = (value: RawBuilder<unknown>, text: string) =>
   sql<boolean>`${value} ilike ${`%${text.replace(/[\\%_]/g, '\\$&')}%`}`;
 
+/** The same against `messages.search`, which holds its text already lowered. */
+const holds = (text: string) =>
+  sql<boolean>`m.search like lower(${`%${text.replace(/[\\%_]/g, '\\$&')}%`})`;
+
 /** A column compared as `messages.search` holds its text. */
 const folded = (value: RawBuilder<unknown>) =>
-  sql<string>`translate(normalize(${value}, NFC), ${UNSEEN_CHARS}, '')`;
+  sql<string>`translate(normalize(${value}, NFC), ${CURLY + UNSEEN_CHARS}, ${STRAIGHT})`;
 
 const all = (conditions: RawBuilder<boolean>[]) =>
   conditions.length === 0
@@ -95,7 +100,7 @@ export async function search(
   const places = { mail: sql<boolean>`not ${away}`, spam: shows.junk, bin: shows.trash };
   const place = q.in === 'anywhere' ? sql<boolean>`true` : places[q.in];
   const narrowed = all(filters(q, timeZone));
-  const words = all(q.words.map((word) => has(sql`m.search`, word)));
+  const words = all(q.words.map(holds));
   const matches = sql<boolean>`m.owner_id = ${ownerId} and ${words} and ${narrowed}`;
   const after = cursor
     ? sql`where h.received_at < ${cursor.at}::timestamptz
@@ -120,6 +125,11 @@ export async function search(
       from messages m where m.id = any(${page.map((hit) => hit.id)}::uuid[])
   `.execute(db);
   const byId = new Map(rows.map((row) => [row.id, row]));
+  const tabs = await lanesOf(
+    db,
+    ownerId,
+    rows.flatMap((row) => row.chat_id ?? []),
+  );
   const items = page.flatMap(({ id }): Found[] => {
     const row = byId.get(id);
     if (!row) return [];
@@ -129,6 +139,7 @@ export async function search(
         id: row.thread_id,
         messageId: row.id,
         chatId: row.chat_id,
+        lane: tabs.get(row.chat_id ?? '') ?? null,
         place: aside(row),
         subject: row.subject,
         people: [{ ...from, you: row.mine && row.verified }],
@@ -210,10 +221,16 @@ export async function search(
       order by found.last_at desc, found.person_id
       limit ${MOST_PEOPLE}
     `.execute(db);
+    const lanes = await lanesOf(
+      db,
+      ownerId,
+      rows.map((row) => row.chat_id),
+    );
     return rows.map((row) => ({
       personId: row.person_id,
       person: addressee({ name: row.name || null, address: row.address }, owner),
       chatId: row.chat_id,
+      lane: lanes.get(row.chat_id) ?? 'people',
     }));
   }
 }

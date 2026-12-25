@@ -25,8 +25,17 @@ const LONGEST_TERM = 200;
 export const UNSEEN_CHARS = '\u00ad\u200b\u200c\u200d\u2060\ufeff';
 const UNSEEN = new RegExp(`[${UNSEEN_CHARS}]`, 'g');
 
+/** Curly quotes, which phones type and mail is full of, are the straight ones. */
+export const CURLY = '\u2018\u2019\u201c\u201d';
+export const STRAIGHT = `''""`;
+
 /** Text as it is searched, the mail and the query alike. */
-export const searchable = (text: string): string => text.normalize('NFC').replace(UNSEEN, '');
+export const searchable = (text: string): string =>
+  text
+    .normalize('NFC')
+    .replace(UNSEEN, '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"');
 
 /** A word, `name:value`, or either with quotes that may hold spaces and need not close. */
 const TOKEN = /([a-z]+):(?=\s|$)|(?:([a-z]+):)?(?:"([^"]*)"?|([^\s"]+))/giu;
@@ -41,7 +50,8 @@ const PLACES: Record<string, SearchQuery['in']> = {
 
 /** A day of the calendar written `yyyy-mm-dd`, else null. */
 function day(value: string): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  // The database has no year 0.
+  if (!/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const at = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(value) ? value : null;
 }

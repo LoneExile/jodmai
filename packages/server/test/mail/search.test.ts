@@ -208,7 +208,7 @@ describe('mail taken in before there was a search', () => {
       from: 'Noi <noi@example.com>',
       to: 'me@example.org, Cy <cy@example.com>',
       subject: 'ต้น\u200bมะม่วง',
-      body: 'cafe\u0301 un\u00adder',
+      body: 'cafe\u0301 un\u00adder, \u201cwon\u2019t\u201d',
       file: 'route.pdf',
     });
     await arrive({ subject: '', body: '' });
@@ -222,6 +222,54 @@ describe('mail taken in before there was a search', () => {
     await migrate(server.db);
     expect(await texts()).toEqual(indexed);
     expect(await subjects('ต้นมะม่วง under')).toEqual(['ต้น\u200bมะม่วง']);
+    // Typed on a desk or on a phone.
+    for (const q of [
+      "won't",
+      'won\u2019t',
+      '\u201cunder, "won\u2019t\u201d',
+      'before:0000-01-01 under',
+    ]) {
+      const found = await find(q);
+      expect(found.items, q).toHaveLength(q.startsWith('before') ? 0 : 1);
+    }
+  });
+});
+
+describe('pictures shown in a mail', () => {
+  it('are not found by their names', async () => {
+    const raw = new TextEncoder().encode(
+      [
+        'From: Sam <sam@example.com>',
+        'To: me@example.org',
+        'Subject: Signed',
+        'Message-ID: <signed@mail.example>',
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/related; boundary=r',
+        '',
+        '--r',
+        'Content-Type: text/html',
+        '',
+        '<p>Hi <img src="cid:sig"></p>',
+        '--r',
+        'Content-Type: image/png',
+        'Content-ID: <sig>',
+        'Content-Disposition: inline; filename="scribble.png"',
+        '',
+        'x',
+        '--r--',
+        '',
+      ].join('\r\n'),
+    );
+    const { deliveryId } = await acceptImport(
+      server.deps,
+      owner,
+      raw,
+      { folder: 'Inbox', fromSent: false },
+      new Date('2026-11-01T10:00:00Z'),
+    );
+    await indexDelivery(server.deps, deliveryId);
+    expect(await subjects('signed')).toEqual(['Signed']);
+    expect(await subjects('scribble')).toEqual([]);
   });
 });
 

@@ -180,11 +180,13 @@ export async function writeParts(
   await trx
     .updateTable('messages')
     .set({
-      search: searchDoc(
+      // Lowered here, so that a search compares with `like`: `ilike` lowers every row each time.
+      search: sql`lower(${searchDoc(
         message,
         participants,
-        attachments.map((a) => a.filename),
-      ),
+        // A picture shown in the text is no file to be looked for by its name.
+        attachments.filter((a) => !a.placed).map((a) => a.filename),
+      )})`,
     })
     .where('id', '=', messageId)
     .execute();

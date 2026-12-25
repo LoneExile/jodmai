@@ -393,12 +393,12 @@ async function listBare(
       failing_since: sql`now()`,
       index_version: 0,
       created_seq: seq,
-      search: searchDoc({
+      search: sql`lower(${searchDoc({
         subject: said(mail?.subject, 2000) ?? '',
         from_name: said(mail?.from?.name, 200),
         from_addr: said(mail?.from?.address ?? delivery.envelope_from, 320),
         body_text: '',
-      }),
+      })})`,
     })
     .execute();
   const label = intended(delivery);
