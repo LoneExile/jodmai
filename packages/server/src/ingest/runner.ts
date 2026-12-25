@@ -4,7 +4,9 @@
  */
 import { setTimeout as sleep } from 'node:timers/promises';
 import { sql } from 'kysely';
-import { fault, rebuild } from './derived.ts';
+import type { Db } from '../db/client.ts';
+import { assignThread } from './chats.ts';
+import { fault, lockOwner, rebuild } from './derived.ts';
 import { type IndexDeps, indexDelivery } from './index-message.ts';
 import { INDEX_VERSION } from './prepare.ts';
 
@@ -17,6 +19,23 @@ const PAUSES = [1000, 4000, 16_000, 64_000, 256_000, 1_024_000, 3_600_000];
 type Work = (deps: IndexDeps, id: string) => Promise<boolean>;
 const index: Work = async (deps, id) => (await indexDelivery(deps, id)).attention;
 const build: Work = async (deps, id) => (await rebuild(deps, id)) === 'attention';
+
+/** Mail taken in before conversations of Talk were kept is put in them, thread by thread. */
+export async function assignMissingChats(db: Db, signal?: AbortSignal): Promise<void> {
+  const threads = await db
+    .selectFrom('messages')
+    .select(['owner_id', 'thread_id'])
+    .distinct()
+    .where('chat_id', 'is', null)
+    .execute();
+  for (const { owner_id: ownerId, thread_id: threadId } of threads) {
+    if (signal?.aborted) return;
+    await db.transaction().execute(async (trx) => {
+      await lockOwner(trx, ownerId);
+      await assignThread(trx, ownerId, threadId);
+    });
+  }
+}
 
 /**
  * Runs until the signal; the message in hand is finished first. What keeps failing is tried
@@ -113,6 +132,7 @@ export async function runIndexer(
           .where('derived', '=', 'done')
           .where('index_version', '<', INDEX_VERSION)
           .execute();
+        await assignMissingChats(deps.db, signal);
         upgraded = true;
       }
       // New mail first, then what waits to be made anew, then one of what failed.

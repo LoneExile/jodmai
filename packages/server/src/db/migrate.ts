@@ -4,6 +4,7 @@ import * as init from './migrations/0001_init.ts';
 import * as removedMail from './migrations/0002_removed_mail.ts';
 import * as push from './migrations/0003_push.ts';
 import * as send from './migrations/0004_send.ts';
+import * as chats from './migrations/0005_chats.ts';
 
 /** Forward only, in this order. A released migration is never edited. */
 const MIGRATIONS: { name: string; up: (db: Kysely<unknown>) => Promise<void> }[] = [
@@ -11,6 +12,7 @@ const MIGRATIONS: { name: string; up: (db: Kysely<unknown>) => Promise<void> }[]
   { name: '0002_removed_mail', up: removedMail.up },
   { name: '0003_push', up: push.up },
   { name: '0004_send', up: send.up },
+  { name: '0005_chats', up: chats.up },
 ];
 
 export class NewerDatabaseError extends Error {

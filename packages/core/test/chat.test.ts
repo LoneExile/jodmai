@@ -33,7 +33,7 @@ const mail = (over: Partial<ParsedMail> = {}): ParsedMail => ({
   ...over,
 });
 
-const chat = (over: Partial<ChatInput> & { mail?: ParsedMail } = {}) =>
+const chat = (over: Partial<ChatInput> = {}) =>
   chatFor({
     direction: 'in',
     mail: mail(),

@@ -22,6 +22,7 @@ import {
 import { type RawBuilder, type Selectable, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import type { DB } from '../db/schema.ts';
+import { assignThread, refreshChats } from './chats.ts';
 
 type Node = ThreadMail & {
   id: string;
@@ -500,6 +501,10 @@ function starterOf(all: Node[]): Node | undefined {
   return all.find((mail) => !mail.parentId || !present.has(mail.parentId)) ?? all[0];
 }
 
+const chatsOf = (rows: { chat_id: string | null }[]) => [
+  ...new Set(rows.flatMap((row) => (row.chat_id ? [row.chat_id] : []))),
+];
+
 /** Works out again who takes part in a thread and who is new in it. */
 async function summarize(context: Context, threadId: string): Promise<Node[]> {
   const { trx, isOwner } = context;
@@ -571,6 +576,7 @@ async function summarize(context: Context, threadId: string): Promise<Node[]> {
     })
     .where('id', '=', threadId)
     .execute();
+  await assignThread(trx, context.ownerId, threadId);
   return all;
 }
 
@@ -903,8 +909,13 @@ export async function removeMail(trx: Db, ownerId: string, ids: string[]): Promi
     on conflict do nothing
   `.execute(trx);
   await trx.updateTable('messages').set({ severed: true }).where('parent_id', 'in', ids).execute();
-  await trx.deleteFrom('messages').where('id', 'in', ids).execute();
+  const gone = await trx
+    .deleteFrom('messages')
+    .where('id', 'in', ids)
+    .returning('chat_id')
+    .execute();
   for (const { thread_id } of threads) await summarize(context, thread_id);
+  await refreshChats(trx, chatsOf(gone));
 }
 
 /**
@@ -921,8 +932,9 @@ export async function unsendMail(trx: Db, ownerId: string, id: string): Promise<
     .executeTakeFirst();
   if (!mail) return;
   await trx.updateTable('messages').set({ severed: true }).where('parent_id', '=', id).execute();
-  await trx.deleteFrom('messages').where('id', '=', id).execute();
+  const gone = await trx.deleteFrom('messages').where('id', '=', id).returning('chat_id').execute();
   await summarize(context, mail.thread_id);
+  await refreshChats(trx, chatsOf(gone));
 }
 
 /** Places a mail just inserted in a thread of its own, and whatever it bears on. */

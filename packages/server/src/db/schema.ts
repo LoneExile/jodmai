@@ -1,4 +1,5 @@
 /** The tables of the migrations, as Kysely sees them. */
+import type { ChatKind } from '@jodmai/core/chat';
 import type { OutboxState } from '@jodmai/core/outbox-state';
 import type { ReplyMode } from '@jodmai/core/reply';
 import type { Addr, Verdict } from '@jodmai/core/types';
@@ -18,6 +19,21 @@ export type Derived = 'done' | 'waiting' | 'attention';
 export interface DB {
   users: { id: Generated<string>; name: string; role: Role; created_at: Created };
   settings: { owner_id: string; data: JSONColumnType<Record<string, unknown>> };
+  chats: {
+    id: Generated<string>;
+    owner_id: string;
+    key: string;
+    kind: ChatKind;
+    last_at: Date;
+  };
+  chat_members: { chat_id: string; person_id: string; owner_id: string };
+  chat_prefs: {
+    owner_id: string;
+    key: string;
+    notify: 'always' | 'never' | null;
+    category: 'person' | 'update' | null;
+    archived_up_to: number | null;
+  };
   people: {
     id: Generated<string>;
     owner_id: string;
@@ -122,6 +138,8 @@ export interface DB {
     imported: Generated<boolean>;
     verified: boolean;
     newcomer: Generated<boolean>;
+    chat_id: string | null;
+    blind_copied: Generated<boolean>;
     automated: Generated<boolean>;
     unreadable: Generated<boolean>;
     derived: Derived;

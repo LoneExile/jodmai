@@ -20,9 +20,14 @@ export type ChatKind =
   | 'newcomer';
 export type ChatRef = { key: string; kind: ChatKind; memberIds: string[] };
 
+export type ChatMail = Pick<
+  ParsedMail,
+  'from' | 'to' | 'cc' | 'bcc' | 'listId' | 'listUnsubscribe' | 'autoSubmitted' | 'precedence'
+>;
+
 export type ChatInput = {
   direction: 'in' | 'out';
-  mail: ParsedMail;
+  mail: ChatMail;
   /** The sender check did not fail: imported and sent mail count as passing it. */
   authentic: boolean;
   /** It came into a thread its sender takes no part in. */
@@ -90,7 +95,8 @@ export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
   }
 
   if (incoming) {
-    if (mail.listId !== null) return chat('list', `list:${mail.listId}`, people([from as string]));
+    // Who posts to a list changes from mail to mail: it is nobody's in particular.
+    if (mail.listId !== null) return chat('list', `list:${mail.listId}`, []);
     if (isAutomated(mail) && !input.inThreadHeWrote && !mine(from as string)) {
       const { id } = personFor(from as string);
       return chat('update', `upd:${id}`, [id]);
