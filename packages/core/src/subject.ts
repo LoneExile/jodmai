@@ -16,6 +16,21 @@ export function normalizeSubject(subject: string): string {
   return spaced(subject).replace(MARKS, '');
 }
 
+/** Marks left behind mailing-list tags, as in `[list] Re: x`. */
+const BEHIND_TAGS =
+  /^((?:\[[^\]]{0,100}\]\s*){1,5})(?:(?:re|fwd?|wg|aw|sv|vs|antw|ตอบกลับ|ตอบ|ส่งต่อ)(?:\s*[[(]\d{1,4}[\])])?\s*[:：]\s*)+/i;
+
+const unmarked = (subject: string) => normalizeSubject(subject).replace(BEHIND_TAGS, '$1');
+
+/** The subject of an answer: marked once, however often it came marked. */
+export function replySubject(subject: string): string {
+  return `Re: ${unmarked(subject)}`.trimEnd();
+}
+
+export function forwardSubject(subject: string): string {
+  return `Fwd: ${unmarked(subject)}`.trimEnd();
+}
+
 export function isReplyOrForward(subject: string): boolean {
   return MARKS.test(spaced(subject));
 }

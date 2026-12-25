@@ -9,6 +9,7 @@ import { unspacedBreaker } from '@jodmai/core/line-breaks';
 import { splitMbox } from '@jodmai/core/mbox';
 import { parseMail, readParts } from '@jodmai/core/mime';
 import { splitText, visibleText } from '@jodmai/core/quote';
+import { buildReply, fitReferences, quoteForReply } from '@jodmai/core/reply';
 import {
   hasFailed,
   impersonationSigns,
@@ -17,7 +18,7 @@ import {
   senderCategory,
 } from '@jodmai/core/sender';
 import { readShown } from '@jodmai/core/shown';
-import { normalizeSubject } from '@jodmai/core/subject';
+import { normalizeSubject, replySubject } from '@jodmai/core/subject';
 import { adopts, answeredAmong, membersOf, newcomers, type ThreadMail } from '@jodmai/core/thread';
 import { findCodes, timeCritical } from '@jodmai/core/time-critical';
 import { describe, expect, it } from 'vitest';
@@ -106,6 +107,45 @@ async function* chunked(bytes: Uint8Array) {
 }
 
 const ENTRIES: Record<string, Entry> = {
+  'a reply to a hostile subject': {
+    build: (filler) => filler,
+    run: (s: string) => replySubject(s),
+  },
+  'a reply to a subject of tags and marks': {
+    build: (filler) => `[a] Re: ${filler.replace(/\n|$/g, '[b] Re: ')}`,
+    run: (s: string) => replySubject(s),
+  },
+  'a reply to a hostile List-Post': {
+    build: (filler) => `<mailto:${filler}`,
+    run: (listPost: string) =>
+      buildReply({
+        target: {
+          wireId: null,
+          references: [],
+          from: null,
+          replyTo: [],
+          to: [],
+          cc: [],
+          bcc: [],
+          subject: '',
+          direction: 'in',
+          deliveredTo: null,
+          listPost,
+        },
+        me: new Set(),
+        sendable: new Set(),
+        fallbackFrom: 'a@example.com',
+        mode: 'all',
+      }),
+  },
+  'the references of a reply': {
+    build: (filler) => `${filler}@x`,
+    run: (ids: string) => fitReferences(ids.split(/(?=@)|\s/)),
+  },
+  quoteForReply: {
+    build: (filler) => filler,
+    run: (text: string) => quoteForReply({ at: new Date(0), name: text.slice(0, 500), text }),
+  },
   'findCodes among code words': {
     build: (filler) => `code ${filler} 123456 verify ${filler}`,
     run: (text: string) => findCodes('Your code', text),
