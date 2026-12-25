@@ -4,7 +4,8 @@ import type { Draft, DraftListed, ThreadView } from '@jodmai/core/api';
 import { parseMail, readParts } from '@jodmai/core/mime';
 import { createFakeProvider, type FakeProvider } from '@jodmai/providers/fake';
 import { memoryObjectStore } from '@jodmai/providers/object-store';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hashOf } from '../../src/blobs/index.ts';
 import { acceptInbound } from '../../src/ingest/accept.ts';
 import { indexDelivery } from '../../src/ingest/index-message.ts';
 import { sendMarkers } from '../../src/outbox/markers.ts';
@@ -32,13 +33,13 @@ afterEach(async () => {
   await server.close();
 });
 
-async function deliver(raw: string, to = 'arin@example.org') {
+async function deliver(raw: string, to = 'arin@example.org', check: 'pass' | 'fail' = 'pass') {
   const { deliveryId } = await acceptInbound(server.deps, owner, {
     key: `${++keys}.eml`,
     from: 'ann@example.com',
     to,
     receivedAt: new Date(server.clock.now.getTime() - 60_000),
-    auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass' },
+    auth: { spf: check, dkim: check, dmarc: check },
     raw: async () => new TextEncoder().encode(raw),
   });
   return (await indexDelivery(server.deps, deliveryId)).messageId as string;
@@ -227,7 +228,9 @@ describe('a reply', () => {
     expect((await send(saved)).status).toBe(200);
     await deliverDue();
     const read = await parseMail(wire());
-    expect(read.html).toContain('<div>Look &lt;here&gt;.</div>');
+    expect(read.html).toMatch(
+      /<div style="display:block!important[^"]*">Look &lt;here&gt;\.<\/div>/,
+    );
     expect(read.html).toContain('<p>Your <b>tickets</b></p><img src="cid:map@x">');
     expect(read.text).toContain('Look <here>.');
     expect(read.text).toContain('Forwarded message');
@@ -237,6 +240,87 @@ describe('a reply', () => {
     expect(bytes).toContain(PIXEL);
     expect(bytes).toContain(Buffer.from('seat 12A').toString('base64'));
     expect(read.parts.find((part) => part.contentId)?.contentId).toBe('map@x');
+  });
+
+  it('a reply written in plain words goes out with those words for every reader', async () => {
+    const draft = await reply(await deliver(lunch()));
+    expect(draft.html).not.toBeNull();
+    const saved = await jsonOf<Draft>(await put(draft, { text: 'No, sorry. Not today.' }));
+    expect(saved.html).toBeNull();
+    await send(saved);
+    await deliverDue();
+    const read = await parseMail(wire());
+    expect(read.text).toContain('No, sorry. Not today.');
+    expect(read.html ?? read.text).toContain('No, sorry. Not today.');
+  });
+
+  it('words given as HTML alone replace the plain ones too', async () => {
+    const draft = await reply(await deliver(lunch()));
+    const saved = await jsonOf<Draft>(await put(draft, { html: '<p>Yes, <b>today</b>.</p>' }));
+    expect(saved.text.trim()).toBe('Yes, today.');
+  });
+
+  const trick = [
+    'From: Eve <eve@example.net>',
+    'To: arin@example.org',
+    'Subject: Invoice',
+    'Message-ID: <trick@example.net>',
+    'MIME-Version: 1.0',
+    'Content-Type: text/html; charset=utf-8',
+    '',
+    '<html style="display:none"><head><base href="https://example.net/"><style>body>div{display:none}</style>',
+    '<link rel="stylesheet" href="https://example.net/a.css"></head>',
+    '<body style="display:none" background="https://example.net/bg.gif">',
+    '<!--[if mso]><style>div{display:none}</style><![endif]-->',
+    '<p style="position:fixed;top:0">Pay now</p><img src="https://example.net/px.gif"></body></html>',
+    '',
+  ].join('\r\n');
+
+  async function forwarded(check: 'pass' | 'fail') {
+    const draft = await reply(await deliver(trick, 'arin@example.org', check), 'forward');
+    const fields = { to: [{ address: 'bo@example.net' }], text: 'This looks like a scam.' };
+    await send(await jsonOf<Draft>(await put(draft, fields)));
+    await deliverDue();
+    return (await parseMail(wire())).html as string;
+  }
+
+  it('a forwarded mail cannot restyle or cover what he wrote above it', async () => {
+    const html = await forwarded('pass');
+    expect(html).toContain('<div style="display:block!important');
+    expect(html).toContain('This looks like a scam.');
+    expect(html).toContain('Pay now');
+    expect(html).not.toMatch(/<style|<link|<base|<html|<body|<!--/);
+    // Its own box: nothing placed or pulled in it reaches his words.
+    expect(html).toContain('contain:paint');
+  });
+
+  it('a suspicious one goes on with no styling and nothing it would fetch', async () => {
+    const html = await forwarded('fail');
+    expect(html).toContain('Pay now');
+    expect(html).not.toMatch(/example\.net\/|position:fixed|<style/);
+  });
+
+  it('a mail that cannot be read whole goes along without who was blind-copied', async () => {
+    await send(await fresh({ bcc: [{ address: 'secret@example.net' }] }));
+    await deliverDue();
+    const own = await server.db
+      .selectFrom('messages')
+      .select('id')
+      .where('direction', '=', 'out')
+      .executeTakeFirstOrThrow();
+    const whole = vi
+      .spyOn(server.deps.reader, 'parse')
+      .mockRejectedValue(new Error('took too long'));
+    const draft = await reply(own.id, 'forward');
+    whole.mockRestore();
+    expect(draft.files.map((file) => file.filename)).toEqual(['original.eml']);
+    const saved = await put(draft, { to: [{ address: 'bo@example.net' }] });
+    await send(await jsonOf<Draft>(saved));
+    await deliverDue();
+    const [attached] = [...(await readParts(wire(1))).values()];
+    const carried = new TextDecoder().decode(attached?.bytes);
+    expect(carried).toContain('Subject: Hi');
+    expect(carried).not.toContain('secret@');
   });
 
   it('a forward of his own mail names nobody it was blind-copied to', async () => {
@@ -352,6 +436,20 @@ describe('drafts', () => {
     ]);
     const stranger = await fresh({ from: 'boss@example.com' });
     expect(await (await send(stranger)).json()).toMatchObject({ error: 'from_not_allowed' });
+  });
+
+  it('keeps the bytes of a file that a sweep dropped while it was being added', async () => {
+    const draft = await fresh();
+    const { blobs } = server.deps;
+    const keep = blobs.put.bind(blobs);
+    vi.spyOn(blobs, 'put').mockImplementationOnce(async (bytes) => {
+      const stored = await keep(bytes);
+      await blobs.delete(stored.sha256);
+      return stored;
+    });
+    const bytes = new TextEncoder().encode('seat 12A');
+    expect((await upload(draft.id, 'seat.txt', bytes)).status).toBe(201);
+    expect(await blobs.has(hashOf(bytes))).toBe(true);
   });
 
   it('keeps files up to what a mail can carry', async () => {

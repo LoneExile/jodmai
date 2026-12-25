@@ -8,6 +8,7 @@ import type { Log } from '../log.ts';
 import { judgeMessage } from '../mail/queries.ts';
 import type { MailReader } from '../mail/reader.ts';
 import { DraftError, keepFile, type NewFile, ownAddresses } from './drafts.ts';
+import { stripBcc } from './mime.ts';
 
 export type ReplyDeps = { db: Db; blobs: BlobStore; reader: MailReader; log: Log };
 
@@ -115,11 +116,17 @@ export async function replyDraft(
     const lines = header(mail, mail.subject || message.subject, mail.dateText ?? at.toUTCString());
     quotedText = `---------- Forwarded message ----------\n${lines.join('\n')}\n\n${message.body_text}`;
     if (whole && mail.html !== null) {
-      let original = mail.html;
-      // A mail that looks like a trick is sent on with its links off, as it is read.
       const verdict = await judgeMessage(db, ownerId, message.id);
-      if (verdict?.marks.suspicious) original = (await reader.defuse(original)).html;
-      quotedHtml = `<p>---------- Forwarded message ----------<br>${lines.map(escapeHtml).join('<br>')}</p>\n${original}`;
+      // One that cannot be made fit to stand under his words goes on as plain text alone.
+      const original = await reader
+        .forward(mail.html, verdict?.marks.suspicious ?? false)
+        .catch((error) => {
+          log.error(`a mail to be sent on lost its formatting: ${fault(error)}`);
+          return null;
+        });
+      if (original !== null) {
+        quotedHtml = `<p>---------- Forwarded message ----------<br>${lines.map(escapeHtml).join('<br>')}</p>\n${original}`;
+      }
     }
     if (whole) {
       for (const part of mail.parts) {
@@ -134,7 +141,11 @@ export async function replyDraft(
       }
     } else {
       // Unreadable or too much to take apart: it goes along as it came.
-      files.push({ filename: 'original.eml', contentType: 'application/octet-stream', bytes: raw });
+      files.push({
+        filename: 'original.eml',
+        contentType: 'application/octet-stream',
+        bytes: stripBcc(raw),
+      });
     }
   }
 

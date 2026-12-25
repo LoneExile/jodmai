@@ -7,6 +7,7 @@ import { fingerprint } from '@jodmai/core/fingerprint';
 import { MailTooComplex, UnreadableMail } from '@jodmai/core/mime';
 import type { Inbound } from '@jodmai/providers/types';
 import type { Insertable } from 'kysely';
+import { holdBlob } from '../blobs/hold.ts';
 import { type BlobStore, hashOf } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
 import type { DB } from '../db/schema.ts';
@@ -64,13 +65,7 @@ async function accept(
   const key = await mailKey(reader, raw, sha256);
 
   return db.transaction().execute(async (trx) => {
-    await trx
-      .insertInto('blobs')
-      .values({ sha256, size, unused_since: null })
-      .onConflict((conflict) => conflict.column('sha256').doUpdateSet({ unused_since: null }))
-      .execute();
-    // The row is now held: a sweep that was dropping these bytes is over, so they stay.
-    if (!(await blobs.has(sha256))) await blobs.put(raw);
+    await holdBlob(trx, blobs, { sha256, size }, raw);
     const insert = (claims: boolean) =>
       trx
         .insertInto('deliveries')

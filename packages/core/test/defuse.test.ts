@@ -1,4 +1,4 @@
-import { defuse } from '@jodmai/core/defuse';
+import { defuse, forwarded } from '@jodmai/core/defuse';
 import { describe, expect, it } from 'vitest';
 
 const T = 'https://evil.example/x';
@@ -69,5 +69,33 @@ describe('defuse', () => {
     const { html } = defuse(`<p>words</p>${'<!---->'.repeat(200_000)}`);
     expect(performance.now() - started).toBeLessThan(2000);
     expect(html).toBe('<html><head></head><body><p>words</p></body></html>');
+  });
+});
+
+describe('forwarded', () => {
+  const mail =
+    '<html style="display:none"><head><title>t</title><meta http-equiv="refresh" content="0"><style>p{}</style></head>' +
+    '<body style="color:red" bgcolor="#eeeeee" dir="rtl" onload="x()">' +
+    '<p style="margin:0" background="https://example.net/b.gif">Hello</p>' +
+    '<img src="cid:one@x" srcset="https://example.net/2x.png 2x" alt="one">' +
+    '<img src="https://example.net/px.gif"><video poster="https://example.net/p.jpg"></video>' +
+    '<script>x()</script><!--<style>div{display:none}</style>--></body></html>';
+
+  it('puts the body in a box of its own, without anything that speaks for the whole message', () => {
+    const out = forwarded(mail, false);
+    expect(out.startsWith('<div style="position:relative;overflow:hidden;contain:paint;')).toBe(
+      true,
+    );
+    expect(out).toContain('<div style="background-color:#eeeeee;color:red" dir="rtl">');
+    expect(out).toContain('<p style="margin:0" background="https://example.net/b.gif">Hello</p>');
+    expect(out).toContain('https://example.net/px.gif');
+    expect(out).not.toMatch(/<style|<script|<meta|<title|<html|<body|<!--|onload/);
+  });
+
+  it('of a suspicious one keeps no styling and nothing that is fetched', () => {
+    const out = forwarded(mail, true);
+    expect(out).toContain('<p>Hello</p><img src="cid:one@x" alt="one">');
+    expect(out).not.toContain('example.net');
+    expect(out).not.toContain('color:red');
   });
 });

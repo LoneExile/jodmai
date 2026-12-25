@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { addressKey, untagged } from '@jodmai/core/address';
 import { UnreadableMail } from '@jodmai/core/mime';
 import { escapeHtml } from '@jodmai/core/reply';
+import { holdBlob } from '../blobs/hold.ts';
 import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
 import { lockOwner } from '../ingest/derived.ts';
@@ -88,8 +89,12 @@ function body(draft: {
   const { body_text: words, body_html: written, quoted_text: under, quoted_html: asSent } = draft;
   const text = under ? `${words}\n\n${under}` : words;
   if (!asSent) return { text, html: written };
-  const above = written ?? `<div>${words.split('\n').map(escapeHtml).join('<br>')}</div>`;
-  return { text, html: `${above}\n${asSent}` };
+  const above = written ?? words.split('\n').map(escapeHtml).join('<br>');
+  // His words are shown whatever stands under them.
+  return {
+    text,
+    html: `<div style="display:block!important;visibility:visible!important">${above}</div>\n${asSent}`,
+  };
 }
 
 /**
@@ -178,11 +183,7 @@ export async function enqueueSend(
     for (const old of failed) await takeBack(trx, old, 'replace', now);
 
     const stored = await deps.blobs.put(built.stored);
-    await trx
-      .insertInto('blobs')
-      .values({ sha256: stored.sha256, size: stored.size, unused_since: null })
-      .onConflict((conflict) => conflict.column('sha256').doUpdateSet({ unused_since: null }))
-      .execute();
+    await holdBlob(trx, deps.blobs, stored, built.stored);
     const messageId = await recordOutgoing(trx, deps.reader, ownerId, {
       raw: built.stored,
       blob: stored.sha256,

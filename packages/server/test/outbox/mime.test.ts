@@ -60,6 +60,13 @@ describe('buildMime', () => {
     expect(stored.length).toBeGreaterThan(wire.length);
   });
 
+  it('takes them out of mail kept with bare line ends, as imported mail can be', () => {
+    const kept =
+      'From: a@example.com\nBcc: one@example.net,\n two@example.net\nResent-Bcc: three@example.net\nSubject: s\n\nBcc: stays, it is his words\n';
+    const out = new TextDecoder().decode(stripBcc(new TextEncoder().encode(kept)));
+    expect(out).toBe('From: a@example.com\nSubject: s\n\nBcc: stays, it is his words\n');
+  });
+
   it('takes out a Bcc that runs over many lines', async () => {
     const bcc = Array.from({ length: 30 }, (_, i) => ({
       address: `hidden-person-number-${i}@example.org`,

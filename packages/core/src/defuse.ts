@@ -3,7 +3,7 @@
  * in it can be followed whatever shows it, and a list of where its links went. The mail is
  * read by a parser that builds what a browser builds.
  */
-import { type DefaultTreeAdapterTypes, parse, serialize } from 'parse5';
+import { type DefaultTreeAdapterTypes, parse, serialize, serializeOuter } from 'parse5';
 
 type Node = DefaultTreeAdapterTypes.Node;
 type Element = DefaultTreeAdapterTypes.Element;
@@ -121,4 +121,69 @@ export function defuse(html: string): Defused {
     links: [...links.values()],
     more: targets.size - links.size,
   };
+}
+
+/** Elements that speak for the whole document they are put into. */
+const DOCUMENT_WIDE = new Set([...DROPPED, 'link', 'style', 'title']);
+/** Attributes that fetch something, or draw it, when a mail is shown. */
+const FETCHES = new Set([
+  'background',
+  'data',
+  'dynsrc',
+  'imagesrcset',
+  'lowsrc',
+  'poster',
+  'srcset',
+  'style',
+]);
+const EMBEDDED = /^\s*(?:cid:|data:image\/)/i;
+/** What is drawn inside it, placed or pulled however, stays inside it. */
+const OWN_BOX = 'position:relative;overflow:hidden;contain:paint;transform:translateZ(0)';
+const COLOUR = /^#?[0-9a-z]+$/i;
+
+/** What `<body>` says of itself, said by a box in its place. */
+function ofBody(body: Element, suspicious: boolean): Element['attrs'] {
+  const value = (name: string) => body.attrs.find((attribute) => attribute.name === name)?.value;
+  const kept = body.attrs.filter((a) => ['class', 'dir', 'lang'].includes(a.name));
+  if (suspicious) return kept;
+  const [back, text] = [value('bgcolor'), value('text')];
+  const style = [
+    ...(back && COLOUR.test(back) ? [`background-color:${back}`] : []),
+    ...(text && COLOUR.test(text) ? [`color:${text}`] : []),
+    ...(value('style') ? [value('style')] : []),
+  ].join(';');
+  return style ? [{ name: 'style', value: style }, ...kept] : kept;
+}
+
+/**
+ * A mail's HTML made fit to stand under somebody's own words. Nothing of it can restyle,
+ * hide or cover them: its style sheets and everything that speaks for a whole document go,
+ * and its body is shut in a box. Of a suspicious one the styling and whatever it would
+ * fetch go as well.
+ */
+export function forwarded(html: string, suspicious: boolean): string {
+  const document = parse(html, { scriptingEnabled: false });
+  const gone = new Set<Node>();
+  let body: Element | undefined;
+  for (const node of walk(document)) {
+    // A comment can hold styles that some readers obey.
+    if (node.nodeName === '#comment') gone.add(node);
+    if (!isElement(node)) continue;
+    if (node.tagName === 'body') body ??= node;
+    if (DOCUMENT_WIDE.has(node.tagName)) gone.add(node);
+    if (suspicious) {
+      node.attrs = node.attrs.filter(
+        (a) => !FETCHES.has(a.name) && (a.name !== 'src' || EMBEDDED.test(a.value)),
+      );
+    }
+  }
+  if (!body) return '';
+  const parents = new Set([...gone].flatMap((n) => ('parentNode' in n ? [n.parentNode] : [])));
+  for (const parent of parents) {
+    if (parent) parent.childNodes = parent.childNodes.filter((child) => !gone.has(child));
+  }
+  body.attrs = ofBody(body, suspicious);
+  body.tagName = 'div';
+  body.nodeName = 'div';
+  return `<div style="${OWN_BOX}">${serializeOuter(body)}</div>`;
 }

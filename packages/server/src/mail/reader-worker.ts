@@ -1,6 +1,6 @@
 /** The thread that does all reading of mail bytes; see reader.ts. */
 import { parentPort } from 'node:worker_threads';
-import { defuse } from '@jodmai/core/defuse';
+import { defuse, forwarded } from '@jodmai/core/defuse';
 import {
   MailTooComplex,
   parseHeaders,
@@ -12,6 +12,7 @@ import {
 export type Job =
   | { op: 'parse' | 'headers'; raw: Uint8Array; trustedAuthServId?: string | undefined }
   | { op: 'defuse'; html: string }
+  | { op: 'forward'; html: string; suspicious: boolean }
   /** Without bytes: a part of the mail this thread read last. */
   | { op: 'part'; key: string; raw?: Uint8Array | undefined; partId: string };
 
@@ -33,6 +34,10 @@ async function part(key: string, raw: Uint8Array | undefined, partId: string) {
 async function run(job: Job): Promise<unknown> {
   if (job.op === 'part') return part(job.key, job.raw, job.partId);
   if (job.op === 'defuse') return defuse(job.html);
+  // A suspicious one is sent on with its links off too, as it is read.
+  if (job.op === 'forward') {
+    return forwarded(job.suspicious ? defuse(job.html).html : job.html, job.suspicious);
+  }
   const read = job.op === 'parse' ? parseMail : parseHeaders;
   return read(job.raw, job.trustedAuthServId ? { trustedAuthServId: job.trustedAuthServId } : {});
 }

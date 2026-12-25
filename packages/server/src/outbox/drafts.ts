@@ -4,8 +4,10 @@
  */
 import { addressKey, untagged } from '@jodmai/core/address';
 import type { Draft, DraftListed } from '@jodmai/core/api';
+import { htmlToText } from '@jodmai/core/html-text';
 import type { Addr } from '@jodmai/core/types';
 import { sql } from 'kysely';
+import { holdBlob } from '../blobs/hold.ts';
 import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
 import { lockOwner } from '../ingest/derived.ts';
@@ -41,9 +43,18 @@ const columns = ({ from, to, cc, bcc, subject, text, html }: Written) => ({
   ...(cc && { cc_list: JSON.stringify(cc) }),
   ...(bcc && { bcc_list: JSON.stringify(bcc) }),
   ...(subject !== undefined && { subject }),
-  ...(text !== undefined && { body_text: text }),
-  ...(html !== undefined && { body_html: html }),
+  ...words(text, html),
 });
+
+/**
+ * The two forms of his words go together, or one of them would be sent as it was before:
+ * plain words alone end the formatting, and HTML alone gives the plain ones too.
+ */
+function words(text: string | undefined, html: string | null | undefined) {
+  if (text !== undefined) return { body_text: text, body_html: html ?? null };
+  if (typeof html === 'string') return { body_text: htmlToText(html), body_html: html };
+  return html === null ? { body_html: null } : {};
+}
 
 /** The addresses of the owner: all, those he can send from, and the one a new mail takes. */
 export async function ownAddresses(db: Db, ownerId: string) {
@@ -180,11 +191,7 @@ export async function keepFile(
   file: NewFile,
 ): Promise<string> {
   const stored = await blobs.put(file.bytes);
-  await trx
-    .insertInto('blobs')
-    .values({ sha256: stored.sha256, size: stored.size, unused_since: null })
-    .onConflict((conflict) => conflict.column('sha256').doUpdateSet({ unused_since: null }))
-    .execute();
+  await holdBlob(trx, blobs, stored, file.bytes);
   const { id } = await trx
     .insertInto('draft_files')
     .values({

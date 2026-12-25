@@ -65,12 +65,15 @@ const person = (one: Addr) => ({ name: oneLine(one.name ?? ''), address: mailbox
 const fileType = (type: string) =>
   /^(?!message\/|multipart\/)[\w.+-]+\/[\w.+-]+$/i.test(type) ? type : 'application/octet-stream';
 
-/** The message as it goes out: without the header that names who is blind-copied. */
+/**
+ * The message without the headers that name who is blind-copied, however its lines end:
+ * imported mail is kept as it came.
+ */
 export function stripBcc(stored: Uint8Array): Uint8Array {
   const bytes = Buffer.from(stored.buffer, stored.byteOffset, stored.byteLength);
-  const end = bytes.indexOf('\r\n\r\n');
-  const head = bytes.toString('latin1', 0, end < 0 ? bytes.length : end + 2);
-  const kept = head.replace(/^bcc[ \t]*:.*\r\n(?:[ \t].*\r\n)*/gim, '');
+  const ends = ['\n\n', '\n\r\n'].map((blank) => bytes.indexOf(blank)).filter((at) => at >= 0);
+  const head = bytes.toString('latin1', 0, ends.length ? Math.min(...ends) + 1 : bytes.length);
+  const kept = head.replace(/^(?:resent-)?bcc[ \t]*:.*(?:\r?\n)?(?:[ \t].*(?:\r?\n)?)*/gim, '');
   if (kept.length === head.length) return stored;
   return Buffer.concat([Buffer.from(kept, 'latin1'), bytes.subarray(head.length)]);
 }
