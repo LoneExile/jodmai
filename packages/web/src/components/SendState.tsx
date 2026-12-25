@@ -14,9 +14,12 @@ import { TOAST } from './UndoToast.tsx';
 const sentence = (words: string) =>
   words && `${words[0]?.toUpperCase()}${words.slice(1).replace(/[.!?]?$/, '.')}`;
 
-const NOT_DELIVERED = new Set(['bounced', 'suppressed']);
+const NOT_DELIVERED = new Set(['bounced', 'suppressed', 'failed']);
 const bounced = (send: SendState) =>
   send.recipients.filter((one) => NOT_DELIVERED.has(one.state)).map((one) => one.address);
+/** Those the provider is still trying. */
+const waiting = (send: SendState) =>
+  send.recipients.filter((one) => one.state === 'deferred').map((one) => one.address);
 
 export const useDrafts = () =>
   useQuery({ queryKey: ['drafts'], queryFn: listDrafts, networkMode: 'always' });
@@ -40,7 +43,8 @@ export function SendPanel({ send, busy, onRetry, onArrived, onDiscard }: PanelPr
         <CircleAlert className="size-4" aria-hidden="true" />
         {unknown ? 'This may already have been sent' : 'Not sent'}
       </p>
-      <p className="mt-1">
+      {/* However many it names, the buttons below stay in reach. */}
+      <p className="mt-1 max-h-32 overflow-y-auto break-words">
         {sentence(send.reason ?? 'the mail provider did not take it')}
         {not.length > 0 && ` Not delivered to ${not.join(', ')}.`}{' '}
         {unknown
@@ -70,9 +74,19 @@ export function SendLine({ send }: { send: SendState }) {
   const compose = useCompose();
   const not = bounced(send);
   if (send.state === 'sent') {
-    return not.length ? (
-      <p className="mb-3 text-small text-danger">Not delivered to {not.join(', ')}.</p>
-    ) : null;
+    const yet = waiting(send);
+    return (
+      <>
+        {yet.length > 0 && (
+          <p className="mb-3 text-small text-warn">
+            Not delivered yet to {yet.join(', ')}. It is being tried again.
+          </p>
+        )}
+        {not.length > 0 && (
+          <p className="mb-3 text-small text-danger">Not delivered to {not.join(', ')}.</p>
+        )}
+      </>
+    );
   }
   const words = {
     queued: 'Waiting to be sent.',

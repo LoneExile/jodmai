@@ -1,7 +1,7 @@
 /** Writing and sending: what leaves, what does not, and what he is told. */
 import { expect, type Page, test } from '@playwright/test';
 import { eml, jodmai, read, receive, rows, signIn } from './mail.ts';
-import { BUCKET_PORT } from './settings.ts';
+import { BUCKET, BUCKET_PORT } from './settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -67,6 +67,40 @@ test('Ctrl+Enter sends it, once, and it shows in Sent', async ({ page }) => {
   expect(mail?.recipients).toEqual(['bo@example.net']);
   await folder(page, 'Sent');
   await expect(rows(page).filter({ hasText: 'Only once' })).toBeVisible();
+});
+
+/** The provider's word on a mail it has taken, left where its queue leaves it. */
+async function told(event: 'deferred' | 'failed', recipient: string, subject: string) {
+  const id = `${event}-${Date.now()}`;
+  await fetch(`${BUCKET}/events/${id}.json`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      type: `cf.email.sending.message.${event}`,
+      payload: { eventId: id, messageId: id, recipient, sender: 'me@example.org', subject },
+      metadata: { eventTimestamp: new Date().toISOString() },
+    }),
+  });
+}
+
+test('a mail not taken yet says so, and says when it did not arrive', async ({ page }) => {
+  // The app looks for such news twice a minute.
+  test.setTimeout(150_000);
+  await open(page);
+  const panel = await write(page, 'slow@mar.example', 'Are you there', 'Hello.');
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(async () => (await sent('Are you there')).length, { timeout: 25_000 }).toBe(1);
+  await told('deferred', 'slow@mar.example', 'Are you there');
+  await folder(page, 'Sent');
+  await read(page, 'Are you there');
+  const main = page.getByRole('main');
+  await expect(main.getByText('Not delivered yet to slow@mar.example.')).toBeVisible({
+    timeout: 45_000,
+  });
+  await told('failed', 'slow@mar.example', 'Are you there');
+  await expect(main.getByText('Not delivered to slow@mar.example.')).toBeVisible({
+    timeout: 45_000,
+  });
+  await expect(main.getByText('Not delivered yet')).toHaveCount(0);
 });
 
 test('a mail every address refuses is said so, kept, and can be tried again', async ({ page }) => {
