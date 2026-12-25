@@ -284,9 +284,24 @@ describe('the largest things to open', () => {
   }, 60_000);
 
   it('has stayed within the memory of its container', async () => {
+    // Also through the work it does at its start: the mail seeded here has no conversation yet.
+    await expect
+      .poll(
+        async () =>
+          (
+            await db
+              .selectFrom('messages')
+              .select('id')
+              .where('chat_id', 'is', null)
+              .limit(1)
+              .execute()
+          ).length,
+        { timeout: 60_000, interval: 200 },
+      )
+      .toBe(0);
     const status = await readFile(`/proc/${server.pid}/status`, 'utf8');
     const peak = Number(/VmHWM:\s+(\d+) kB/.exec(status)?.[1]) * 1024;
     console.log(`peak resident: ${Math.round(peak / 2 ** 20)} MiB`);
     expect(peak).toBeLessThan(MEMORY);
-  });
+  }, 90_000);
 });
