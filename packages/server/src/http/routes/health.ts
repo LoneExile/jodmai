@@ -12,20 +12,34 @@ import type { PullStatus } from '../../ingest/puller.ts';
 
 const OVERDUE_MS = 10 * 60_000;
 
+/** The same answer under `/api/health`, for a signed-in page. */
 export const health = (deps: Deps) => async (c: Context) => {
   const { version } = serverPackage;
   try {
     // Mail taken in that is not yet fully in the mailbox: not listed, or not done.
-    const { rows } = await sql<{ waiting: number }>`
+    const { rows } = await sql<{ waiting: number; due: Date | null }>`
       select (select count(*) from deliveries where state <> 'indexed')
            + (select count(*) from messages m where m.derived <> 'done' and not exists (
                 select 1 from deliveries d where d.message_ref = m.id and d.state <> 'indexed'))
-           as waiting
+           as waiting,
+             (select min(send_after) from outbox
+               where state in ('queued', 'sending') and replaced_by is null) as due
     `.execute(deps.db);
     const waiting = Number(rows[0]?.waiting);
-    if (!deps.pull) return c.json({ ok: true, version, waiting });
-    const fetching = await report(deps, deps.pull);
-    return c.json({ ...fetching, version, waiting }, fetching.ok ? 200 : 503);
+    // How long the longest waiting send has been due. A retry may wait for hours, so this
+    // warns and does not fail the check.
+    const due = rows[0]?.due;
+    const late = due ? deps.clock().getTime() - due.getTime() : 0;
+    const outboxSeconds = late > 0 ? Math.round(late / 1000) : null;
+    const fetching = deps.pull ? await report(deps, deps.pull) : { ok: true, warnings: [] };
+    const warnings = [
+      ...fetching.warnings,
+      ...(late > OVERDUE_MS ? ['mail is waiting to be sent'] : []),
+    ];
+    return c.json(
+      { ...fetching, version, waiting, outboxSeconds, warnings },
+      fetching.ok ? 200 : 503,
+    );
   } catch {
     return c.json({ ok: false, version }, 503);
   }

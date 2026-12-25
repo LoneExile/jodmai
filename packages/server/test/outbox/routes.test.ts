@@ -521,3 +521,16 @@ async function secondUser(): Promise<string> {
     .executeTakeFirstOrThrow();
   return id;
 }
+
+describe('health', () => {
+  it('says how long a mail has been waiting to be sent', async () => {
+    await send(await fresh());
+    server.clock.now = new Date(server.clock.now.getTime() + 8_000 + 11 * 60_000);
+    const health = await jsonOf(await browser.request('/api/health'));
+    expect(health).toMatchObject({
+      outboxSeconds: 660,
+      warnings: ['mail is waiting to be sent'],
+    });
+    expect((await server.browser().request('/api/health')).status).toBe(401);
+  });
+});

@@ -76,6 +76,7 @@ function api(deps: Deps): Hono<Env> {
   routes.route('/', draftRoutes(deps));
   routes.route('/', outboxRoutes(deps));
   routes.route('/', replyRoutes(deps));
+  routes.get('/health', health(deps));
   routes.route('/', pushRoutes(deps));
   routes.all('*', (c) => c.json({ error: 'not found' }, 404));
   return routes;
