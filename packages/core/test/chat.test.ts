@@ -108,6 +108,22 @@ describe('which conversation a mail is in', () => {
     expect(chat({ mail: aside, threadChat: post }).key).toBe('talk:p:kanya');
   });
 
+  it('keeps what passes with a member a post also named between the two', () => {
+    const post = chat({
+      mail: mail({
+        listId: 'garden.lists.example',
+        listPost: '<mailto:garden@lists.example>',
+        to: at('garden@lists.example'),
+        cc: at('theo@example.com'),
+        from: { address: 'kanya@example.com' },
+      }),
+    });
+    const aside = mail({ from: { address: 'theo@example.com' } });
+    expect(chat({ mail: aside, threadChat: post }).key).toBe('talk:p:theo');
+    expect(written({ to: at('theo@example.com') }, { threadChat: post }).key).toBe('talk:p:theo');
+    expect(written({ to: at('garden@lists.example') }, { threadChat: post }).key).toBe(post.key);
+  });
+
   it('keeps what he writes to one of a group between the two of them', () => {
     expect(written({ to: at('noi@example.com') }, { threadChat: trip }).key).toBe('talk:p:noi');
     expect(written({ to: [], bcc: at('theo@example.com') }, { threadChat: trip }).key).toBe(

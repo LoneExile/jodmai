@@ -7,7 +7,7 @@ import { addressKey } from '@jodmai/core/address';
 import type { NotifyChoice } from '@jodmai/core/api';
 import { sql } from 'kysely';
 import type { Db } from '../db/client.ts';
-import { assignThread, bounded } from '../ingest/chats.ts';
+import { assignThread, bounded, refreshChats } from '../ingest/chats.ts';
 import { change, lockOwner, ownerAddresses } from '../ingest/derived.ts';
 import { labelId } from '../ingest/records.ts';
 
@@ -25,19 +25,27 @@ async function place(trx: Db, ownerId: string, keys: string[]): Promise<void> {
   }
 }
 
-/** An address found to be the owner's: the conversations its mail is in are worked out again. */
-export async function placeOwn(trx: Db, ownerId: string, address: string): Promise<void> {
-  await lockOwner(trx, ownerId);
-  const { rows } = await sql<{ thread_id: string }>`
-    select distinct m.thread_id from message_participants p
-      join messages m on m.id = p.message_id
-      -- A plus tag on one of his addresses is still his.
-      where p.owner_id = ${ownerId}
-        and regexp_replace(p.address_key, '[+][^@]*@', '@') = ${addressKey(address)}
+/**
+ * An address found to be the owner's: the threads its mail is in are taken out of their
+ * conversations, for the indexer to place anew, a few at a time. A plus tag on one of his
+ * addresses is still his.
+ */
+export async function unplaceOwn(trx: Db, ownerId: string, address: string): Promise<void> {
+  const key = addressKey(address);
+  const { rows } = await sql<{ chat_id: string }>`
+    with theirs as (
+      select distinct m.thread_id from message_participants p
+        join messages m on m.id = p.message_id
+        where p.owner_id = ${ownerId} and (p.address_key = ${key}
+          or regexp_replace(p.address_key, '[+][^@]*@', '@') = ${key})
+    ), were as (
+      select m.id, m.chat_id from messages m join theirs using (thread_id)
+        where m.chat_id is not null
+        for update of m
+    )
+    update messages m set chat_id = null from were where m.id = were.id returning were.chat_id
   `.execute(trx);
-  for (const { thread_id: threadId } of rows) {
-    await assignThread(trx, ownerId, threadId, { anew: true });
-  }
+  await refreshChats(trx, [...new Set(rows.map((row) => row.chat_id))]);
 }
 
 const personOf = (trx: Db, ownerId: string, id: string) =>

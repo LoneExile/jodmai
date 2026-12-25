@@ -52,7 +52,7 @@ function holds(set: ReadonlySet<string>, address: string): boolean {
 }
 
 /** Where a list takes its posts; `NO` and anything but a mailbox is no such place. */
-function postAddress(header: string): Addr | null {
+export function postAddress(header: string): Addr | null {
   const address = /<\s*mailto:([^>?\s]{1,320})/i.exec(header)?.[1];
   if (!address) return null;
   try {

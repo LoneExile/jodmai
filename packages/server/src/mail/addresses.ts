@@ -2,7 +2,8 @@
 import { addressKey, parseAddress } from '@jodmai/core/address';
 import type { Db } from '../db/client.ts';
 import type { AddressKind } from '../db/schema.ts';
-import { placeOwn } from './people.ts';
+import { lockOwner } from '../ingest/derived.ts';
+import { unplaceOwn } from './people.ts';
 
 const COLUMNS = [
   'address',
@@ -37,26 +38,29 @@ export async function addAddress(db: Db, ownerId: string, input: string, externa
     .executeTakeFirst();
   const kind: AddressKind = external ? 'external' : primary ? 'alias' : 'primary';
   const insert = (as: AddressKind) =>
-    db
-      .insertInto('addresses')
-      .values({
-        address: addressKey(parsed.address),
-        owner_id: ownerId,
-        kind: as,
-        can_send: !external,
-      })
-      .onConflict((conflict) => conflict.column('address').doNothing())
-      .returning(COLUMNS)
-      .executeTakeFirst();
+    db.transaction().execute(async (trx) => {
+      await lockOwner(trx, ownerId);
+      const made = await trx
+        .insertInto('addresses')
+        .values({
+          address: addressKey(parsed.address),
+          owner_id: ownerId,
+          kind: as,
+          can_send: !external,
+        })
+        .onConflict((conflict) => conflict.column('address').doNothing())
+        .returning(COLUMNS)
+        .executeTakeFirst();
+      // Mail taken in before may have been placed as if it were somebody else's.
+      if (made) await unplaceOwn(trx, ownerId, made.address);
+      return made;
+    });
   const added = await insert(kind).catch((error: { constraint?: string }) => {
     // Another address became the primary one a moment ago.
     if (error.constraint === 'addresses_one_primary') return insert('alias');
     throw error;
   });
-  if (!added) return { status: 'exists' as const };
-  // Mail taken in before may have been placed as if it were somebody else's.
-  await db.transaction().execute((trx) => placeOwn(trx, ownerId, added.address));
-  return { status: 'added' as const, address: added };
+  return added ? { status: 'added' as const, address: added } : { status: 'exists' as const };
 }
 
 export type AddressChange = {

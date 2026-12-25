@@ -114,6 +114,7 @@ export async function assignThread(
       'from_addr',
       'received_at',
       'list_id',
+      'list_post',
       'list_unsubscribe',
       'precedence',
       'auto_submitted',
@@ -173,6 +174,7 @@ export async function assignThread(
           cc: of('cc'),
           bcc: of('bcc'),
           listId: row.list_id,
+          listPost: row.list_post,
           listUnsubscribe: row.list_unsubscribe,
           precedence: row.precedence,
           autoSubmitted: row.auto_submitted,
@@ -192,7 +194,7 @@ export async function assignThread(
   const settled = (row: Message) => {
     const chat = row.chat_id ? chats.get(row.chat_id) : undefined;
     if (anew || !chat) return false;
-    if (row.newcomer) return chat.kind === 'newcomer';
+    if (row.newcomer) return row.verified && chat.kind === 'newcomer';
     if (chat.kind === 'unverified') return !row.verified;
     // Whom a mail that failed a check claims to be may have become somebody he knows.
     return row.verified && chat.key === threadKey;

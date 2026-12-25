@@ -4,6 +4,7 @@
  * somebody is added later. The first rule that fits decides.
  */
 import { addressKey, untagged } from './address.ts';
+import { postAddress } from './reply.ts';
 import { isAutomated } from './sender.ts';
 import type { Addr, ParsedMail } from './types.ts';
 
@@ -28,7 +29,15 @@ export type ChatRef = {
 
 export type ChatMail = Pick<
   ParsedMail,
-  'from' | 'to' | 'cc' | 'bcc' | 'listId' | 'listUnsubscribe' | 'autoSubmitted' | 'precedence'
+  | 'from'
+  | 'to'
+  | 'cc'
+  | 'bcc'
+  | 'listId'
+  | 'listPost'
+  | 'listUnsubscribe'
+  | 'autoSubmitted'
+  | 'precedence'
 >;
 
 export type ChatInput = {
@@ -100,7 +109,8 @@ export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
     const other = privateWith();
     if (
       other !== null &&
-      !threadChat.posts?.includes(other) &&
+      // His own words to the list's address go to the list; nothing that comes in alone does.
+      !(!incoming && threadChat.posts?.includes(other)) &&
       !(threadChat.memberIds.length === 1 && threadChat.memberIds[0] === other)
     ) {
       return between([other]);
@@ -111,7 +121,11 @@ export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
   if (incoming) {
     // Who posts to a list changes from mail to mail: it is nobody's in particular.
     if (mail.listId !== null) {
-      return { ...chat('list', `list:${mail.listId}`, []), posts: people(shown) };
+      const post = mail.listPost ? postAddress(mail.listPost) : null;
+      return {
+        ...chat('list', `list:${mail.listId}`, []),
+        posts: people(post ? keys([post]) : shown),
+      };
     }
     if (isAutomated(mail) && !input.inThreadHeWrote && !mine(from as string)) {
       const { id } = personFor(from as string);

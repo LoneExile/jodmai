@@ -237,6 +237,16 @@ describe('who a mail stands with, once more is known', () => {
     expect(await chats()).toContain('newcomer eve@example.com,eve@work.example: Me too');
   });
 
+  it('sets apart a forged answer from outside a thread once he writes to whom it claims', async () => {
+    const first = `${keys + 1}@mail.example`;
+    await arrive('ann@example.com', 'Lunch');
+    await arrive('cy@example.com', 'Pay me', [`In-Reply-To: <${first}>`], 'fail');
+    expect(await chats()).toContain('newcomer cy@example.com: Pay me');
+    await wrote('cy@example.com', 'Hi');
+    expect((await chats()).filter((line) => line.startsWith('newcomer'))).toEqual([]);
+    expect((await chats()).some((line) => line.startsWith('unverified'))).toBe(true);
+  });
+
   it('keeps what he chose for a conversation of many when two of them are joined', async () => {
     const many = Array.from({ length: 12 }, (_, i) => `p${i}@example.com`);
     await arrive('ann@example.com', 'Plans', [`Cc: ${many.join(', ')}`]);
@@ -258,9 +268,20 @@ describe('who a mail stands with, once more is known', () => {
 
   it('takes an address he adds later out of the conversations it was somebody in', async () => {
     await arrive('ann@example.com', 'Both', ['Cc: me+shop@example.net']);
-    expect(await chats()).toEqual(['group ann@example.com,me+shop@example.net: Both']);
+    await arrive('bo@example.com', 'Tagged', ['Cc: other+news@example.net']);
+    expect(await chats()).toEqual([
+      'group ann@example.com,me+shop@example.net: Both',
+      'group bo@example.com,other+news@example.net: Tagged',
+    ]);
+    // One he names without the tag it came with, and one with it.
     await browser.post('/api/addresses', { address: 'me@example.net', kind: 'external' });
-    expect(await chats()).toEqual(['direct ann@example.com: Both']);
+    await browser.post('/api/addresses', { address: 'other+news@example.net', kind: 'external' });
+    // The indexer places them.
+    await assignMissingChats(server.db, { info: () => {}, error: () => {} });
+    expect(await chats()).toEqual([
+      'direct ann@example.com: Both',
+      'direct bo@example.com: Tagged',
+    ]);
   });
 
   it('puts the other threads in conversations when one cannot be', async () => {
