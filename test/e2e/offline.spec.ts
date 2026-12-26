@@ -1,6 +1,6 @@
 /** Mail read with no network: the app opens, shows what it kept, and forgets it on sign-out. */
 import { expect, type Page, test } from '@playwright/test';
-import { eml, read, receive, rows, signIn } from './mail.ts';
+import { eml, jodmai, read, receive, rows, signIn } from './mail.ts';
 
 /** How many of the answers kept on the device hold these words. */
 const holding = (page: Page, words: string) =>
@@ -18,6 +18,11 @@ test('recent mail is read with no network, and signing out forgets it', async ({
   context,
 }) => {
   await signIn(page);
+  // Before mail arrives, so that it is the primary address for the specs that follow; refused
+  // if a spec before this one added it.
+  try {
+    jodmai('address', 'add', 'me@example.org');
+  } catch {}
   await receive(eml('Kept for the train', 'Platform four at nine.'));
   await page.goto('/inbox');
   await expect(rows(page).filter({ hasText: 'Kept for the train' })).toBeVisible();
@@ -25,6 +30,8 @@ test('recent mail is read with no network, and signing out forgets it', async ({
   await expect
     .poll(() => holding(page, 'Platform four at nine.'), { timeout: 30_000 })
     .toBeGreaterThan(0);
+  // The whole copy is made when the time of it is noted.
+  await page.waitForFunction(() => localStorage.getItem('jodmai.savedAt') !== null);
   await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
 
   await context.setOffline(true);
