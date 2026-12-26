@@ -51,7 +51,7 @@ export function eventRoutes({ db, clock, stop, events }: Deps): Hono<Env> {
         const news = found.reload || found.changes.length > 0;
         if (news || quiet >= beat) {
           // Signed out elsewhere: the stream ends with the session, before it says any more.
-          // Not renewed here: only an answer that carries the cookie may do that.
+          // Not renewed here: a page left open is not use of the session.
           if (!(await sessionLives(db, token, clock()))) return;
           if (found.reload) {
             await stream.writeSSE({ event: 'reload', id: String(since), data: '' });

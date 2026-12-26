@@ -844,7 +844,7 @@ describe('live updates', () => {
     expect(await stream.ended()).not.toContain(later);
   });
 
-  it('renew no session by staying open, which only an answer with its cookie may', async () => {
+  it('renew no session by staying open, which is not use of it', async () => {
     const { app } = stop();
     const expiry = () =>
       server.db.selectFrom('sessions').select('expires_at').executeTakeFirstOrThrow();

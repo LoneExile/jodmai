@@ -9,7 +9,11 @@ export const SESSION_COOKIE = '__Host-session';
 const DAY = 24 * 60 * 60_000;
 /** A session ends after 30 days without use, and after 180 days however much it is used. */
 export const SESSION_LIFETIME = 30 * DAY;
-const SESSION_MAX_AGE = 180 * DAY;
+/**
+ * However much it is used. Its cookie lasts this long too: a device signed out from elsewhere
+ * is told so only if it still presents it. Who is signed in is decided here, not by the cookie.
+ */
+export const SESSION_MAX_AGE = 180 * DAY;
 const LINK_LIFETIME = 10 * 60_000;
 
 export type User = { id: string; name: string; role: Role };
@@ -65,10 +69,6 @@ export async function createSession(
 /** Use of a session is noted, and its end moved out, at most this often. */
 const RENEW_AFTER = 60 * 60_000;
 
-/**
- * The signed-in user. `renewedUntil` is set when this use moved the end of the session, so
- * that the browser's cookie can be moved with it.
- */
 /** Whether the token still signs anybody in. Unlike `findSession`, it renews nothing. */
 export async function sessionLives(db: Db, token: string, now: Date): Promise<boolean> {
   const found = await db
@@ -81,11 +81,12 @@ export async function sessionLives(db: Db, token: string, now: Date): Promise<bo
   return found !== undefined;
 }
 
+/** The signed-in user. A use moves the end of the session on. */
 export async function findSession(
   db: Db,
   token: string,
   now: Date,
-): Promise<{ user: User; session: Session; renewedUntil: Date | null } | null> {
+): Promise<{ user: User; session: Session } | null> {
   const token_hash = hash(token);
   const found = await db
     .selectFrom('sessions')
@@ -102,10 +103,9 @@ export async function findSession(
     .where('ended_at', 'is', null)
     .executeTakeFirst();
   if (!found) return null;
-  let renewedUntil: Date | null = null;
   if (now.getTime() - found.last_seen_at.getTime() >= RENEW_AFTER) {
     const latest = found.created_at.getTime() + SESSION_MAX_AGE;
-    renewedUntil = new Date(Math.min(now.getTime() + SESSION_LIFETIME, latest));
+    const renewedUntil = new Date(Math.min(now.getTime() + SESSION_LIFETIME, latest));
     await db
       .updateTable('sessions')
       .set({ last_seen_at: now, expires_at: renewedUntil })
@@ -115,7 +115,6 @@ export async function findSession(
   return {
     user: { id: found.id, name: found.name, role: found.role },
     session: { hash: token_hash, createdAt: found.created_at },
-    renewedUntil,
   };
 }
 
@@ -133,6 +132,19 @@ export async function forgetDetached(db: Db, userId: string): Promise<void> {
 
 export async function endSession(db: Db, token: string): Promise<void> {
   await db.deleteFrom('sessions').where('token_hash', '=', hash(token)).execute();
+}
+
+/**
+ * The earlier sign-in of a browser that signs in again goes: it would be listed as a device
+ * that never says what became of its mail. The browser stays subscribed to pushes.
+ */
+export async function dropReplaced(db: Db, token: string): Promise<void> {
+  await db
+    .updateTable('push_subscriptions')
+    .set({ session_hash: null })
+    .where('session_hash', '=', hash(token))
+    .execute();
+  await endSession(db, token);
 }
 
 /**

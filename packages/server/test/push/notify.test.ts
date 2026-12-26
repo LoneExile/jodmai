@@ -10,6 +10,7 @@ import { resolvePublic } from '../../src/net/public-address.ts';
 import { vapidKeys } from '../../src/push/keys.ts';
 import { sendDue } from '../../src/push/queue.ts';
 import { type Browser, type Harness, harness, jsonOf } from '../auth/app.ts';
+import type { Authenticator } from '../auth/authenticator.ts';
 
 const CHECKED = { spf: 'pass', dkim: 'pass', dmarc: 'pass' } as const;
 const FAILED = { spf: 'fail', dkim: 'fail', dmarc: 'fail' } as const;
@@ -19,6 +20,7 @@ let sent: { endpoint: string; alert: { title: string; body?: string; url: string
 let answers: Record<string, number>;
 let server: Harness;
 let browser: Browser;
+let key: Authenticator;
 let owner: string;
 let keys = 0;
 
@@ -44,7 +46,7 @@ beforeEach(async () => {
     },
   );
   browser = server.browser();
-  await browser.claim('Arin Example');
+  ({ key } = await browser.claim('Arin Example'));
   owner = (await server.db.selectFrom('users').select('id').executeTakeFirstOrThrow()).id;
   await browser.post('/api/addresses', { address: 'me@example.org' });
 });
@@ -454,6 +456,24 @@ describe('a subscription', () => {
     expect(await subscriptions()).toEqual([PHONE]);
     await browser.post('/api/auth/logout');
     expect(await subscriptions()).toEqual([]);
+  });
+
+  it('keeps a browser subscribed when it signs in again after its sign-in ran out', async () => {
+    await subscribe(PHONE);
+    server.clock.now = new Date(server.clock.now.getTime() + 40 * 24 * 60 * 60_000);
+    const options = await jsonOf(await browser.post('/api/auth/passkey/options'));
+    // It still presents the cookie of the sign-in that ran out.
+    const response = key.signIn(options.challenge);
+    expect((await browser.post('/api/auth/passkey/verify', { response })).status).toBe(200);
+    expect(await subscriptions()).toEqual([PHONE]);
+  });
+
+  it('tells nothing to a subscription left by a sign-in that was ended', async () => {
+    await subscribe(PHONE);
+    await server.db.updateTable('sessions').set({ ended_at: server.clock.now }).execute();
+    await arrive(mail('cy@example.net', 'Still here'));
+    await notify();
+    expect(sent).toEqual([]);
   });
 
   it('outlives a sign-in that only runs out, until he ends sign-ins', async () => {

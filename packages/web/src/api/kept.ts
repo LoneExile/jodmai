@@ -1,6 +1,7 @@
 /** What this device has kept of the server's answers, and whether the server answers now. */
 import { useSyncExternalStore } from 'react';
 import { localDrafts } from '../drafts/store.ts';
+import { noteRemoval } from './removed.ts';
 
 const STORE = 'jodmai-mail';
 const SAVED_AT = 'jodmai.savedAt';
@@ -52,11 +53,19 @@ export function isStale(): boolean {
  * was written and not sent included, and then tells the server so.
  */
 export async function leaveBehind(ended: boolean): Promise<void> {
-  if (ended) await localDrafts.clear();
-  await wipe();
+  // First: from here on nothing that is still open writes anything back.
+  if (ended) noteRemoval();
+  // Each on its own: one that fails leaves the other done, and nothing is said to be removed.
+  const done = await Promise.allSettled([ended ? localDrafts.clear() : undefined, wipe()]);
+  const failed = done.find((one) => one.status === 'rejected');
+  if (failed) throw failed.reason;
   if (!ended) return;
   // Signing in on it again, it asks again.
   localStorage.removeItem(KEEP);
+  globalThis.sessionStorage?.clear();
+  // A notification still on the screen names a sender and a subject.
+  const registration = await globalThis.navigator?.serviceWorker?.getRegistration();
+  for (const shown of (await registration?.getNotifications()) ?? []) shown.close();
   await fetch('/api/sessions/forgotten', { method: 'POST' });
 }
 

@@ -22,6 +22,7 @@ import {
 } from '../../api/drafts.ts';
 import { useOffline } from '../../api/kept.ts';
 import { refresh } from '../../api/live.ts';
+import { removedSince } from '../../api/removed.ts';
 import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
 import { speaksOfAFile } from '../../components/Composer.tsx';
@@ -259,7 +260,7 @@ export function QuickReply({
     setAskFile(false);
     if (holding.current) return holding.current.saver.edit({ text });
     // Until a draft holds them.
-    if (text) localStorage.setItem(kept(chat.id), text);
+    if (text && !removedSince()) localStorage.setItem(kept(chat.id), text);
     else localStorage.removeItem(kept(chat.id));
     if (text.trim() && address.data) make().catch((error) => setProblem(why(error)));
   };
@@ -281,7 +282,7 @@ export function QuickReply({
     if (now?.saver !== held.saver) return;
     if (now.files.length === 0 || !now.saver.id) {
       await forget();
-      if (latest.current) localStorage.setItem(kept(chat.id), latest.current);
+      if (latest.current && !removedSince()) localStorage.setItem(kept(chat.id), latest.current);
       return;
     }
     take(null);
@@ -300,7 +301,7 @@ export function QuickReply({
       if (gone) {
         now.saver.stop();
         await localDrafts.delete(now.saver.key);
-        if (latest.current) localStorage.setItem(kept(chat.id), latest.current);
+        if (latest.current && !removedSince()) localStorage.setItem(kept(chat.id), latest.current);
         lost.current++;
         return setProblem('No answer came, and the reply was made anew: its files are in Drafts.');
       }

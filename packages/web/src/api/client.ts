@@ -26,7 +26,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw error;
   }
   setReachable(true);
-  contacted();
+  // The app's own answers alone: a proxy that says the server is down is no contact with it.
+  if (response.ok || response.status === 401) contacted();
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
       error?: string;

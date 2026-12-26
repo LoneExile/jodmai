@@ -5,13 +5,14 @@ import { passkeys } from '../../auth/passkeys.ts';
 import { forgetOldAttempts, giveBack, takeAttempt } from '../../auth/rate-limit.ts';
 import {
   createSession,
+  dropReplaced,
   endSession,
   endSessions,
   forgetDetached,
   listDevices,
   noteRemoved,
   SESSION_COOKIE,
-  SESSION_LIFETIME,
+  SESSION_MAX_AGE,
   useRecoveryLink,
   wasEnded,
 } from '../../auth/sessions.ts';
@@ -61,8 +62,10 @@ export function authRoutes(deps: Deps): Hono<Env> {
 
   const signIn = async (c: Context<Env>, userId: string, passkeyId: string | null) => {
     const userAgent = c.req.header('user-agent') ?? '';
+    const before = getCookie(c, SESSION_COOKIE);
+    if (before) await dropReplaced(db, before);
     const token = await createSession(db, userId, userAgent, clock(), passkeyId);
-    sendSessionCookie(c, token, SESSION_LIFETIME);
+    sendSessionCookie(c, token, SESSION_MAX_AGE);
     await forgetOldAttempts(db, clock());
     return c.json({ ok: true });
   };

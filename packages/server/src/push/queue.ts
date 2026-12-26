@@ -263,6 +263,18 @@ async function deliver({ db, log, clock, send }: NotifierDeps, due: Due): Promis
     .selectFrom('push_subscriptions')
     .selectAll()
     .where('owner_id', '=', due.owner_id)
+    // One that subscribed while its sign-in was being ended is left a row, and told nothing.
+    .where((eb) =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('sessions')
+            .select('sessions.id')
+            .whereRef('sessions.token_hash', '=', 'push_subscriptions.session_hash')
+            .where('sessions.ended_at', 'is not', null),
+        ),
+      ),
+    )
     .execute();
   const waiting = devices.filter((device) => !due.served.includes(device.id));
   const said = await telling(db, due);

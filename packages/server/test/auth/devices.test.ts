@@ -98,6 +98,14 @@ describe('a device signed out from elsewhere', () => {
     expect(await gone(mine)).toMatchObject([{ removed: h.clock.now.toISOString() }]);
   });
 
+  it('is not listed once the same browser signs in again', async () => {
+    const { mine, other, key } = await two();
+    await endOthers(mine);
+    await signIn(other, key);
+    expect(await gone(other)).toEqual([]);
+    expect(await devices(other)).toHaveLength(2);
+  });
+
   it('lets nobody say it for a device that is signed in, or from another page', async () => {
     const { mine, other } = await two();
     expect((await mine.post('/api/sessions/forgotten')).status).toBe(204);

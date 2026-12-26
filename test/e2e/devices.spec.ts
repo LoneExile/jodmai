@@ -77,6 +77,23 @@ async function second(
   return { context, page };
 }
 
+/** What is left in the browser of what was written there. */
+const writtenHere = (page: Page) =>
+  page.evaluate(async () => {
+    const opened = await new Promise<IDBDatabase>((resolve, reject) => {
+      const asked = indexedDB.open('jodmai-drafts', 1);
+      asked.onupgradeneeded = () => asked.result.createObjectStore('drafts', { keyPath: 'key' });
+      asked.onsuccess = () => resolve(asked.result);
+      asked.onerror = () => reject(asked.error);
+    });
+    const drafts = await new Promise<number>((resolve) => {
+      const counted = opened.transaction('drafts').objectStore('drafts').count();
+      counted.onsuccess = () => resolve(counted.result);
+    });
+    const words = Object.keys(localStorage).filter((key) => key.startsWith('jodmai.line.'));
+    return { drafts, words: words.length };
+  });
+
 test('nothing is kept until he says so, and saying no empties the device at once', async ({
   page,
   context,
@@ -138,7 +155,12 @@ test('a device signed out from elsewhere is shown as such until it has removed t
   await other.page.goto('/inbox');
   await keptSome(other.page);
   await other.page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
+  // Writing when it loses the network, and writing on.
+  await other.page.getByRole('button', { name: 'Write' }).click();
+  const composer = other.page.getByRole('dialog');
+  await composer.getByRole('textbox', { name: 'Message' }).fill('Half a secret.');
   await other.context.setOffline(true);
+  await composer.getByRole('textbox', { name: 'Message' }).fill('Half a secret, and more.');
 
   await page.goto('/settings/devices');
   const row = page.getByRole('listitem').filter({ hasText: 'keeps mail for offline reading' });
@@ -155,9 +177,13 @@ test('a device signed out from elsewhere is shown as such until it has removed t
   expect(await holding(other.page)).toBeGreaterThan(0);
 
   await other.context.setOffline(false);
-  await other.page.goto('/inbox');
   await expect(other.page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
-  expect(await kept(other.page)).toBe(false);
   await expect(page.getByText(/Signed out, mail removed/).first()).toBeVisible({ timeout: 15_000 });
+  expect(await kept(other.page)).toBe(false);
+  // What was open wrote nothing back, and a reload finds nothing.
+  await other.page.waitForTimeout(3_000);
+  await other.page.reload();
+  await expect(other.page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  expect(await writtenHere(other.page)).toEqual({ drafts: 0, words: 0 });
   await other.context.close();
 });

@@ -2,6 +2,7 @@
  * What is written and not yet on the server, kept in the browser: a closed tab, a reload or a
  * lost network takes none of it.
  */
+import { removedSince } from '../api/removed.ts';
 import type { LocalDraft } from './saver.ts';
 
 const NAME = 'jodmai-drafts';
@@ -36,6 +37,7 @@ export const localDrafts = {
   get: (key: string) => run<LocalDraft | undefined>('readonly', (table) => table.get(key)),
   all: () => run<LocalDraft[]>('readonly', (table) => table.getAll()),
   put: async (draft: LocalDraft) => {
+    if (removedSince()) return;
     await run('readwrite', (table) => table.put(draft));
   },
   delete: async (key: string) => {

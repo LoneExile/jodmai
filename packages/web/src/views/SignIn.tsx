@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { signInWithPasskey } from '../api/auth.ts';
 import { explain } from '../api/errors.ts';
 import { wipe } from '../api/kept.ts';
+import { removedSince } from '../api/removed.ts';
 import { Alert } from '../components/Alert.tsx';
 import { Button } from '../components/Button.tsx';
 import { Licences } from '../components/Licences.tsx';
@@ -15,7 +16,8 @@ export function SignIn() {
   useEffect(() => void wipe(), []);
   const signIn = useMutation({
     mutationFn: signInWithPasskey,
-    onSuccess: () => queryClient.invalidateQueries(),
+    // A page that was told it is signed out writes nothing any more: it starts afresh.
+    onSuccess: () => (removedSince() ? window.location.reload() : queryClient.invalidateQueries()),
   });
   return (
     <main className="flex min-h-full flex-col items-center justify-center gap-4 bg-bg-subtle p-4">
