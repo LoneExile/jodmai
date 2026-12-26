@@ -13,6 +13,7 @@ import type { Db } from '../db/client.ts';
 import type { DB } from '../db/schema.ts';
 import type { MailReader } from '../mail/reader.ts';
 import { folderLabel } from './sources.ts';
+import { kept, type Restored } from './state.ts';
 
 export type AcceptDeps = { db: Db; blobs: BlobStore; reader: MailReader };
 export type Accepted = {
@@ -105,33 +106,39 @@ export function acceptInbound(deps: AcceptDeps, ownerId: string, m: Inbound): Pr
   return accept(deps, delivery, () => m.raw());
 }
 
+const [INBOX, JUNK, TRASH] = ['inbox', 'junk', 'trash'] as const;
+
 /**
  * For imported mail, one delivery for each folder a message is found in: read, under the
- * folder's label.
+ * folder's label. A mail of this app's own export has one delivery and what was said of it.
  */
 export function acceptImport(
   deps: AcceptDeps,
   ownerId: string,
   raw: Uint8Array,
-  source: { folder: string; fromSent: boolean; importId?: string },
+  source: { folder: string; fromSent: boolean; importId?: string; restored?: Restored },
   at: Date,
 ): Promise<Accepted> {
-  const label = folderLabel(source.folder);
+  const said = kept(source.restored);
+  const label = said
+    ? { system: said.bin ? TRASH : said.spam ? JUNK : said.inbox ? INBOX : null }
+    : folderLabel(source.folder);
   const delivery = {
     owner_id: ownerId,
-    source_key: `import:${hashOf(raw)}:${source.folder}`,
+    source_key: said ? `import:${hashOf(raw)}` : `import:${hashOf(raw)}:${source.folder}`,
     envelope_from: null,
     envelope_to: null,
-    received_at: at,
-    spf: 'unknown' as const,
-    dkim: 'unknown' as const,
-    dmarc: 'unknown' as const,
+    received_at: said ? new Date(said.received) : at,
+    spf: said?.spf ?? ('unknown' as const),
+    dkim: said?.dkim ?? ('unknown' as const),
+    dmarc: said?.dmarc ?? ('unknown' as const),
     spam: null,
     folder: source.folder,
-    from_sent: source.fromSent,
+    from_sent: said?.out ?? source.fromSent,
     import_id: source.importId ?? null,
-    // Imported history has been read elsewhere.
-    seen: true,
+    // Imported history has been read elsewhere, unless it is said not to have been.
+    seen: said ? said.seen : !source.restored,
+    restored: source.restored ? JSON.stringify(source.restored) : null,
     label_system: label && 'system' in label ? label.system : null,
     label_name: label && 'name' in label ? label.name : null,
   };

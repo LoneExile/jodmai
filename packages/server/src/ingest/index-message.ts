@@ -31,6 +31,7 @@ import { prepare } from './prepare.ts';
 import { ensurePeople, labelId } from './records.ts';
 import { searchDoc } from './search-doc.ts';
 import type { Folder } from './sources.ts';
+import { kept } from './state.ts';
 import { newThread, placeMail } from './thread.ts';
 
 export type IndexDeps = {
@@ -131,6 +132,21 @@ const leaveAs = async (trx: Db, deliveryId: string, messageId: string) =>
 function intended({ label_system, label_name }: Delivery): Folder | null {
   if (label_system) return { system: label_system };
   return label_name === null ? null : { name: label_name };
+}
+
+/** Every label of a message made from this delivery. */
+function filedUnder(delivery: Delivery): Folder[] {
+  const state = kept(delivery.restored);
+  if (!state) {
+    const one = intended(delivery);
+    return one ? [one] : [];
+  }
+  const places = [
+    state.inbox && ('inbox' as const),
+    state.spam && ('junk' as const),
+    state.bin && ('trash' as const),
+  ].filter((system) => system !== false);
+  return [...places.map((system) => ({ system })), ...state.labels.map((name) => ({ name }))];
 }
 
 /** The delivery that was first with a message: it says whose the message is. */
@@ -234,6 +250,7 @@ async function insert(
   reason: string | null,
 ): Promise<string> {
   const id = randomUUID();
+  const state = kept(delivery.restored);
   const { seq } = await change(trx, ownerId, id);
   const thread = await newThread(trx, ownerId, {
     topic: prepared.message.topic,
@@ -247,14 +264,16 @@ async function insert(
       owner_id: ownerId,
       thread_id: thread,
       seen: delivery.seen,
+      starred: state?.starred ?? false,
+      leaving: state?.leaving ?? null,
       derived_error: reason,
       failing_since: reason === null ? null : sql`now()`,
       created_seq: seq,
     })
     .execute();
-  await writeParts(trx, ownerId, id, prepared, mine);
-  const label = intended(delivery);
-  if (label) await addLabel(trx, ownerId, id, label);
+  // What it asked a list for does not make the list somebody he knows.
+  await writeParts(trx, ownerId, id, prepared, mine, undefined, false, state?.leaving ?? null);
+  for (const label of filedUnder(delivery)) await addLabel(trx, ownerId, id, label);
   await junkIfBlocked(trx, ownerId, id);
   await placeMail(trx, ownerId, id);
   if (delivery.import_id) await leaveAs(trx, delivery.id, id);
@@ -360,6 +379,7 @@ async function listBare(
 ): Promise<string> {
   const ownerId = delivery.owner_id;
   const id = randomUUID();
+  const state = kept(delivery.restored);
   const { seq } = await change(trx, ownerId, id);
   const thread = await newThread(trx, ownerId, { topic: '', receivedAt: delivery.received_at });
   await trx
@@ -384,9 +404,12 @@ async function listBare(
       spf: delivery.spf,
       dkim: delivery.dkim,
       dmarc: delivery.dmarc,
-      verified: false,
-      imported: delivery.folder !== null,
+      verified: state?.verified ?? false,
+      suspect: state?.suspicious ?? false,
+      imported: state?.imported ?? delivery.folder !== null,
       seen: delivery.seen,
+      starred: state?.starred ?? false,
+      leaving: state?.leaving ?? null,
       unreadable: true,
       derived: 'attention',
       derived_error: reason,
@@ -401,8 +424,7 @@ async function listBare(
       })})`,
     })
     .execute();
-  const label = intended(delivery);
-  if (label) await addLabel(trx, ownerId, id, label);
+  for (const label of filedUnder(delivery)) await addLabel(trx, ownerId, id, label);
   await junkIfBlocked(trx, ownerId, id);
   if (delivery.import_id) await leaveAs(trx, delivery.id, id);
   return id;

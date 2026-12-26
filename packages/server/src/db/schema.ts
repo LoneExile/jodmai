@@ -5,6 +5,7 @@ import type { ReplyMode } from '@jodmai/core/reply';
 import type { Addr, Verdict } from '@jodmai/core/types';
 import type { RecipientState } from '@jodmai/providers/types';
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
+import type { Restored } from '../ingest/state.ts';
 
 /** Read as a Date; set by the database unless given. */
 type Created = ColumnType<Date, Date | undefined, Date>;
@@ -141,6 +142,8 @@ export interface DB {
     starred: Generated<boolean>;
     imported: Generated<boolean>;
     verified: boolean;
+    /** It was shown as a trick where it was exported from, and stays so. */
+    suspect: Generated<boolean>;
     newcomer: Generated<boolean>;
     chat_id: string | null;
     blind_copied: Generated<boolean>;
@@ -278,6 +281,8 @@ export interface DB {
     label_system: SystemLabel | null;
     label_name: string | null;
     left_as: Generated<string | null>;
+    /** For a mail of this app's own export, what was said of it there. */
+    restored: ColumnType<Restored | null, string | null | undefined, never>;
     failing_since: Generated<Date | null>;
     state: Generated<'pending' | 'indexed' | 'attention'>;
     error: string | null;

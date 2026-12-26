@@ -5,11 +5,13 @@
  */
 import { basename, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { hashOf } from '../blobs/index.ts';
 import { acceptImport } from '../ingest/accept.ts';
 import { fault, ownerAddresses } from '../ingest/derived.ts';
 import { finishImport, identityOf, openImport } from '../ingest/imports.ts';
 import { type IndexDeps, indexDelivery } from '../ingest/index-message.ts';
 import { type Found, listMail, type MailSource, readMail } from '../ingest/sources.ts';
+import { type ExportState, type Restored, readState, STATE_FILE } from '../ingest/state.ts';
 
 export type ImportOptions = {
   label?: string;
@@ -60,6 +62,10 @@ export async function importMail(
   let held = 0;
   let unsaved = 0;
   let stopped: string | null = null;
+  /** What is said of each mail, when this is an export of this app. */
+  let exported: ExportState | null = null;
+  /** The mails of an export that nothing readable is said of. */
+  const unstated = new Set<string>();
   const shown = (file: string) => relative(path, file) || basename(file);
 
   function report(item: Extract<Found, { kind: 'problem' }>) {
@@ -85,9 +91,14 @@ export async function importMail(
     mine: (address: string) => boolean,
     count: Counts,
   ) {
+    const found = exported?.of(source.raw);
+    const restored: Restored | undefined = exported ? (found?.state ?? { lost: true }) : undefined;
+    const raw = found?.raw ?? source.raw;
+    const sent = found?.state.out ?? source.sent;
+    if (exported && !found) unstated.add(hashOf(raw));
     // Sent mail from an address not on the list would look received, so it waits for that.
-    if (source.sent) {
-      const headers = await deps.reader.headers(source.raw).catch(() => null);
+    if (sent) {
+      const headers = await deps.reader.headers(raw).catch(() => null);
       const from = headers?.from?.address;
       if (from && !mine(from)) {
         strangers.add(from);
@@ -100,8 +111,8 @@ export async function importMail(
       acceptImport(
         deps,
         ownerId,
-        source.raw,
-        { folder: source.folder, fromSent: source.sent, importId },
+        raw,
+        { folder: source.folder, fromSent: sent, importId, restored },
         source.receivedAt,
       ),
     );
@@ -114,8 +125,9 @@ export async function importMail(
 
   try {
     const mine = await persist(() => ownerAddresses(deps.db, ownerId));
-    const { files: listed, problems: unread } = await listMail(path, options);
+    const { files: listed, problems: unread, stateFile } = await listMail(path, options);
     for (const item of unread) if (item.kind === 'problem') report(item);
+    if (stateFile) exported = await readState(stateFile);
     const identity = await identityOf(listed);
     const run = await persist(() => openImport(deps.db, ownerId, identity));
     let failures = 0;
@@ -165,6 +177,22 @@ export async function importMail(
   deps.log.info(counted('total', total));
   if (total.found === 0 && problems.length === 0 && !stopped) {
     problems.push(`no mail found under ${path}`);
+  }
+  if (exported) {
+    // What an export says and this run did not use is as much to be told as what it lacks.
+    if (exported.damaged > 0) {
+      problems.push(`${exported.damaged} lines of ${STATE_FILE} cannot be read`);
+    }
+    if (unstated.size > 0) {
+      problems.push(
+        `${unstated.size} mails have no state that can be read in ${STATE_FILE}: they are in ` +
+          'by the file they lie in, unread and marked unverified',
+      );
+    }
+    const unseen = exported.unseen();
+    if (unseen > 0 && !stopped) {
+      problems.push(`${unseen} mails that ${STATE_FILE} names are not in the files`);
+    }
   }
   for (const line of problems) deps.log.error(line);
   for (const line of doubts) deps.log.info(line);

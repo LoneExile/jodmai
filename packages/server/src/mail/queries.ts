@@ -83,6 +83,7 @@ export type Row = {
   from_key: string | null;
   mine: boolean;
   verified: boolean;
+  suspect: boolean;
   newcomer: boolean;
   list_id: string | null;
   derived: Derived;
@@ -115,7 +116,7 @@ const FILES = sql`(select count(*)::int from attachments a where a.message_id = 
         from attachments p where p.message_id = a.message_id and p.placed)))`;
 
 export const columns = sql`m.id, m.thread_id, m.from_addr, m.from_name, m.from_key, m.mine,
-  m.verified, m.newcomer, m.list_id, m.derived, m.subject, m.preview, m.received_at, m.seen, m.starred,
+  m.verified, m.suspect, m.newcomer, m.list_id, m.derived, m.subject, m.preview, m.received_at, m.seen, m.starred,
   m.imported, m.spf, m.dkim, m.dmarc, m.spf_domain, m.dkim_domains,
   ${FILES} as attachments`;
 
@@ -297,7 +298,8 @@ export function judge(row: Row, owner: Acquaintances): Judgement {
     marks: {
       you,
       unverified: !row.verified,
-      suspicious: passesOff || failed,
+      // Kept from an export: his word that he knows the sender ends it.
+      suspicious: passesOff || failed || (row.suspect && !accepted),
       unusualAddress,
       newInThread: row.newcomer,
       attention: row.derived === 'attention',

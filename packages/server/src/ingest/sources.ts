@@ -7,6 +7,7 @@ import { lstat, open, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { splitMbox } from '@jodmai/core/mbox';
 import type { SystemLabel } from '../db/schema.ts';
+import { STATE_FILE } from './state.ts';
 
 export type MailSource = {
   raw: Uint8Array;
@@ -36,6 +37,9 @@ const SYSTEM = new Map<string, SystemLabel>([
 const SENT = new Set(['sent', 'sent items', 'sent mail', 'sent messages', 'ส่งแล้ว']);
 /** Folders the app has as views of its own, which need no label. */
 const VIEWS = new Set([...SENT, '', 'archive', 'all mail']);
+
+/** Lies in one until it is whole. */
+export const UNFINISHED = 'UNFINISHED';
 
 /** Whether mail in a folder of this name is taken for mail the owner sent. */
 export const isSentFolder = (name: string) => SENT.has(basename(name).toLowerCase());
@@ -143,12 +147,29 @@ export type MailFile = {
 export async function listMail(
   path: string,
   options: { label?: string; sent?: boolean },
-): Promise<{ files: MailFile[]; problems: Found[] }> {
+): Promise<{ files: MailFile[]; problems: Found[]; stateFile: string | null }> {
   const files: MailFile[] = [];
   const problems: Found[] = [];
   const problem = (file: string, reason: string) => {
     problems.push({ kind: 'problem', file, reason });
   };
+
+  const has = (name: string) =>
+    stat(join(path, name)).then(
+      () => true,
+      () => false,
+    );
+  if (await has(UNFINISHED)) {
+    problem(
+      path,
+      `an export that did not finish. Export again, or delete ${UNFINISHED} to take what is here`,
+    );
+    return { files, problems, stateFile: null };
+  }
+  // An export of this app says of each mail where it lies; with a place named for it all,
+  // it is read as any other mail. Where what it says is lost, a mail in Spam or Bin is in
+  // its labels' files too and lies in Spam or Bin; in another program's, a copy elsewhere wins.
+  const own = !options.label && !options.sent && (await has(STATE_FILE));
 
   const note = (file: string, folder: string, mbox: boolean) => {
     const name = options.label ?? folder;
@@ -156,7 +177,8 @@ export async function listMail(
     const label = folderLabel(name);
     const away =
       label !== null && 'system' in label && (label.system === 'junk' || label.system === 'trash');
-    files.push({ path: file, folder: name, mbox, sent, rank: sent ? 0 : away ? 2 : 1 });
+    const rank = away ? (own ? -1 : 2) : sent ? 0 : 1;
+    files.push({ path: file, folder: name, mbox, sent, rank });
   };
 
   /** A file in a folder: mbox by how it starts, else one message if it says so by name. */
@@ -172,7 +194,7 @@ export async function listMail(
     const entries = await readdir(directory, { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const entry of entries) {
-      if (entry.name.startsWith('.')) continue;
+      if (entry.name.startsWith('.') || (entry.name === STATE_FILE && names.length === 0)) continue;
       const file = join(directory, entry.name);
       try {
         if (entry.isDirectory()) await walk(file, [...names, entry.name]);
@@ -199,7 +221,7 @@ export async function listMail(
     problem(path, reasonOf(error));
   }
   files.sort((a, b) => a.rank - b.rank || (a.path < b.path ? -1 : 1));
-  return { files, problems };
+  return { files, problems, stateFile: own ? join(path, STATE_FILE) : null };
 }
 
 /**

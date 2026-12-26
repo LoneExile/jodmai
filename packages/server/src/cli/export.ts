@@ -1,26 +1,29 @@
 /**
  * `jodmai export <directory>`: all of the owner's mail as mbox files (mboxrd), one for each
- * folder and label, named so that an import puts it back where it was. Nothing is changed by it.
+ * folder and label, which other mail programs read, and beside them what is said of each mail,
+ * so that an import of it puts everything back where it was. Nothing is changed by it.
  */
-import { type FileHandle, mkdir, open, readdir } from 'node:fs/promises';
+import { type FileHandle, mkdir, open, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { sql } from 'kysely';
 import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
-import { folderLabel, isSentFolder } from '../ingest/sources.ts';
+import { folderLabel, isSentFolder, UNFINISHED } from '../ingest/sources.ts';
+import { type MailState, STATE_FILE, STATE_HEADER, stateLine } from '../ingest/state.ts';
 import type { Log } from '../log.ts';
+import { acquaintances, columns, judge, type Row } from '../mail/queries.ts';
 
 /** How many messages are looked up at once; their mail is read one at a time. */
 const AT_ONCE = 500;
 
 export type Export = { db: Db; blobs: BlobStore; log: Log };
 
-type Row = {
-  id: string;
+type Kept = Row & {
   blob: string;
-  received_at: Date;
+  /** When it was received, to the last digit the database holds. */
+  at: string;
   direction: 'in' | 'out';
-  from_addr: string | null;
+  leaving: string | null;
   systems: string[];
   names: string[];
 };
@@ -75,7 +78,7 @@ function path(label: string, sent: boolean): string {
 }
 
 /** Where a message is, as the files are named. */
-function folders({ direction, systems, names }: Row): string[] {
+function folders({ direction, systems, names }: Kept): string[] {
   const found = new Set(names.map((name) => path(name, direction === 'out')));
   const away = systems.includes('junk') ? 'Spam' : systems.includes('trash') ? 'Bin' : null;
   if (away) found.add(away);
@@ -85,25 +88,48 @@ function folders({ direction, systems, names }: Row): string[] {
   return [...found];
 }
 
-/** The next messages after `after`; one still waiting to go is not mail he has sent. */
-async function messages(db: Db, ownerId: string, after: string): Promise<Row[]> {
-  const { rows } = await sql<Row>`
-    select m.id, m.blob, m.received_at, m.direction, m.from_addr,
-      coalesce(array_agg(l.system) filter (where l.system is not null), '{}') as systems,
-      coalesce(array_agg(l.name) filter (where l.system is null and l.name is not null), '{}')
-        as names
+/** The next messages in the order they came; one still waiting to go is not mail he has sent. */
+async function messages(db: Db, ownerId: string, after: Kept | undefined): Promise<Kept[]> {
+  const { rows } = await sql<Kept>`
+    select ${columns}, m.blob, m.received_at::text as at, m.direction, m.leaving,
+      (select coalesce(array_agg(l.system), '{}') from message_labels ml
+        join labels l on l.id = ml.label_id
+        where ml.message_id = m.id and l.system is not null) as systems,
+      (select coalesce(array_agg(l.name order by l.name), '{}') from message_labels ml
+        join labels l on l.id = ml.label_id
+        where ml.message_id = m.id and l.system is null and l.name is not null) as names
     from messages m
-    left join message_labels ml on ml.message_id = m.id
-    left join labels l on l.id = ml.label_id
-    where m.owner_id = ${ownerId} and m.id > ${after}
+    where m.owner_id = ${ownerId}
+      and ${after ? sql`(m.received_at, m.id) > (${after.at}::timestamptz, ${after.id}::uuid)` : sql`true`}
       and not exists (select 1 from outbox o
-        where o.message_id = m.id and o.state in ('queued', 'sending'))
-    group by m.id
-    order by m.id
+        where o.message_id = m.id and (o.state in ('queued', 'sending')
+          or (o.state = 'failed' and o.replaced_by is null)))
+    order by m.received_at, m.id
     limit ${AT_ONCE}
   `.execute(db);
   return rows;
 }
+
+const stateOf = (row: Kept, suspicious: boolean): MailState => ({
+  sha256: row.blob,
+  received: row.received_at.toISOString(),
+  out: row.direction === 'out',
+  inbox: row.systems.includes('inbox'),
+  spam: row.systems.includes('junk'),
+  bin: row.systems.includes('trash'),
+  labels: row.names,
+  starred: row.starred,
+  seen: row.seen,
+  suspicious,
+  imported: row.imported,
+  verified: row.verified,
+  spf: row.spf,
+  dkim: row.dkim,
+  dmarc: row.dmarc,
+  spfDomain: row.spf_domain,
+  dkimDomains: row.dkim_domains,
+  leaving: row.leaving,
+});
 
 export async function exportMail(
   { db, blobs, log }: Export,
@@ -115,11 +141,23 @@ export async function exportMail(
     log.error(`${directory} is not empty. Name a directory that is, or one that does not exist.`);
     return 1;
   }
+  // Stays until everything is written, however the export is stopped.
+  await writeFile(
+    join(directory, UNFINISHED),
+    'This export did not finish: delete these files and export again.\n',
+    { mode: 0o600 },
+  );
   const files = new Map<string, FileHandle>();
+  /** The names in use as a disk that takes no account of capitals sees them. */
+  const taken = new Set<string>();
   const into = async (folder: string) => {
     let file = files.get(folder);
     if (!file) {
-      const name = join(directory, `${folder}.mbox`);
+      let free = folder;
+      // `Work` and `work` would be one file there, the one written over the other.
+      for (let n = 2; taken.has(free.toLowerCase()); n++) free = `${folder} (${n})`;
+      taken.add(free.toLowerCase());
+      const name = join(directory, `${free}.mbox`);
       await mkdir(dirname(name), { recursive: true, mode: 0o700 });
       file = await open(name, 'a', 0o600);
       files.set(folder, file);
@@ -128,12 +166,16 @@ export async function exportMail(
   };
   let written = 0;
   let lost = 0;
+  // Who he knows says which mails are shown as tricks.
+  const owner = await acquaintances(db, ownerId);
+  const states = await open(join(directory, STATE_FILE), 'wx', 0o600);
   try {
-    let after = '00000000-0000-0000-0000-000000000000';
+    await states.writeFile(`${STATE_HEADER}\n`);
+    let after: Kept | undefined;
     for (;;) {
       const rows = await messages(db, ownerId, after);
       for (const row of rows) {
-        after = row.id;
+        after = row;
         let raw: Uint8Array;
         try {
           raw = await blobs.get(row.blob);
@@ -147,13 +189,15 @@ export async function exportMail(
           ...quoted(raw),
         ]);
         for (const folder of folders(row)) await (await into(folder)).writeFile(whole);
+        await states.writeFile(stateLine(stateOf(row, judge(row, owner).marks.suspicious)));
         written++;
       }
       if (rows.length < AT_ONCE) break;
     }
   } finally {
-    for (const file of files.values()) await file.close();
+    for (const file of [states, ...files.values()]) await file.close();
   }
+  await rm(join(directory, UNFINISHED));
   log.info(`${written} messages written to ${files.size} files in ${directory}`);
   if (lost > 0) log.error(`${lost} could not be read and are not in the files`);
   return lost > 0 ? 1 : 0;

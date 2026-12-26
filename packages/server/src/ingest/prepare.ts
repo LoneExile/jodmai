@@ -6,10 +6,11 @@ import { createHash } from 'node:crypto';
 import { addressKey } from '@jodmai/core/address';
 import { fingerprint } from '@jodmai/core/fingerprint';
 import { splitText, visibleText } from '@jodmai/core/quote';
-import { isAuthentic, isAutomated } from '@jodmai/core/sender';
+import { hasFailed, isAuthentic, isAutomated } from '@jodmai/core/sender';
 import { normalizeSubject } from '@jodmai/core/subject';
 import type { Addr, AuthVerdicts, ParsedMail } from '@jodmai/core/types';
 import type { ParticipantRole } from '../db/schema.ts';
+import { kept, type Restored } from './state.ts';
 
 export const INDEX_VERSION = 1;
 
@@ -27,6 +28,8 @@ export type Arrival = {
   unreadable: boolean;
   /** Which message it is a copy of, where that was settled when it was taken in. */
   key?: string;
+  /** It comes from an export of this app. */
+  restored?: Restored | null;
 };
 
 const MAX_ID = 998;
@@ -100,7 +103,21 @@ export async function prepare(
   const silent = read.spf === 'unknown' && read.dkim === 'unknown' && read.dmarc === 'unknown';
   // The receiving server's header counts first; without one, what came with the delivery.
   // Imported mail did not pass our receiving server: a header naming it is the sender's own.
-  const auth = silent || arrival.imported ? arrival.auth : read;
+  // What an export of this app says was made of its sender stands as it was made. Where that
+  // is lost, it is not taken for proven, and a failure its own header names is believed.
+  const said = kept(arrival.restored);
+  const lost = arrival.restored !== undefined && arrival.restored !== null && !said;
+  const auth: AuthVerdicts = said
+    ? {
+        spf: said.spf,
+        dkim: said.dkim,
+        dmarc: said.dmarc,
+        ...(said.spfDomain !== null && { spfDomain: said.spfDomain }),
+        dkimDomains: said.dkimDomains,
+      }
+    : silent || arrival.imported
+      ? arrival.auth
+      : read;
   const written = possible(mail.date, arrival.receivedAt);
   // What the header said is kept when it cannot be the time.
   const dateText = written ? null : mail.dateText;
@@ -109,14 +126,16 @@ export async function prepare(
   const split = splitText(text, subject);
   const preview = visibleText(text, split).slice(0, 1000).replace(/\s+/g, ' ').trim();
 
+  // The owner sent it: a From line alone does not say so. Found among sent mail with no
+  // words to be read, it is taken for his.
+  const direction =
+    arrival.fromSent && (from ? mine(from.address) : arrival.unreadable)
+      ? ('out' as const)
+      : ('in' as const);
+
   const message = {
     blob: arrival.blob,
-    // The owner sent it: a From line alone does not say so. Found among sent mail with no
-    // words to be read, it is taken for his.
-    direction:
-      arrival.fromSent && (from ? mine(from.address) : arrival.unreadable)
-        ? ('out' as const)
-        : ('in' as const),
+    direction,
     // Copies of one message share this; what cannot be read is told apart by its bytes.
     fingerprint:
       arrival.key ?? (arrival.unreadable ? `raw:${arrival.blob}` : await fingerprint(mail)),
@@ -151,10 +170,14 @@ export async function prepare(
     dmarc: auth.dmarc,
     spf_domain: optional(auth.spfDomain, MAX_DOMAIN),
     dkim_domains: (auth.dkimDomains ?? []).map((domain) => cut(domain, MAX_DOMAIN)),
-    // Imported mail is exempt from the sender check, unless it was kept as junk.
+    // Imported mail is exempt from the sender check, unless it was kept as junk, or is one
+    // received whose exported state is lost.
     verified:
-      (arrival.imported && !arrival.junk) || (from !== null && isAuthentic(auth, from.address)),
-    imported: arrival.imported,
+      said?.verified ??
+      ((arrival.imported && !arrival.junk && (!lost || direction === 'out')) ||
+        (from !== null && isAuthentic(auth, from.address))),
+    suspect: said?.suspicious ?? (lost && from !== null && hasFailed(read, from.address)),
+    imported: said?.imported ?? arrival.imported,
     automated: isAutomated(mail),
     unreadable: arrival.unreadable,
     derived: arrival.unreadable ? ('attention' as const) : ('done' as const),

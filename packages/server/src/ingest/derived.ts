@@ -121,6 +121,7 @@ export const arrivalOf = (delivery: Delivery, unreadable: boolean) => ({
   fromSent: delivery.from_sent,
   junk: delivery.label_system === 'junk',
   unreadable,
+  restored: delivery.restored,
 });
 
 export const change = (trx: Db, ownerId: string, messageId: string) =>

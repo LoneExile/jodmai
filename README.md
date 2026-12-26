@@ -62,8 +62,14 @@ docker compose cp app:/data/export ./my-mail
 docker compose exec app rm -r /data/export
 ```
 
-There is one file for each folder and label, and a message with several is in each. Mail still
-waiting to be sent is left out; stars, and what you have read, are not carried.
+There is one file for each folder and label, and a message with several is in each. Beside them,
+`jodmai-state.jsonl` says of each message where it lies, its labels, its star, whether you have
+read it, and what was made of its sender. Importing the whole directory again, with no `--label`
+or `--sent`, puts all of that back; a message that is already there stays as it is. Keep the file
+with the mbox files: without it the directory is read like any other program's. A message the file
+says nothing readable of comes in unread and marked unverified, and the report says how many.
+Mail still waiting to be sent, drafts, and what you said of people (blocked, known, notifications)
+are not carried.
 
 The container reads your mail as user 1000. Files that only another user may read are reported as
 not readable (`EACCES`): copy the mail somewhere, run `chmod -R a+rX` on the copy and import that.
