@@ -30,7 +30,14 @@ export function fakeAccount(zone = 'example.org') {
     records: [] as DnsRecord[],
     rules: [] as Rule[],
     catchAll: null as null | { enabled: boolean; actions: { type: string; value?: string[] }[] },
-    buckets: [] as { name: string; creation_date: string; objects?: number }[],
+    buckets: [] as {
+      name: string;
+      creation_date: string;
+      objects?: number;
+      rules?: { id: string; [more: string]: unknown }[];
+    }[],
+    /** How many buckets one answer holds; R2 names the next piece by a cursor. */
+    bucketPage: 1000,
     workers: new Map<string, Upload & { tag: string }>(),
     schedules: new Map<string, string[]>(),
     queues: [] as {
@@ -159,10 +166,29 @@ export function fakeAccount(zone = 'example.org') {
       return drop(account.sending, (one) => one.tag === rest.slice(25));
     }
     if (rest === 'r2/buckets') {
-      if (method === 'GET') return ok({ buckets: account.buckets });
+      if (method === 'GET') {
+        const from = Number(query.get('cursor') ?? 0);
+        const size = Math.min(account.bucketPage, Number(query.get('per_page') ?? 20));
+        const next = from + size;
+        return Response.json({
+          success: true,
+          errors: [],
+          result: { buckets: account.buckets.slice(from, next) },
+          result_info: next < account.buckets.length ? { cursor: String(next) } : {},
+        });
+      }
       const { name } = body as unknown as { name: string };
-      account.buckets.push({ name, creation_date: id('born') });
+      // R2 gives a new bucket one rule of its own.
+      const rules = [{ id: 'Default Multipart Abort Rule', enabled: true }];
+      account.buckets.push({ name, creation_date: id('born'), rules });
       return ok(account.buckets.at(-1));
+    }
+    const lifecycle = /^r2\/buckets\/([^/]+)\/lifecycle$/.exec(rest);
+    if (lifecycle) {
+      const bucket = account.buckets.find((one) => one.name === lifecycle[1]);
+      if (!bucket) return no(404, 10006, 'The specified bucket does not exist');
+      if (method === 'PUT') bucket.rules = (body as unknown as { rules: [] }).rules;
+      return ok({ rules: bucket.rules ?? [] });
     }
     if (rest.startsWith('r2/buckets/')) {
       const bucket = account.buckets.find((one) => one.name === rest.slice(11));

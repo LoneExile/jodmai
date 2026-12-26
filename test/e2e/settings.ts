@@ -14,3 +14,4 @@ export const ENV_FILE = join(tmpdir(), `jodmai-e2e-${PORT}.json`);
 export const GUIDED_PORT = PORT + 10;
 export const GUIDED_ORIGIN = `http://localhost:${GUIDED_PORT}`;
 export const GUIDED_STAND_IN = `http://127.0.0.1:${GUIDED_PORT + 1}`;
+export const GUIDED_ENV_FILE = join(tmpdir(), `jodmai-e2e-${GUIDED_PORT}.json`);

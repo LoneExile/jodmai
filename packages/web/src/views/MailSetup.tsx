@@ -25,7 +25,8 @@ import { SetupFrame } from '../components/SetupFrame.tsx';
 import { navigate } from '../navigate.ts';
 import { clock } from './desk/format.ts';
 import { CloudflareStep } from './setup/Cloudflare.tsx';
-import { Actions, DeleteToken, Head, Lines, said } from './setup/Parts.tsx';
+import { Actions, DeleteToken, Head, Lines, Outside, ROUTING_PAGE, said } from './setup/Parts.tsx';
+import { asksSignIn, NewSignIn, SignInAgain } from './setup/SignIn.tsx';
 
 const NOTE = 'About ten minutes. You can stop and come back.';
 
@@ -135,6 +136,7 @@ function KeysStep({
   const save = useMutation({
     mutationFn: saveKeys,
     onSuccess: () => onDone(keys.sendToken !== ''),
+    gcTime: 0,
   });
   const set = (name: keyof typeof keys) => (event: { target: { value: string } }) =>
     setKeys({ ...keys, [name]: event.target.value.trim() });
@@ -148,12 +150,16 @@ function KeysStep({
       className="flex flex-col gap-4"
     >
       <Head title="The keys the app keeps">
-        They can only read one bucket{sending || byHand ? ' and send mail' : ''}. A key that reaches
-        further is turned down. They are stored encrypted on your server.
+        One bucket to read and write{sending || byHand ? ', and sending mail' : ''}: a key that
+        reaches further is turned down. They are stored encrypted on your server.
       </Head>
       {byHand && (
         <ol className="list-decimal pl-5 text-small">
           <li>Create an R2 bucket named {bucket}.</li>
+          <li>
+            Give it two lifecycle rules: delete under done/ after 30 days and under outbox/ after
+            90. Nothing may delete under inbound/.
+          </li>
           <li>
             Deploy the Worker (dist/worker.js) as jodmai-door, bound to the bucket as BUCKET, run
             every 15 minutes.
@@ -184,35 +190,44 @@ function KeysStep({
           />
         </>
       )}
-      {(sending || byHand) && (
-        <Field
-          label="Email sending token"
-          hint={
-            byHand
-              ? 'Permission: Email Sending, Edit, alone. Leave empty to only receive.'
-              : 'Permission: Email Sending, Edit, alone.'
-          }
-          value={keys.sendToken}
-          onChange={set('sendToken')}
-          {...secret}
-          required={!byHand}
-        />
-      )}
-      <Field
-        label="Storage access key"
-        hint="Of an R2 token."
-        value={keys.accessKeyId}
-        onChange={set('accessKeyId')}
-        {...secret}
-      />
-      <Field
-        label="Storage secret"
-        hint={`R2 token with Object Read and Write on the ${keys.bucket} bucket.`}
-        value={keys.secretAccessKey}
-        onChange={set('secretAccessKey')}
-        {...secret}
-      />
-      {save.isError && <Alert>{said(save.error)}</Alert>}
+      <NewSignIn pasted={keys.sendToken + keys.accessKeyId + keys.secretAccessKey !== ''}>
+        <div className="flex flex-col gap-4">
+          {(sending || byHand) && (
+            <Field
+              label="Email sending token"
+              hint={
+                byHand
+                  ? 'Account permission Email Sending: Edit, alone. It can send as any domain of the account. Leave empty to only receive.'
+                  : 'Account permission Email Sending: Edit, alone. It can send as any domain of the account.'
+              }
+              value={keys.sendToken}
+              onChange={set('sendToken')}
+              {...secret}
+              required={!byHand}
+            />
+          )}
+          <Field
+            label="Storage access key"
+            hint="Of an R2 token."
+            value={keys.accessKeyId}
+            onChange={set('accessKeyId')}
+            {...secret}
+          />
+          <Field
+            label="Storage secret"
+            hint={`R2 token with Object Read and Write on the ${keys.bucket} bucket.`}
+            value={keys.secretAccessKey}
+            onChange={set('secretAccessKey')}
+            {...secret}
+          />
+        </div>
+      </NewSignIn>
+      {save.isError &&
+        (asksSignIn(save.error) ? (
+          <SignInAgain onDone={() => save.mutate(save.variables)} />
+        ) : (
+          <Alert>{said(save.error)}</Alert>
+        ))}
       <Actions onBack={onBack}>
         <Button type="submit" disabled={save.isPending}>
           Continue
@@ -281,7 +296,7 @@ function TestStep({
     refetchInterval: 3000,
     gcTime: 0,
   });
-  const { since, sent, arrived, elsewhere, problem } = test.data ?? {};
+  const { since, sent, arrived, elsewhere, problem, onlyVerified } = test.data ?? {};
   const seconds =
     sent && arrived
       ? Math.max(1, Math.round((Date.parse(arrived) - Date.parse(sent)) / 1000))
@@ -318,6 +333,14 @@ function TestStep({
           },
         ]}
       />
+      {onlyVerified && (
+        <p className="rounded-lg bg-warn-soft p-3 text-small">
+          Cloudflare’s free plan sends only to addresses you have verified. Add {address} under{' '}
+          <Outside href={ROUTING_PAGE}>Email Routing, Destination addresses</Outside>. Cloudflare
+          mails it a link: <Outside href="/inbox">open your mail</Outside>, follow the link, then
+          send the test again.
+        </p>
+      )}
       {start.isError && <Alert>{said(start.error)}</Alert>}
       {passed && <DeleteToken />}
       <Actions onBack={onBack}>
@@ -407,7 +430,7 @@ function Steps({ me, state }: { me: Me; state: MailState }) {
       ?.toLowerCase()
       .replace(/[^a-z\d._-]/g, '') || 'me';
   return (
-    <SetupFrame step={step} note={NOTE}>
+    <SetupFrame step={step} note={NOTE} {...(state.by && { onLeave: () => navigate('/') })}>
       {step === 2 && (
         <DomainStep
           place={place}
@@ -472,6 +495,8 @@ export function MailSetup({ me }: { me: Me }) {
     queryKey: ['mail-setup'],
     queryFn: fetchMailState,
     staleTime: Infinity,
+    // Asked anew each time setup is opened.
+    gcTime: 0,
   });
   if (state.data) return <Steps me={me} state={state.data} />;
   return (

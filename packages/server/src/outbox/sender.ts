@@ -27,6 +27,8 @@ export type SenderDeps = {
 };
 
 const DAY_MS = 24 * 60 * 60_000;
+/** The bucket drops the note of a send after 90 days: past that, nothing says whether it went. */
+const NOTE_KEPT_MS = 89 * DAY_MS;
 const FIRST_RETRY_MS = 30_000;
 const LONGEST_RETRY_MS = 60 * 60_000;
 const IDLE_MS = 1_000;
@@ -35,6 +37,7 @@ const BROKEN_MS = 5_000;
 const UNREACHABLE = 'the mail bucket cannot be reached';
 const STOPPED = 'the server stopped while sending; the mail may have gone';
 const NOTED = 'an earlier try of this mail is noted in the mail bucket; it may have gone then';
+const TOO_OLD = 'it waited so long that nothing can tell any more whether it went';
 
 type Taken = Send & { recipients: string[] };
 
@@ -201,6 +204,9 @@ async function attempt(deps: SenderDeps, send: Taken, signal?: AbortSignal): Pro
     marker = await markers.read(send.id);
     if (marker === 'cancelled') return finish({ kind: 'withdrawn' });
     if (marker) return finish({ kind: 'unknown', reason: NOTED });
+    if (clock().getTime() - send.send_after.getTime() >= NOTE_KEPT_MS) {
+      return finish({ kind: 'unknown', reason: TOO_OLD });
+    }
     // A day of tries is up. A database put back from a backup may still hold as waiting what
     // was given up since, and he may have sent something else in its place.
     if (send.first_tried_at && clock().getTime() - send.first_tried_at.getTime() >= DAY_MS) {

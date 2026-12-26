@@ -10,6 +10,7 @@ import { startBucket } from './bucket.ts';
 import {
   BUCKET_PORT,
   ENV_FILE,
+  GUIDED_ENV_FILE,
   GUIDED_ORIGIN,
   GUIDED_PORT,
   GUIDED_STAND_IN,
@@ -41,6 +42,7 @@ if (process.env.GUIDED) {
     account.routingOn('post.example');
     return Promise.resolve(Response.json({}));
   });
+  writeFileSync(GUIDED_ENV_FILE, JSON.stringify(command), { mode: 0o600 });
   Object.assign(process.env, command, shared, {
     APP_URL: GUIDED_ORIGIN,
     MAIL_ENDPOINT: GUIDED_STAND_IN,

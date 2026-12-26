@@ -12,6 +12,7 @@ export const said = (error: unknown) =>
     : explain(error);
 
 export const TOKENS_PAGE = 'https://dash.cloudflare.com/profile/api-tokens';
+export const ROUTING_PAGE = 'https://dash.cloudflare.com/?to=/:account/email-service/routing';
 
 export function Head({ title, children }: { title: string; children: ReactNode }) {
   return (

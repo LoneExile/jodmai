@@ -33,7 +33,10 @@ export function startBucket(
   const sent: Handed[] = [];
   let outcome = 'accept';
 
-  /** `bounce`: every address refuses it. `lose`: the answer never says what happened. */
+  /**
+   * `bounce`: every address refuses it. `lose`: the answer never says what happened.
+   * `unverified`: the plan sends only to verified addresses.
+   */
   function send(response: ServerResponse, mail: Handed) {
     sent.push(mail);
     const reply = (status: number, body: unknown) => {
@@ -41,6 +44,7 @@ export function startBucket(
       response.end(JSON.stringify(body));
     };
     if (outcome === 'lose') return reply(500, { success: false, errors: [] });
+    if (outcome === 'unverified') return reply(403, { success: false, errors: [{ code: 10208 }] });
     const none: string[] = [];
     const [bounced, queued] =
       outcome === 'bounce' ? [mail.recipients, none] : [none, mail.recipients];

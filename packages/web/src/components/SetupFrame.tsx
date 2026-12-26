@@ -18,12 +18,15 @@ export function SetupFrame({
   steps = STEPS,
   step,
   note,
+  onLeave,
   children,
 }: {
   steps?: string[];
   /** Counted from 0. */
   step: number;
   note: string;
+  /** Offered where mail is set up already, so that a look at it can be left again. */
+  onLeave?: () => void;
   children: ReactNode;
 }) {
   return (
@@ -33,6 +36,15 @@ export function SetupFrame({
         <div>
           <h2 className="text-heading font-bold">Set up your mail</h2>
           <p className="text-small text-text-muted">{note}</p>
+          {onLeave && (
+            <button
+              type="button"
+              onClick={onLeave}
+              className="mt-2 text-small font-semibold text-accent underline"
+            >
+              Back to your mail
+            </button>
+          )}
         </div>
         <ol className="hidden flex-col gap-6 md:flex">
           {steps.map((name, index) => (

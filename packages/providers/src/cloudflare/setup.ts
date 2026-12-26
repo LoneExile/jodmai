@@ -11,6 +11,7 @@
  */
 import { createHash } from 'node:crypto';
 import { type Api, CloudflareError } from './api.ts';
+import { cleanUp } from './cleanup.ts';
 
 export const NAMES = {
   bucket: 'jodmai-mail',
@@ -318,10 +319,19 @@ function standing(records: DnsRecord[], rules: Rule[], scripts: Script[], bucket
     const to = rule.matchers?.find((one) => one.field === 'to')?.value ?? 'catch-all';
     lines.push(`Routing rule for ${to}: ${said(rule.actions)}`);
   }
-  if (scripts.length > 0) lines.push(`Workers: ${scripts.map((one) => one.id).join(', ')}`);
-  if (buckets.length > 0) lines.push(`R2 buckets: ${buckets.join(', ')}`);
+  lines.push(
+    ...named(
+      'Workers',
+      scripts.map((one) => one.id),
+    ),
+    ...named('R2 buckets', buckets),
+  );
   return lines;
 }
+
+/** One line naming all there is of a kind, or none. */
+const named = (kind: string, names: string[]) =>
+  names.length > 0 ? [`${kind}: ${names.join(', ')}`] : [];
 
 /** What is there, and what each step would do about it. Reads only. */
 async function survey(api: Api, options: SetupOptions) {
@@ -364,12 +374,15 @@ async function survey(api: Api, options: SetupOptions) {
 
   if (part === 'receiving') {
     const bucket = await api.find<{ creation_date?: string }>(`${a}/r2/buckets/${NAMES.bucket}`);
-    const listed = await api.read<{ buckets: { name: string }[] }>(`${a}/r2/buckets`);
+    const buckets = await api.walk<{ buckets: { name: string }[] }, { name: string }>(
+      `${a}/r2/buckets`,
+      (result) => result.buckets,
+    );
     plan.untouched = standing(
       records,
       rules,
       scripts.filter((one) => !(ourScript && one.id === NAMES.worker)),
-      listed.buckets.map((one) => one.name).filter((name) => name !== NAMES.bucket),
+      buckets.map((one) => one.name).filter((name) => name !== NAMES.bucket),
     );
 
     const apex = domain === zone.name;
@@ -464,8 +477,14 @@ async function survey(api: Api, options: SetupOptions) {
         'Set up by hand, and give the app a key for it.',
         'Or remove or rename it yourself, then run setup again.',
       );
-    } else
-      step('bucket', `R2 bucket ${NAMES.bucket}, for arriving mail`, bucket ? 'keep' : 'create');
+    } else {
+      const lacking = bucket && (await cleanUp(api, a, NAMES.bucket)).lacking;
+      step(
+        'bucket',
+        `R2 bucket ${NAMES.bucket}, for arriving mail; a mail that has been read leaves it after 30 days, a note of one sent after 90`,
+        !bucket ? 'create' : lacking ? 'update' : 'keep',
+      );
+    }
 
     if (script && !ourScript) {
       stop(
@@ -502,7 +521,24 @@ async function survey(api: Api, options: SetupOptions) {
   const sending = subdomains.find((one) => one.name.toLowerCase() === domain);
   const queues = await api.list<Queue>(`${a}/queues`);
   const queue = queues.find((one) => one.queue_name === NAMES.queue);
-  plan.untouched = standing(records, rules, [], []);
+  const name = `${NAMES.queue}-${domain.replaceAll('.', '-')}`;
+  const subscriptions = await api.list<Subscription>(`${a}/event_subscriptions/subscriptions`);
+  const ourQueues: string[] = [NAMES.queue, NAMES.deadQueue];
+  plan.untouched = [
+    ...standing(records, rules, [], []),
+    ...named(
+      'Email Sending domains',
+      subdomains.map((one) => one.name).filter((other) => other.toLowerCase() !== domain),
+    ),
+    ...named(
+      'Queues',
+      queues.map((one) => one.queue_name).filter((other) => !ourQueues.includes(other)),
+    ),
+    ...named(
+      'Event subscriptions',
+      subscriptions.map((one) => one.name).filter((other) => other !== name),
+    ),
+  ];
   if (!script) {
     stop('receiving-first', 'Set up receiving first: delivery reports come in through its Worker.');
   }
@@ -580,8 +616,6 @@ async function survey(api: Api, options: SetupOptions) {
       consumers.length ? 'keep' : 'create',
     );
   }
-  const name = `${NAMES.queue}-${domain.replaceAll('.', '-')}`;
-  const subscriptions = await api.list<Subscription>(`${a}/event_subscriptions/subscriptions`);
   const subscription = subscriptions.find((one) => one.name === name);
   if (subscription && !isOurs(made, 'events', account, subscription.id)) {
     stop(
@@ -629,12 +663,15 @@ export async function applySetup(api: Api, options: SetupOptions): Promise<Setup
       id,
       ...(print !== undefined && { print }),
     });
-  const run: Record<StepId, () => Promise<void>> = {
-    bucket: async () => {
-      const made = await api.send<{ creation_date: string }>('POST', `${a}/r2/buckets`, {
-        name: NAMES.bucket,
-      });
-      await note('bucket', made.creation_date);
+  const run: Record<StepId, (action: Step['action']) => Promise<void>> = {
+    bucket: async (action) => {
+      if (action === 'create') {
+        const made = await api.send<{ creation_date: string }>('POST', `${a}/r2/buckets`, {
+          name: NAMES.bucket,
+        });
+        await note('bucket', made.creation_date);
+      }
+      await (await cleanUp(api, a, NAMES.bucket)).add();
     },
     worker: () => upload(api, a, options, (tag, print) => note('worker', tag, print)),
     route: async () => {
@@ -684,7 +721,7 @@ export async function applySetup(api: Api, options: SetupOptions): Promise<Setup
   for (const step of plan.steps) {
     if (step.action === 'keep') continue;
     try {
-      await run[step.id]();
+      await run[step.id](step.action);
     } catch (error) {
       if (!(error instanceof CloudflareError)) throw error;
       const todo = [401, 403].includes(error.status)

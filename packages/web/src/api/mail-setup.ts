@@ -41,6 +41,7 @@ export type TestMail = {
   arrived: string | null;
   elsewhere: string | null;
   problem: string | null;
+  onlyVerified: boolean;
 };
 export type Place = { domain: string; address: string };
 export type Keys = {
@@ -54,6 +55,7 @@ export type Keys = {
 export type Ask = Place & { part: Part; token: string; confirmed: string[] };
 
 export const fetchMailState = () => get<MailState>('/mail-setup/state');
+export const fetchSignIn = () => get<{ left: number }>('/mail-setup/sign-in');
 export const fetchDomain = (domain: string) =>
   get<Domain>(`/mail-setup/domain?domain=${encodeURIComponent(domain)}`);
 export const planMail = (ask: Ask) => post<Plan>('/mail-setup/plan', ask);

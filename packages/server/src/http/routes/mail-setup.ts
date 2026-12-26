@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { addressKey, parseAddress } from '@jodmai/core/address';
 import { CloudflareError, cloudflareApi } from '@jodmai/providers/cloudflare/api';
-import { diagnose } from '@jodmai/providers/cloudflare/diagnose';
+import { diagnose, usable } from '@jodmai/providers/cloudflare/diagnose';
 import {
   applySetup,
   beyondSending,
@@ -160,6 +160,12 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
     });
   });
 
+  /** Seconds the sign-in still has for changing where mail goes: asked before a secret is. */
+  routes.get('/mail-setup/sign-in', (c) => {
+    const left = FRESH - (clock().getTime() - c.var.session.createdAt.getTime());
+    return c.json({ left: Math.max(0, Math.floor(left / 1000)) });
+  });
+
   /** What the domain receives mail at today, looked up before any token is asked for. */
   routes.get('/mail-setup/domain', async (c) => {
     const domain = text(c.req.query('domain')).toLowerCase();
@@ -282,6 +288,11 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
       const error = `That storage key reaches more than the bucket ${bucket}. Make an R2 token with Object Read and Write on that bucket alone.`;
       return c.json({ error }, 400);
     }
+    if (!(await usable(tools.store(connection)))) {
+      const what = `Make an R2 token with Object Read and Write on the bucket ${bucket} alone.`;
+      const error = `The storage key reads the bucket, but could not write an object there and delete it again. ${what}`;
+      return c.json({ error }, 400);
+    }
     if (sendToken) {
       return asked(c, async () => {
         if (!(await knownToken(api(sendToken), accountId))) {
@@ -364,7 +375,14 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
     const ownerId = c.var.user.id;
     const setup = await readSetup(db);
     const { test_subject: subject, test_at: since, address } = setup ?? {};
-    const nothing = { sent: null, arrived: null, elsewhere: null, problem: null };
+    const nothing = {
+      sent: null,
+      arrived: null,
+      elsewhere: null,
+      problem: null,
+      /** Cloudflare's free plan refused a recipient the owner has not verified with it. */
+      onlyVerified: false,
+    };
     if (!since || !address) return c.json({ since: null, ...nothing });
     /** What came through the door: a delivery that names whom it was for. */
     const door = () =>
@@ -384,7 +402,7 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
     const sent = await db
       .selectFrom('outbox')
       .innerJoin('messages', 'messages.id', 'outbox.message_id')
-      .select(['outbox.state', 'outbox.sent_at', 'outbox.reason'])
+      .select(['outbox.state', 'outbox.sent_at', 'outbox.reason', 'outbox.code'])
       .where('outbox.owner_id', '=', ownerId)
       .where('messages.subject', '=', subject)
       .executeTakeFirst();
@@ -394,6 +412,7 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
       sent: sent?.sent_at ?? null,
       arrived: arrived?.received_at ?? null,
       problem: sent?.state === 'failed' || sent?.state === 'unknown' ? sent.reason : null,
+      onlyVerified: sent?.state === 'failed' && sent.code === '10208',
     });
   });
 

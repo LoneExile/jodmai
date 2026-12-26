@@ -18,21 +18,22 @@ import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Actions, Head, Outside, said } from './Parts.tsx';
+import { asksSignIn, NewSignIn, SignInAgain } from './SignIn.tsx';
 
 function Rights({ domain }: { domain: string }) {
   return (
     <div className="flex flex-col gap-1 text-small">
       <p className="font-semibold">Give the token these, and nothing more:</p>
       <ul className="list-disc pl-5">
-        <li>
-          On the zone of {domain} alone: Zone: Read, DNS: Read, Email Routing Rules: Edit; and to
-          send, Email Sending: Edit.
-        </li>
+        <li>On the zone of {domain} alone: Zone: Read, DNS: Read, Email Routing Rules: Edit.</li>
         <li>
           On your account alone: Workers R2 Storage: Edit, Workers Scripts: Edit; and to send,
-          Queues: Edit.
+          Queues: Edit, Email Sending: Edit.
         </li>
       </ul>
+      <p className="text-text-muted">
+        Email Sending is a right on the whole account: Cloudflare cannot limit it to one domain.
+      </p>
       <p className="text-text-muted">
         Cloudflare has no list of a token’s own rights, so setup only tries to read things the token
         must not reach, and cannot check every right.
@@ -188,13 +189,15 @@ function PartStep({
     queryKey: ['mail-plan', part, place.domain, place.address],
     queryFn: () => planMail({ ...ask, confirmed: [] }),
     enabled: asked && token !== '',
-    // Routing switched on by hand is seen without a click.
-    refetchInterval: (query) => (query.state.data?.byHand ? 15_000 : false),
+    // Routing switched on by hand is seen without a click, for as long as the sign-in lasts.
+    refetchInterval: (query) =>
+      query.state.data?.byHand && !asksSignIn(query.state.error) ? 15_000 : false,
     gcTime: 0,
   });
   const make = useMutation({
     mutationFn: applyMail,
     onSettled: () => plan.refetch(),
+    gcTime: 0,
   });
   const done =
     plan.data &&
@@ -234,10 +237,21 @@ function PartStep({
           Making it at Cloudflare…
         </p>
       )}
-      {plan.isError && <Alert>{said(plan.error)}</Alert>}
-      {make.isError && (
-        <Alert>{`${said(make.error)} What is listed as made already is in place.`}</Alert>
-      )}
+      {/* One question is enough: where making asks it, its answer goes on to make. */}
+      {plan.isError &&
+        !(asksSignIn(plan.error) && asksSignIn(make.error)) &&
+        (asksSignIn(plan.error) ? (
+          <SignInAgain onDone={() => void plan.refetch()} />
+        ) : (
+          <Alert>{said(plan.error)}</Alert>
+        ))}
+      {make.isError &&
+        (asksSignIn(make.error) ? (
+          // He has said yes to the list once: it goes on from there.
+          <SignInAgain onDone={() => make.mutate(make.variables)} />
+        ) : (
+          <Alert>{`${said(make.error)} What is listed as made already is in place.`}</Alert>
+        ))}
       <div className="flex flex-wrap items-center gap-4">
         {done && <Button onClick={() => onDone(plan.data?.accountId ?? '')}>Continue</Button>}
         {children}
@@ -247,8 +261,8 @@ function PartStep({
 }
 
 function UndoStep({ token, onClose }: { token: string; onClose(): void }) {
-  const look = useMutation({ mutationFn: planUndo });
-  const remove = useMutation({ mutationFn: applyUndo });
+  const look = useMutation({ mutationFn: planUndo, gcTime: 0 });
+  const remove = useMutation({ mutationFn: applyUndo, gcTime: 0 });
   const shown: Undo | undefined = remove.data ?? look.data;
   return (
     <section aria-label="Undo setup" className="flex flex-col gap-3 border-t border-line pt-4">
@@ -288,8 +302,18 @@ function UndoStep({ token, onClose }: { token: string; onClose(): void }) {
           </p>
         </>
       )}
-      {look.isError && <Alert>{said(look.error)}</Alert>}
-      {remove.isError && <Alert>{said(remove.error)}</Alert>}
+      {look.isError &&
+        (asksSignIn(look.error) ? (
+          <SignInAgain onDone={() => look.mutate(token)} />
+        ) : (
+          <Alert>{said(look.error)}</Alert>
+        ))}
+      {remove.isError &&
+        (asksSignIn(remove.error) ? (
+          <SignInAgain onDone={() => remove.mutate(token)} />
+        ) : (
+          <Alert>{said(remove.error)}</Alert>
+        ))}
       <div className="flex gap-4">
         {shown && !remove.data && shown.removals.some((one) => one.remove) && (
           <Button onClick={() => remove.mutate(token)} disabled={remove.isPending}>
@@ -337,19 +361,21 @@ export function CloudflareStep({
           Setup has made part of this already. Paste the token to see what and go on, or undo it.
         </p>
       )}
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <Field
-          label="API token"
-          hint="Create it in Cloudflare, My Profile, API Tokens. Delete it there when you are done."
-          type="password"
-          value={token}
-          onChange={(event) => onToken(event.target.value.trim())}
-          autoComplete="off"
-          spellCheck={false}
-          required
-        />
-      </form>
       <Rights domain={place.domain} />
+      <NewSignIn pasted={token !== ''}>
+        <form onSubmit={submit} className="flex flex-col gap-4">
+          <Field
+            label="API token"
+            hint="Create it in Cloudflare, My Profile, API Tokens. Delete it there when you are done."
+            type="password"
+            value={token}
+            onChange={(event) => onToken(event.target.value.trim())}
+            autoComplete="off"
+            spellCheck={false}
+            required
+          />
+        </form>
+      </NewSignIn>
       {receiving === null ? (
         <>
           <h2 className="text-heading font-bold">Receiving</h2>

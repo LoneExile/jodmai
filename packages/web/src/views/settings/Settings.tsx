@@ -1,14 +1,16 @@
+import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
   AtSign,
   Bell,
   EyeOff,
+  Globe,
   MonitorSmartphone,
   PanelLeft,
   Signature as Pen,
   ShieldBan,
 } from 'lucide-react';
-import type { Me } from '../../api/auth.ts';
+import { fetchSetupState, type Me } from '../../api/auth.ts';
 import { NeedsServer } from '../../components/NeedsServer.tsx';
 import { useLayout } from '../../layout.tsx';
 import { navigate } from '../../navigate.ts';
@@ -39,6 +41,8 @@ const PAGES = [
 
 export function Settings({ me, path }: { me: Me; path: string }) {
   const { mail } = useLayout();
+  // Where the app sets mail up itself, this is the way back to it: to check it, or undo it.
+  const setup = useQuery({ queryKey: ['setup'], queryFn: fetchSetupState });
   const shown = PAGES.find((page) => page.path === path) ?? (PAGES[0] as (typeof PAGES)[number]);
   return (
     <div className="flex h-full flex-col md:flex-row">
@@ -68,6 +72,16 @@ export function Settings({ me, path }: { me: Me; path: string }) {
               {page.name}
             </button>
           ))}
+          {setup.data?.guided && (
+            <button
+              type="button"
+              onClick={() => navigate('/setup')}
+              className="flex items-center gap-3 rounded-md px-3 py-2 hover:bg-bg-hover pointer-coarse:min-h-11"
+            >
+              <Globe className="size-5" aria-hidden="true" />
+              Mail setup
+            </button>
+          )}
         </div>
         <div className="md:mt-auto">
           <Account me={me} inSettings />

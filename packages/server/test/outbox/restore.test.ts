@@ -29,7 +29,7 @@ async function queue(browser: Browser, subject: string): Promise<void> {
   expect(sent.status).toBe(200);
 }
 
-it('after a restore, what went before or after the backup is not sent again', async () => {
+async function outbox() {
   const fake = createFakeProvider();
   const markers = sendMarkers(memoryObjectStore());
   server = await harness({}, { send: { markers, limits: { bytes: 200_000, recipients: 50 } } });
@@ -48,6 +48,11 @@ it('after a restore, what went before or after the backup is not sent again', as
   const wait = (seconds: number) => {
     server.clock.now = new Date(server.clock.now.getTime() + seconds * 1000);
   };
+  return { fake, browser, sender, wait };
+}
+
+it('after a restore, what went before or after the backup is not sent again', async () => {
+  const { fake, browser, sender, wait } = await outbox();
   const subjects = () =>
     fake.sent.map((one) => /^Subject: (.*)$/m.exec(new TextDecoder().decode(one.mime))?.[1]);
 
@@ -91,4 +96,15 @@ it('after a restore, what went before or after the backup is not sent again', as
     { subject: 'Gone since', state: 'unknown' },
     { subject: 'Still waiting', state: 'sent' },
   ]);
+});
+
+it('a mail that has waited past the life of its note is not sent', async () => {
+  const { fake, browser, sender, wait } = await outbox();
+  await queue(browser, 'Long ago');
+  // As a database put back from a very old backup would find it: the note, if any, is gone.
+  wait(90 * 24 * 3600);
+  while (await sendNext(sender(server.db)));
+  expect(fake.sent).toEqual([]);
+  const { state } = await server.db.selectFrom('outbox').select('state').executeTakeFirstOrThrow();
+  expect(state).toBe('unknown');
 });

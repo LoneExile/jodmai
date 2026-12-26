@@ -96,18 +96,23 @@ made for accounts where real mail already runs:
 2. Paste a one-time API token. It is used for this and not stored; delete it at Cloudflare after.
    It needs, on that zone alone, **Zone: Read**, **DNS: Read** and **Email Routing Rules: Edit**,
    and on your account alone **Workers R2 Storage: Edit** and **Workers Scripts: Edit**; to send,
-   also **Email Sending: Edit** and **Queues: Edit**. A token that reaches further is turned down,
-   as far as setup can tell: it can only try to read what the token must not.
+   also on the account **Queues: Edit** and **Email Sending: Edit**, which Cloudflare cannot limit
+   to one domain. A token that reaches further is turned down, as far as setup can tell: it can only
+   try to read what the token must not.
 3. **Receiving**: an R2 bucket, the Worker and a routing rule for your address. That is a finished
-   setup.
+   setup. The bucket drops the copy of a mail 30 days after it was read, and the note of one sent
+   after 90.
 4. **Sending**, if you want it: Email Sending for the domain, two queues and a subscription to
    delivery reports. Where the domain has no DMARC record, Cloudflare adds one that tells others to
    refuse unsigned mail from it; setup shows what else its records say sends as the domain, and
    waits for your tick.
 5. Paste the keys the app keeps: an R2 token with Object Read and Write on that bucket alone, and to
-   send, an API token with Email Sending: Edit alone. Wider keys are turned down. They are stored
-   encrypted with `APP_KEY`: keep `APP_KEY` with your backups.
-6. The app checks DNS and the bucket, and tests mail out and back in.
+   send, an API token with Email Sending: Edit alone (it can send as any domain of your account).
+   Wider keys are turned down, and so is a storage key that cannot write. They are stored encrypted
+   with `APP_KEY`: keep `APP_KEY` with your backups.
+6. The app checks DNS and the bucket, and tests mail out and back in. On the Workers Free plan
+   Cloudflare sends only to verified addresses, so add your new address under Email Routing,
+   Destination addresses; the mail with the link to confirm it arrives in the app.
 
 **Undo setup** removes what setup made, known by the ids Cloudflare gave, and nothing else; it says
 first what stays. A bucket holding mail stays, and so do the records of Email Routing, which only you

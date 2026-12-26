@@ -1,12 +1,26 @@
 /** Mail set up from the app, from an empty server to the first mail both ways. */
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { expect, type Page, test } from '@playwright/test';
 import { virtualAuthenticator } from './passkey.ts';
-import { GUIDED_STAND_IN, SETUP_CODE } from './settings.ts';
+import { GUIDED_ENV_FILE, GUIDED_STAND_IN, SETUP_CODE } from './settings.ts';
 
 const TOKEN = 'one-time-token';
 
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+
+/** Time passes: the sign-in is now older than a change of where mail goes allows. */
+async function ageSignIn() {
+  const require = createRequire(new URL('../../packages/server/package.json', import.meta.url));
+  const { DATABASE_URL } = JSON.parse(readFileSync(GUIDED_ENV_FILE, 'utf8')) as {
+    DATABASE_URL: string;
+  };
+  const db = new (require('pg').Client)({ connectionString: DATABASE_URL });
+  await db.connect();
+  await db.query("update sessions set created_at = created_at - interval '11 minutes'");
+  await db.end();
+}
 
 /** The Worker's part: a mail left in the bucket. */
 async function arrives(from: string, raw: string) {
@@ -38,13 +52,22 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   await expect(page.getByRole('heading', { name: 'Which domain is your mail on?' })).toBeVisible();
   // The question about keeping mail on this device comes first on a new one.
   await press(page, 'Do not keep it');
+  await ageSignIn();
   await page.getByLabel('Domain', { exact: true }).fill('post.example');
   await press(page, 'Continue');
 
   await expect(page.getByRole('heading', { name: 'Connect Cloudflare' })).toBeVisible();
   await expect(page.getByText('cannot check every right')).toBeVisible();
+  // An old sign-in is renewed before there is anywhere to paste the token.
+  await expect(page.getByRole('button', { name: 'Use your passkey' })).toBeVisible();
+  await expect(page.getByLabel('API token')).toHaveCount(0);
+  await press(page, 'Use your passkey');
   await page.getByLabel('API token').fill(TOKEN);
+  // And one that runs out afterwards is renewed where he is: what he pasted is still there.
+  await ageSignIn();
   await press(page, 'Show what it will do');
+  await press(page, 'Use your passkey');
+  await expect(page.getByLabel('API token')).toHaveValue(TOKEN);
   // Routing is the owner's to switch on; until then nothing can be made.
   const byHand = page.getByRole('region', { name: 'To do by hand' });
   await expect(byHand).toContainText('Switch Email Routing on for post.example');
@@ -57,6 +80,11 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   );
   await press(page, 'Make these');
   await expect(page.getByRole('region', { name: 'Made already' })).toContainText('Routing rule');
+
+  const held = await page.evaluate(() =>
+    JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
+  );
+  expect(held).not.toContain(TOKEN);
 
   await press(page, 'Undo setup');
   await press(page, 'Show what undo removes');
@@ -89,8 +117,18 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   await expect(page.getByRole('heading', { name: 'Checking your domain' })).toBeVisible();
   await press(page, 'Continue');
 
+  // On the free plan Cloudflare refuses an address nobody has verified: the step says what to do.
+  const answers = (outcome: string) =>
+    fetch(`${GUIDED_STAND_IN}/outcome`, { method: 'PUT', body: outcome });
+  await answers('unverified');
   await press(page, 'Send a test mail');
+  const how = page.getByText('sends only to addresses you have verified');
+  await expect(how).toBeVisible({ timeout: 45_000 });
+  await expect(how.getByRole('link', { name: 'open your mail' })).toHaveAttribute('href', '/inbox');
+  await answers('accept');
+  await press(page, 'Send test again');
   await expect(page.getByText(/A test mail left at/)).toBeVisible({ timeout: 45_000 });
+  await expect(how).toHaveCount(0);
   const sent = (await (await fetch(`${GUIDED_STAND_IN}/sent`)).json()) as {
     mime_message: string;
   }[];
@@ -108,5 +146,14 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
 
   await expect(page.getByRole('radio', { name: 'Desk' })).toBeChecked();
   await press(page, 'Open your mail');
+  await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
+
+  // Setup can be found again, to look at it or undo it, and left again.
+  await page.goto('/settings');
+  await press(page, 'Mail setup');
+  await expect(page.getByRole('heading', { name: 'Checking your domain' })).toBeVisible();
+  await press(page, 'Back');
+  await expect(page.getByRole('button', { name: 'Undo setup' })).toBeVisible();
+  await press(page, 'Back to your mail');
   await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
 });

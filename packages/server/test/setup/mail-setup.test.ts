@@ -38,6 +38,9 @@ async function start(env: Record<string, string> = {}, more: Partial<Deps> = {})
         if (mail.secretAccessKey === 'wrong') {
           return { ...bucket, list: async () => Promise.reject(new Error('AccessDenied')) };
         }
+        if (mail.secretAccessKey === 'read-only') {
+          return { ...bucket, put: async () => Promise.reject(new Error('AccessDenied')) };
+        }
         return bucket;
       },
       tooWide: async (mail) => mail.secretAccessKey === 'every-bucket',
@@ -109,6 +112,26 @@ describe('guided setup over the API', () => {
     expect((await post('apply', { ...other, token: TOKEN })).ok).toBe(false);
     const state = await jsonOf<object>(await browser.request('/api/mail-setup/state'));
     expect(state).toMatchObject({ domain: 'example.org' });
+  });
+
+  it('keeps no storage key that can only read, and leaves nothing of its own behind', async () => {
+    const keys = { ...where, ...KEYS, accountId: 'account-1' };
+    const refused = await put({ ...keys, secretAccessKey: 'read-only' });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain('could not write');
+    expect(await mailConnection(h.db, h.config)).toBeUndefined();
+    expect((await put(keys)).status).toBe(204);
+    expect(await bucket.list('', 10)).toEqual([]);
+  });
+
+  it('says how long the sign-in still serves, so it can be asked for before a secret', async () => {
+    const left = async () =>
+      (await jsonOf<{ left: number }>(await browser.request('/api/mail-setup/sign-in'))).left;
+    expect(await left()).toBe(600);
+    minutes(4);
+    expect(await left()).toBe(360);
+    minutes(10);
+    expect(await left()).toBe(0);
   });
 
   it('keeps no sending token that Cloudflare does not know', async () => {
@@ -266,6 +289,12 @@ describe('guided setup over the API', () => {
       });
       await indexDelivery(h.deps, deliveryId);
     };
+    expect(await test()).toMatchObject({ onlyVerified: false });
+    await h.db
+      .updateTable('outbox')
+      .set({ state: 'failed', code: '10208', reason: 'this plan sends only to verified addresses' })
+      .execute();
+    expect(await test()).toMatchObject({ onlyVerified: true });
     await arrive('me@example.org', subject as string);
     expect(await test()).toMatchObject({ arrived: expect.any(String), elsewhere: null });
     await arrive('friend@other.example', 'Hello');

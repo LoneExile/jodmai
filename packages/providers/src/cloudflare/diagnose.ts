@@ -16,7 +16,24 @@ const OUR_MX = /\.mx\.cloudflare\.net\.?$/i;
 const INCLUDE = 'include:_spf.mx.cloudflare.net';
 /** What DNS says of a name that is not there, as against one it did not answer for. */
 const ABSENT = ['ENOTFOUND', 'ENODATA'];
-const PROBE = 'state/probe';
+
+/**
+ * Writes one object of our own, reads it and deletes it. False where the key may not do all
+ * three, as one that can only read.
+ */
+export async function usable(store: ObjectStore): Promise<boolean> {
+  const key = `state/probe-${crypto.randomUUID()}`;
+  try {
+    await store.put(key, new TextEncoder().encode('probe'));
+    try {
+      return (await store.get(key)) !== null;
+    } finally {
+      await store.delete(key);
+    }
+  } catch {
+    return false;
+  }
+}
 
 export async function diagnose({
   domain,
@@ -71,17 +88,6 @@ export async function diagnose({
     return false;
   }
 
-  async function bucket() {
-    try {
-      await store.put(PROBE, new TextEncoder().encode('probe'));
-      const back = await store.get(PROBE);
-      await store.delete(PROBE);
-      return back !== null;
-    } catch {
-      return false;
-    }
-  }
-
   const checks = [
     await looked(
       'mx',
@@ -114,7 +120,7 @@ export async function diagnose({
     ),
     check(
       'bucket',
-      await bucket(),
+      await usable(store),
       'Can read and write',
       'The app cannot read and write the bucket. Check the storage key: an R2 token with ' +
         'Object Read and Write on the bucket.',

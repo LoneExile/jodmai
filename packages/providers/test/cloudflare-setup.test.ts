@@ -52,7 +52,59 @@ function start({ routed = true } = {}) {
 
 const ids = (list: { id: string }[]) => list.map((one) => one.id);
 
+describe('what stays untouched', () => {
+  it('names every bucket, however many pieces Cloudflare gives them in', async () => {
+    const { account, plan } = start();
+    account.bucketPage = 2;
+    const theirs = ['one', 'two', 'three', 'four', 'five'];
+    account.buckets.push(...theirs.map((name) => ({ name, creation_date: name })));
+    expect((await plan()).untouched).toContain(`R2 buckets: ${theirs.join(', ')}`);
+  });
+
+  it('names the queues and sending domains that are there when it comes to sending', async () => {
+    const { account, plan, apply } = start();
+    await apply();
+    account.queues.push({ queue_id: 'q', queue_name: 'orders', consumers: [] });
+    account.sending.push({ tag: 't', name: 'shop.example.org', enabled: true });
+    account.subscriptions.push({ id: 's', name: 'audit', source: { domain: 'example.org' } });
+    expect((await plan('sending')).untouched).toEqual(
+      expect.arrayContaining([
+        'Email Sending domains: shop.example.org',
+        'Queues: orders',
+        'Event subscriptions: audit',
+      ]),
+    );
+  });
+});
+
 describe('receiving', () => {
+  it('has the bucket drop what was read and what was sent long ago, and keeps its other rules', async () => {
+    const { account, plan, apply } = start();
+    await apply();
+    const rules = () => account.buckets[0]?.rules ?? [];
+    expect(rules().map((one) => one.id)).toEqual([
+      'Default Multipart Abort Rule',
+      'jodmai-done',
+      'jodmai-outbox',
+    ]);
+    expect(rules().slice(1)).toMatchObject([
+      {
+        conditions: { prefix: 'done/' },
+        deleteObjectsTransition: { condition: { maxAge: 2_592_000 } },
+      },
+      {
+        conditions: { prefix: 'outbox/' },
+        deleteObjectsTransition: { condition: { maxAge: 7_776_000 } },
+      },
+    ]);
+    // One of them taken away: setup says so, and puts that one back.
+    account.buckets[0]?.rules?.pop();
+    expect((await plan()).steps[0]).toMatchObject({ id: 'bucket', action: 'update' });
+    await apply();
+    expect(rules()).toHaveLength(3);
+    expect((await plan()).steps[0]).toMatchObject({ id: 'bucket', action: 'keep' });
+  });
+
   it('waits for the owner to switch routing on, and writes nothing until then', async () => {
     const { account, plan, apply } = start({ routed: false });
     const first = await plan();
