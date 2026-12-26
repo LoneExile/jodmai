@@ -20,7 +20,14 @@ export type ParticipantRole = 'from' | 'to' | 'cc' | 'bcc' | 'reply-to';
 export type Derived = 'done' | 'waiting' | 'attention';
 
 export interface DB {
-  users: { id: Generated<string>; name: string; role: Role; created_at: Created };
+  users: {
+    id: Generated<string>;
+    name: string;
+    role: Role;
+    created_at: Created;
+    /** A single sign-on counts only if the provider asked who he is after this. */
+    sso_after: Generated<Date | null>;
+  };
   settings: { owner_id: string; data: JSONColumnType<Record<string, unknown>> };
   chats: {
     id: Generated<string>;

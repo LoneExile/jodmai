@@ -20,6 +20,10 @@ const SENT_BACK: Record<string, [title: string, says: string]> = {
     'That account may not sign in here',
     'It lacks what this server asks of an account. Your passkey works as before.',
   ],
+  stale: [
+    'Sign in at your provider again',
+    'Devices were signed out since you last gave it your password. Sign out there, then try again, or use your passkey.',
+  ],
   failed: ['Single sign-on did not complete', 'Try again, or use your passkey.'],
 };
 

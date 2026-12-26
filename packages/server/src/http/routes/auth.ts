@@ -1,4 +1,3 @@
-import { isIP, isIPv6 } from 'node:net';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { passkeys } from '../../auth/passkeys.ts';
@@ -16,6 +15,7 @@ import {
 import { claim, isClaimed, sameCode } from '../../auth/setup.ts';
 import type { Deps } from '../../deps.ts';
 import { jsonBody } from '../body.ts';
+import { clientAddresses } from '../client-address.ts';
 import type { Env } from '../env.ts';
 import { isId } from '../params.ts';
 import { clearSessionCookie } from '../session-cookie.ts';
@@ -29,31 +29,11 @@ const userName = (value: unknown): string | null => {
 const FRESH = 10 * 60_000;
 
 export function authRoutes(deps: Deps): Hono<Env> {
-  const { db, config, clock, log } = deps;
+  const { db, config, clock } = deps;
   const webauthn = passkeys(db, config.appUrl, config.appKey, clock);
   const routes = new Hono<Env>();
-  let warned = false;
 
-  /**
-   * The address attempts are counted against. A header is believed only on a connection
-   * from the configured proxy, which appends the address it saw: whatever stands before
-   * that came from the client.
-   */
-  const client = (c: Context<Env>): string => {
-    const peer = c.env?.incoming?.socket.remoteAddress ?? 'unknown';
-    const proxy = config.trustedProxy;
-    if (proxy && isIP(peer) && proxy.peers.check(peer, isIPv6(peer) ? 'ipv6' : 'ipv4')) {
-      return c.req.header(proxy.header)?.split(',').at(-1)?.trim() || peer;
-    }
-    if (!proxy && !warned && c.req.header('x-forwarded-for')) {
-      warned = true;
-      log.info(
-        'requests carry X-Forwarded-For: behind a proxy, set TRUSTED_PROXY and ' +
-          'TRUSTED_PROXY_HEADER, or all clients share one attempt limit',
-      );
-    }
-    return peer;
-  };
+  const client = clientAddresses(deps);
   const tooMany = (c: Context<Env>) =>
     c.json({ error: 'too many attempts, try again in 15 minutes' }, 429);
   const refused = (c: Context<Env>) => c.json({ error: 'not accepted' }, 403);

@@ -10,7 +10,13 @@ import type { Oidc } from '../config.ts';
 export type Flow = { state: string; nonce: string; verifier: string };
 
 /** Who the provider says this is. `label` is for showing, and decides nothing. */
-export type Identity = { issuer: string; subject: string; label: string };
+export type Identity = {
+  issuer: string;
+  subject: string;
+  label: string;
+  /** When the provider last asked him who he is, where it says. */
+  asked: Date | null;
+};
 
 export function openIdProvider(settings: Oidc, appUrl: URL) {
   const redirectUri = new URL('/api/auth/oidc/callback', appUrl).href;
@@ -39,7 +45,11 @@ export function openIdProvider(settings: Oidc, appUrl: URL) {
     Array.isArray(claim) ? claim.includes(wanted) : claim === wanted;
 
   return {
-    async start(): Promise<{ url: URL; flow: Flow }> {
+    /**
+     * `maxAge`: the provider is to ask again if it last did longer ago than this, in seconds.
+     * `ask`: it is to ask now, whoever its session in this browser is for.
+     */
+    async start(maxAge?: number, ask = false): Promise<{ url: URL; flow: Flow }> {
       const configuration = await provider();
       const flow = {
         state: client.randomState(),
@@ -53,6 +63,8 @@ export function openIdProvider(settings: Oidc, appUrl: URL) {
         nonce: flow.nonce,
         code_challenge: await client.calculatePKCECodeChallenge(flow.verifier),
         code_challenge_method: 'S256',
+        ...(maxAge !== undefined && { max_age: String(maxAge) }),
+        ...(ask && { prompt: 'login' }),
       });
       return { url, flow };
     },
@@ -85,7 +97,12 @@ export function openIdProvider(settings: Oidc, appUrl: URL) {
       const label = [claims.preferred_username, claims.email].find(
         (one): one is string => typeof one === 'string' && one !== '',
       );
-      return { issuer, subject: signed.sub, label: (label ?? signed.sub).slice(0, 200) };
+      return {
+        issuer,
+        subject: signed.sub,
+        label: (label ?? signed.sub).slice(0, 200),
+        asked: typeof signed.auth_time === 'number' ? new Date(signed.auth_time * 1000) : null,
+      };
     },
   };
 }

@@ -3,7 +3,7 @@
  * in, never by an e-mail address, and it can be switched off without locking him out.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { endSingleSignOn } from '../../src/auth/sessions.ts';
+import { createRecoveryLink, endSingleSignOn } from '../../src/auth/sessions.ts';
 import { type Browser, type Harness, harness, jsonOf, ORIGIN } from './app.ts';
 import type { Authenticator } from './authenticator.ts';
 import { CLIENT, signingKey, startIssuer } from './issuer.ts';
@@ -261,5 +261,89 @@ describe('without it set up', () => {
     expect((await h.browser().request('/api/auth/oidc/start')).status).toBe(404);
     expect((await h.browser().request('/api/auth/oidc/callback?code=x&state=y')).status).toBe(404);
     expect((await owner.post('/api/sso/link')).status).toBe(409);
+  });
+});
+
+describe('a device signed out', () => {
+  let device: Browser;
+  const now = () => Math.floor(h.clock.now.getTime() / 1000);
+  /** When the provider last asked him who he is, as it says in the ID token. */
+  const asked = (at: number | undefined) => {
+    issuer.person = { ...issuer.person, auth_time: at };
+  };
+  const leaving = async (browser: Browser) => {
+    const left = await browser.request('/api/auth/oidc/start');
+    return new URL(left.headers.get('location') as string);
+  };
+
+  beforeEach(async () => {
+    await start();
+    await link();
+    // Its browser has been signed in at the provider for an hour.
+    asked(now() - 3600);
+    device = h.browser();
+    await throughProvider(device);
+  });
+
+  it('is let back only by an answer the provider gave after asking again', async () => {
+    expect((await leaving(h.browser())).searchParams.has('max_age')).toBe(false);
+    minutes(5);
+    await owner.post('/api/sessions/end-others');
+    minutes(2);
+    expect((await leaving(device)).searchParams.get('max_age')).toBe('120');
+    expect(await throughProvider(device)).toBe('/?sso=stale');
+    expect(await signedIn(device)).toBe(false);
+
+    asked(now());
+    expect(await throughProvider(device)).toBe('/');
+    expect(await signedIn(device)).toBe(true);
+  });
+
+  it('stays out after a recovery link, and when the answer does not say when', async () => {
+    minutes(5);
+    const { id } = await h.db.selectFrom('users').select('id').executeTakeFirstOrThrow();
+    const recovery = await createRecoveryLink(h.db, id, h.config.appUrl, h.clock.now);
+    await h.browser().post('/api/auth/recover', { token: new URL(recovery).hash.slice(1) });
+    expect(await signedIn(device)).toBe(false);
+
+    asked(undefined);
+    expect(await throughProvider(device)).toBe('/?sso=stale');
+    expect(await signedIn(device)).toBe(false);
+  });
+});
+
+describe('the sign-on routes', () => {
+  beforeEach(async () => {
+    await start();
+    await link();
+  });
+
+  it('leave a standing sign-in as it is when another site sends the browser out', async () => {
+    const left = await owner.request('/api/auth/oidc/start');
+    expect(left.headers.get('location')).toBe('/');
+    expect((await owner.post('/api/passkeys/register/options')).status).toBe(200);
+  });
+
+  it('have the provider ask who is there when linking, not when signing in', async () => {
+    const linking = await jsonOf<{ url: string }>(await owner.post('/api/sso/link'));
+    expect(new URL(linking.url).searchParams.get('prompt')).toBe('login');
+    const signing = await h.browser().request('/api/auth/oidc/start');
+    const url = new URL(signing.headers.get('location') as string);
+    expect(url.searchParams.has('prompt')).toBe(false);
+  });
+
+  it('stop asking the provider for one address after ten answers that failed', async () => {
+    const stranger = h.browser({}, '203.0.113.7');
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const left = await stranger.request('/api/auth/oidc/start');
+      const state = new URL(left.headers.get('location') as string).searchParams.get('state');
+      const back = await stranger.request(`/api/auth/oidc/callback?code=made-up&state=${state}`);
+      expect(back.headers.get('location')).toBe('/?sso=failed');
+    }
+    // Even a good answer is not taken to the provider now, from there.
+    expect(await throughProvider(stranger)).toBe('/?sso=failed');
+    expect(await throughProvider(h.browser())).toBe('/');
+    minutes(16);
+    expect(await throughProvider(stranger)).toBe('/');
   });
 });

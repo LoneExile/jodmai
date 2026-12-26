@@ -237,8 +237,12 @@ account under Settings, Devices.
 Only a linked account gets in. A matching e-mail address counts for nothing, and no user is ever
 created. Such a sign-in reads and writes your mail, but cannot add a passkey, link another account
 or change where mail goes. Unlinking it, or removing the settings and restarting, signs out what it
-let in; your passkey works as before. The provider is asked only at sign-in: if you close the
-account there, also use Settings, Devices, **Sign out all other devices**.
+let in; your passkey works as before. After you sign a device out, or use a recovery link, the
+provider has to ask who you are again before it can let anything back in; it must say when it did
+(`auth_time` in the ID token). The provider is asked only at sign-in: if you close the account
+there, also use Settings, Devices, **Sign out all other devices**. Taking the settings away, or
+writing the issuer another way, signs those devices out at the next start, and what was written on
+them and not sent is removed with the mail they kept.
 
 ## Notifications
 

@@ -38,6 +38,7 @@ export async function startIssuer() {
   const idToken = ({ person, nonce }: Grant) => {
     const now = Math.floor(Date.now() / 1000);
     const claims = {
+      auth_time: now,
       ...person,
       iss: issuer.forged.iss ?? issuer.url,
       aud: issuer.forged.aud ?? CLIENT.id,

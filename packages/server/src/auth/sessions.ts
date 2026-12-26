@@ -171,6 +171,10 @@ export async function endSessions(
   now: Date,
   which: { but?: string; id?: string; passkeyId?: string; oidcIdentityId?: string } = {},
 ): Promise<number> {
+  // Signing a device out must hold although its browser is still signed in at the provider.
+  if (!which.oidcIdentityId) {
+    await db.updateTable('users').set({ sso_after: now }).where('id', '=', userId).execute();
+  }
   let ending = db
     .updateTable('sessions')
     // It outlives its passkey, which would take it along.

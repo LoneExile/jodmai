@@ -6,9 +6,11 @@
 import { type Context, Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { type Flow, openIdProvider } from '../../auth/oidc.ts';
-import { endSessions, findSession, SESSION_COOKIE } from '../../auth/sessions.ts';
+import { giveBack, takeAttempt } from '../../auth/rate-limit.ts';
+import { endSessions, findSession, SESSION_COOKIE, sessionLives } from '../../auth/sessions.ts';
 import type { Deps } from '../../deps.ts';
 import { seal, unseal } from '../../secrets.ts';
+import { clientAddresses } from '../client-address.ts';
 import type { Env } from '../env.ts';
 import { isId } from '../params.ts';
 import { signBrowserIn } from '../sign-in.ts';
@@ -18,6 +20,8 @@ const FLOW_COOKIE = '__Host-oidc';
 const FLOW_MS = 10 * 60_000;
 const COOKIE = { path: '/', secure: true, httpOnly: true, sameSite: 'Lax' } as const;
 const CONTEXT = 'oidc-flow';
+/** How far the provider's clock may run behind this one. */
+const SKEW_MS = 60_000;
 /** Linking takes a passkey used this lately. */
 const FRESH = 10 * 60_000;
 
@@ -31,10 +35,18 @@ export function ssoRoutes(deps: Deps): Hono<Env> {
   const { db, config, clock, log } = deps;
   const provider = config.oidc && openIdProvider(config.oidc, config.appUrl);
   const routes = new Hono<Env>();
+  const client = clientAddresses(deps);
 
   const leave = async (c: Context, link: string | null): Promise<string> => {
     if (!provider) throw new Error('not set up');
-    const { url, flow } = await provider.start();
+    // Phase one has one user; with more, the latest of them is asked for.
+    const { after } = await db
+      .selectFrom('users')
+      .select((eb) => eb.fn.max('sso_after').as('after'))
+      .executeTakeFirstOrThrow();
+    const since = after && Math.max(0, Math.floor((clock().getTime() - after.getTime()) / 1000));
+    // Linking takes whoever answers, so never someone left signed in on a shared computer.
+    const { url, flow } = await provider.start(since ?? undefined, link !== null);
     const carried: Carried = { ...flow, link, at: clock().getTime() };
     const sealed = seal(config.appKey, CONTEXT, JSON.stringify(carried)).toString('base64url');
     setCookie(c, FLOW_COOKIE, sealed, { ...COOKIE, maxAge: FLOW_MS / 1000 });
@@ -52,6 +64,9 @@ export function ssoRoutes(deps: Deps): Hono<Env> {
 
   routes.get('/auth/oidc/start', async (c) => {
     if (!provider) return c.notFound();
+    // Another site can send him here: a sign-in that stands is not swapped for a lesser one.
+    const held = getCookie(c, SESSION_COOKIE);
+    if (held && (await sessionLives(db, held, clock()))) return c.redirect('/');
     try {
       return c.redirect(await leave(c, null));
     } catch (error) {
@@ -66,6 +81,10 @@ export function ssoRoutes(deps: Deps): Hono<Env> {
     deleteCookie(c, FLOW_COOKIE, COOKIE);
     if (!carried) return c.redirect('/?sso=failed');
     const back = carried.link ? '/settings/devices' : '/';
+    // A stranger with a flow of their own must not be able to make this server ask the provider
+    // as fast as they like.
+    const attempt = await takeAttempt(db, `sso:${client(c)}`, clock());
+    if (attempt === null) return c.redirect(`${back}?sso=failed`);
     let identity: Awaited<ReturnType<typeof provider.finish>>;
     try {
       identity = await provider.finish(new URL(c.req.url).search, carried);
@@ -75,6 +94,7 @@ export function ssoRoutes(deps: Deps): Hono<Env> {
     }
     // Said apart from "not linked": a linked account that lacks a claim is not unlinked.
     if (!identity) return c.redirect(carried.link ? `${back}?sso=refused` : '/?sso=lacks');
+    await giveBack(db, attempt);
 
     if (carried.link) {
       // The sign-in that asked, still there: linking is never done for whoever holds the answer.
@@ -100,13 +120,23 @@ export function ssoRoutes(deps: Deps): Hono<Env> {
     }
 
     const linked = await db
-      .updateTable('oidc_identities')
-      .set({ last_used_at: clock() })
-      .where('issuer', '=', identity.issuer)
-      .where('subject', '=', identity.subject)
-      .returning(['id', 'user_id'])
+      .selectFrom('oidc_identities as i')
+      .innerJoin('users', 'users.id', 'i.user_id')
+      .select(['i.id', 'i.user_id', 'users.sso_after'])
+      .where('i.issuer', '=', identity.issuer)
+      .where('i.subject', '=', identity.subject)
       .executeTakeFirst();
     if (!linked) return c.redirect('/?sso=refused');
+    // The request to ask again travels through the browser: only the provider's answer counts.
+    const { sso_after: after } = linked;
+    if (after && !(identity.asked && identity.asked.getTime() >= after.getTime() - SKEW_MS)) {
+      return c.redirect('/?sso=stale');
+    }
+    await db
+      .updateTable('oidc_identities')
+      .set({ last_used_at: clock() })
+      .where('id', '=', linked.id)
+      .execute();
     await signBrowserIn(c, deps, linked.user_id, { oidcIdentityId: linked.id });
     return c.redirect('/');
   });
