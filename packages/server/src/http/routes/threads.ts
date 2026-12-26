@@ -69,7 +69,7 @@ export function threadRoutes({ db }: Deps): Hono<Env> {
       const error = `Use at most ${MOST_FIELD_FILTERS} of from:, to:, subject: and label: at once.`;
       return c.json({ error }, 422);
     }
-    const done = await turn();
+    const done = await turn(c.req.raw.signal);
     if (!done) return c.json({ error: 'Too many searches at once. Try again.' }, 503);
     try {
       // Gone while it waited: he typed on, or closed the page.

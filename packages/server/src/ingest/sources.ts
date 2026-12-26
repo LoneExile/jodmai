@@ -190,6 +190,13 @@ export async function listMail(
     note(file, folderOf(bundle ? names : [...names, name]), true);
   }
 
+  const isExport = async (directory: string) => {
+    for (const name of [STATE_FILE, UNFINISHED]) {
+      if ((await stat(join(directory, name)).catch(() => null))?.isFile()) return true;
+    }
+    return false;
+  };
+
   async function walk(directory: string, names: string[]): Promise<void> {
     const entries = await readdir(directory, { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : 1));
@@ -197,8 +204,13 @@ export async function listMail(
       if (entry.name.startsWith('.') || (entry.name === STATE_FILE && names.length === 0)) continue;
       const file = join(directory, entry.name);
       try {
-        if (entry.isDirectory()) await walk(file, [...names, entry.name]);
-        else if (!(await lstat(file)).isFile()) problem(file, 'not a file; links are not followed');
+        if (entry.isDirectory()) {
+          // Read as any folder it would lose what its state file says: Spam, tricks, unread.
+          if (!options.label && !options.sent && (await isExport(file))) {
+            problem(file, 'an export of this app: import that folder by itself');
+          } else await walk(file, [...names, entry.name]);
+        } else if (!(await lstat(file)).isFile())
+          problem(file, 'not a file; links are not followed');
         else await look(file, entry.name, names);
       } catch (error) {
         problem(file, reasonOf(error));

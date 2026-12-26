@@ -69,6 +69,10 @@ function path(label: string, sent: boolean): string {
     const name = part.replace(/[\\\p{Cc}]/gu, '_').replace(/^\./, '_');
     return name.slice(0, 80).toWellFormed() || '_';
   });
+  // The export's own two files stand where a label's first part would make a folder.
+  if (parts.length > 1 && /^(unfinished|jodmai-state\.jsonl)$/i.test(parts[0] as string)) {
+    parts[0] = `${parts[0]}_`;
+  }
   // A label that reads as one of the app's own folders would be taken for it; so would one
   // that ends as a Sent folder does, on mail that is not his.
   const whole = parts.join('/');

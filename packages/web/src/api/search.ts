@@ -22,7 +22,9 @@ export function searchFor(q: string): void {
 export const useSearch = () =>
   useSyncExternalStore(subscribe, () => sessionStorage.getItem(KEY) ?? '');
 
-export const searchMail = (q: string, cursor: string | null) => {
+/** Given up with `signal` when other words are typed, so that only the last is waited for. */
+export const searchMail = (q: string, cursor: string | null, signal: AbortSignal) => {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return get<SearchPage>(`/search?${new URLSearchParams({ q, tz, ...(cursor && { cursor }) })}`);
+  const asked = new URLSearchParams({ q, tz, ...(cursor && { cursor }) });
+  return get<SearchPage>(`/search?${asked}`, { signal });
 };

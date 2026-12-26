@@ -193,7 +193,7 @@ export function SearchResults({
   }, [q]);
   const list = useInfiniteQuery({
     queryKey: ['search', asked],
-    queryFn: ({ pageParam }) => searchMail(asked, pageParam),
+    queryFn: ({ pageParam, signal }) => searchMail(asked, pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next ?? undefined,
     placeholderData: keepPreviousData,

@@ -36,7 +36,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
-export const get = <T>(path: string) => request<T>(path);
+export const get = <T>(path: string, init?: Pick<RequestInit, 'signal'>) => request<T>(path, init);
 const sending =
   (method: string) =>
   <T = void>(path: string, body: unknown = {}) =>
