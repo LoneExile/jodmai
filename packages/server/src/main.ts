@@ -20,6 +20,7 @@ import { vapidKeys } from './push/keys.ts';
 import { runNotifier } from './push/queue.ts';
 import { pushSender } from './push/send.ts';
 import { mailConnection } from './setup/mail.ts';
+import { oneAfterAnother } from './turns.ts';
 
 try {
   const config = loadConfig(process.env);
@@ -104,15 +105,14 @@ try {
     };
   }
 
-  let changing = Promise.resolve();
   /** The old loops end before the new ones start: two senders never run at once. */
-  function reconnect(): Promise<void> {
-    changing = changing.then(async () => {
+  const reconnect = oneAfterAnother(
+    async () => {
       await live.close();
       live = await connect();
-    });
-    return changing;
-  }
+    },
+    (error) => log.error(`mail could not be connected anew (${error.name}): restart the server`),
+  );
 
   let live = await connect();
   const server = serve(
@@ -134,7 +134,7 @@ try {
       stop.abort();
       server.close(async () => {
         // The message in hand is finished; being killed first loses nothing either.
-        await changing;
+        await reconnect.idle();
         await live.close();
         await indexer;
         await sweep;

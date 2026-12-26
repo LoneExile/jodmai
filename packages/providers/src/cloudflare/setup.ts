@@ -145,13 +145,13 @@ export const isOurs = (made: readonly Made[], step: StepId, account: string, id:
 
 const RIGHTS: Record<Part, { name: string; read: (zone: string, account: string) => string }[]> = {
   receiving: [
-    { name: 'DNS: Read', read: (z) => `${z}/dns_records?per_page=1` },
+    { name: 'DNS: Read', read: (z) => `${z}/dns_records?per_page=5` },
     { name: 'Email Routing Rules: Edit', read: (z) => `${z}/email/routing/rules` },
     { name: 'Workers R2 Storage: Edit', read: (_, a) => `${a}/r2/buckets` },
     { name: 'Workers Scripts: Edit', read: (_, a) => `${a}/workers/scripts` },
   ],
   sending: [
-    { name: 'DNS: Read', read: (z) => `${z}/dns_records?per_page=1` },
+    { name: 'DNS: Read', read: (z) => `${z}/dns_records?per_page=5` },
     { name: 'Email Routing Rules: Edit', read: (z) => `${z}/email/routing/rules` },
     { name: 'Workers Scripts: Edit', read: (_, a) => `${a}/workers/scripts` },
     { name: 'Email Sending: Edit', read: (z) => `${z}/email/sending/subdomains` },
@@ -183,7 +183,8 @@ async function reads(api: Api, path: string): Promise<boolean | null> {
     return true;
   } catch (error) {
     if (error instanceof CloudflareError && [401, 403].includes(error.status)) return false;
-    if (error instanceof CloudflareError) return null;
+    // Busy or broken says nothing about the right: go no further on it.
+    if (error instanceof CloudflareError && error.status !== 429 && error.status < 500) return null;
     throw error;
   }
 }
@@ -199,7 +200,7 @@ async function rightsOf(api: Api, zone: Zone, part: Part) {
   for (const right of EXTRA) {
     if (await reads(api, right.read(a))) extra.push(right.name);
   }
-  const zones = await api.read<Zone[]>('/zones?per_page=2');
+  const zones = await api.read<Zone[]>('/zones?per_page=5');
   if (zones.length > 1) extra.push(`zones other than ${zone.name}`);
   return { missing, extra };
 }
@@ -207,7 +208,11 @@ async function rightsOf(api: Api, zone: Zone, part: Part) {
 /**
  * What the token the app keeps for sending reaches beyond it, by reading only. Empty is right.
  */
-export async function beyondSending(api: Api, accountId: string): Promise<string[]> {
+export async function beyondSending(
+  api: Api,
+  accountId: string,
+  domain: string,
+): Promise<string[]> {
   const a = `/accounts/${accountId}`;
   const others = [
     { name: 'Workers R2 Storage', read: () => `${a}/r2/buckets` },
@@ -219,7 +224,31 @@ export async function beyondSending(api: Api, accountId: string): Promise<string
   for (const right of others) {
     if (await reads(api, right.read(a))) found.push(right.name);
   }
+  // Its own zone, when it can find it: what a sending token must not reach there.
+  const labels = domain.split('.');
+  for (let at = 0; at < labels.length - 1; at++) {
+    const zones = `/zones?name=${labels.slice(at).join('.')}`;
+    if (!(await reads(api, zones))) continue;
+    const zone = (await api.read<Zone[]>(zones))[0];
+    if (!zone) continue;
+    if (await reads(api, `/zones/${zone.id}/dns_records?per_page=5`)) found.push('DNS');
+    if (await reads(api, `/zones/${zone.id}/email/routing/rules`)) {
+      found.push('Email Routing Rules');
+    }
+    break;
+  }
   return found;
+}
+
+/**
+ * Whether the provider knows the token at all, as a user's or as the account's own. That it may
+ * send shows only when it sends: the test mail.
+ */
+export async function knownToken(api: Api, accountId: string): Promise<boolean> {
+  return (
+    !!(await reads(api, '/user/tokens/verify')) ||
+    !!(await reads(api, `/accounts/${accountId}/tokens/verify`))
+  );
 }
 
 /** The zone a domain is in: itself, or one it is a subdomain of. */
@@ -279,6 +308,7 @@ function standing(records: DnsRecord[], rules: Rule[], scripts: Script[], bucket
     const mail =
       record.type === 'MX' ||
       (record.type === 'TXT' && /^v=(spf1|DMARC1)/.test(content)) ||
+      record.name.toLowerCase().startsWith('_dmarc.') ||
       record.name.includes('._domainkey.');
     if (!mail) continue;
     const what = record.name.includes('._domainkey.') ? 'DKIM key' : content.slice(0, 120);
@@ -500,7 +530,11 @@ async function survey(api: Api, options: SetupOptions) {
         `Email Sending for ${domain}: Cloudflare adds MX and SPF records at cf-bounce.${domain} and a DKIM key at cf-bounce._domainkey.${domain}`,
         'create',
       );
-      if (!at(`_dmarc.${domain}`).some((r) => unquoted(r.content).startsWith('v=DMARC1'))) {
+      if (
+        !at(`_dmarc.${domain}`).some(
+          (r) => r.type === 'CNAME' || unquoted(r.content).startsWith('v=DMARC1'),
+        )
+      ) {
         const already = senders(records, domain);
         plan.confirms.push({
           id: 'dmarc',

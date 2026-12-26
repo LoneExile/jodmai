@@ -10,6 +10,7 @@ import { diagnose } from '@jodmai/providers/cloudflare/diagnose';
 import {
   applySetup,
   beyondSending,
+  knownToken,
   NAMES,
   type Part,
   planSetup,
@@ -45,6 +46,18 @@ const DOMAIN = /^(?=.{4,253}$)(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z][a-z\
 const SECRET = /^[!-~]{1,512}$/;
 const ACCOUNT = /^[a-z\d-]{1,63}$/i;
 const BUCKET = /^[a-z\d][a-z\d-]{1,61}[a-z\d]$/;
+
+/** One apply or undo at a time: two tabs would make two rules, and record only one. */
+let working = false;
+async function alone(c: Context<Env>, work: () => Promise<Response>): Promise<Response> {
+  if (working) return c.json({ error: 'setup is already running: wait for it to end' }, 409);
+  working = true;
+  try {
+    return await work();
+  } finally {
+    working = false;
+  }
+}
 
 const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
 
@@ -125,7 +138,11 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
         }),
       made: setup?.made ?? [],
       confirmed: new Set(ticked.filter((id) => typeof id === 'string')),
-      note: (made) => noteMade(db, made),
+      // The domain kept changes only once something was made for it.
+      note: async (made) => {
+        await noteSetup(db, where.domain, where.address);
+        await noteMade(db, made);
+      },
     };
   }
 
@@ -180,19 +197,21 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
     const token = text(body.token);
     if (typeof where === 'string') return c.json({ error: where }, 400);
     if (!SECRET.test(token)) return c.json({ error: 'Paste the API token.' }, 400);
-    // Before anything is made, so that each thing made has where to be noted.
-    await noteSetup(db, where.domain, where.address);
-    return asked(c, async () => {
-      const plan = await applySetup(api(token), await options(body, where));
-      await addAddress(db, c.var.user.id, where.address, false);
-      return c.json(plan);
-    });
+    return alone(c, () =>
+      asked(c, async () => {
+        const plan = await applySetup(api(token), await options(body, where));
+        await noteSetup(db, where.domain, where.address);
+        await addAddress(db, c.var.user.id, where.address, false);
+        return c.json(plan);
+      }),
+    );
   });
 
   /** Null when the app has no key that could tell. */
   async function bucketEmpty(): Promise<boolean | null> {
     const mail = await mailConnection(db, config);
-    if (!mail) return null;
+    // Only the bucket setup makes can be judged: a key for another says nothing about it.
+    if (!mail || mail.bucket !== NAMES.bucket) return null;
     try {
       return (await tools.store(mail).list('', 1)).length === 0;
     } catch {
@@ -214,18 +233,20 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
     if (refused) return refused;
     const token = text((await jsonBody(c)).token);
     if (!SECRET.test(token)) return c.json({ error: 'Paste the API token.' }, 400);
-    const made = (await readSetup(db))?.made ?? [];
-    return asked(c, async () => {
-      const done = await applyUndo(api(token), made, await bucketEmpty(), (one) =>
-        forgetMade(db, one),
-      );
-      // With its bucket gone there is nothing left the keys are for.
-      if (done.removals.some((one) => one.made.step === 'bucket' && one.remove)) {
-        await forgetKeys(db);
-        await deps.mailChanged?.();
-      }
-      return c.json(done);
-    });
+    return alone(c, () =>
+      asked(c, async () => {
+        const made = (await readSetup(db))?.made ?? [];
+        const done = await applyUndo(api(token), made, await bucketEmpty(), (one) =>
+          forgetMade(db, one),
+        );
+        // With its bucket gone there is nothing left the keys are for.
+        if (done.removals.some((one) => one.made.step === 'bucket' && one.remove)) {
+          await forgetKeys(db);
+          await deps.mailChanged?.();
+        }
+        return c.json(done);
+      }),
+    );
   });
 
   routes.put('/mail-setup/keys', async (c) => {
@@ -263,7 +284,11 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
     }
     if (sendToken) {
       return asked(c, async () => {
-        const beyond = await beyondSending(api(sendToken), accountId);
+        if (!(await knownToken(api(sendToken), accountId))) {
+          const error = 'Cloudflare does not know that sending token for this account. Check it.';
+          return c.json({ error }, 400);
+        }
+        const beyond = await beyondSending(api(sendToken), accountId, where.domain);
         if (beyond.length > 0) {
           const error = `That sending token can do more than send: it reads ${beyond.join(', ')}. Make a token with Email Sending: Edit alone.`;
           return c.json({ error }, 400);

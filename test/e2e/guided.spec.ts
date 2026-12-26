@@ -77,7 +77,7 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   await press(page, 'Continue');
 
   await expect(page.getByRole('heading', { name: 'The keys the app keeps' })).toBeVisible();
-  await page.getByLabel('Email sending token').fill('send-token');
+  await page.getByLabel('Email sending token').fill('send-only-token');
   await page.getByLabel('Storage access key').fill('access-key');
   await page.getByLabel('Storage secret').fill('secret-key');
   await press(page, 'Continue');

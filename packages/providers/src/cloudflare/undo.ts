@@ -39,11 +39,42 @@ const ORDER: StepId[] = [
   'bucket',
 ];
 
+type Routed = {
+  id: string;
+  matchers?: { value?: string }[];
+  actions?: { type: string; value?: string[] }[];
+  enabled?: boolean;
+};
+
+const toOurWorker = (rule: { actions?: Routed['actions'] }) =>
+  !!rule.actions?.some((one) => one.type === 'worker' && one.value?.[0] === NAMES.worker);
+
+/**
+ * Who still sends mail to the Worker once the rules in `going` are gone: rules and catch-alls
+ * setup did not make, in the domains setup knows. Without the Worker that mail would be lost.
+ */
+async function stillUsing(api: Api, made: readonly Made[], going: Set<string>): Promise<string[]> {
+  const using: string[] = [];
+  for (const zone of new Set(made.map((one) => one.zone))) {
+    for (const rule of await api.list<Routed>(`/zones/${zone}/email/routing/rules`)) {
+      if (toOurWorker(rule) && !going.has(rule.id)) {
+        using.push(rule.matchers?.[0]?.value ?? 'a rule');
+      }
+    }
+    const all = await api.find<Routed>(`/zones/${zone}/email/routing/rules/catch_all`);
+    if (all?.enabled && toOurWorker(all)) using.push('the catch-all');
+  }
+  return using;
+}
+
 /**
  * The call that removes a recorded thing, or null when what carries that id is gone. It is
  * looked for by the id alone.
  */
-async function found(api: Api, made: Made): Promise<{ path: string; title: string } | null> {
+async function found(
+  api: Api,
+  made: Made,
+): Promise<{ path: string; title: string; changed?: string } | null> {
   const a = `/accounts/${made.account}`;
   const z = `/zones/${made.zone}`;
   const one = <T>(all: T[], is: (item: T) => boolean) => all.find(is);
@@ -73,14 +104,15 @@ async function found(api: Api, made: Made): Promise<{ path: string; title: strin
       return null;
     }
     case 'route': {
-      const rules = await api.list<{ id: string; matchers?: { value?: string }[] }>(
-        `${z}/email/routing/rules`,
-      );
+      const rules = await api.list<Routed>(`${z}/email/routing/rules`);
       const rule = one(rules, (item) => item.id === made.id);
       return rule
         ? {
             path: `${z}/email/routing/rules/${rule.id}`,
             title: `Routing rule for ${rule.matchers?.[0]?.value}`,
+            ...(!toOurWorker(rule) && {
+              changed: 'It was changed since setup made it and sends elsewhere now, so it stays.',
+            }),
           }
         : null;
     }
@@ -124,9 +156,30 @@ async function found(api: Api, made: Made): Promise<{ path: string; title: strin
 async function surveyed(api: Api, made: readonly Made[], bucketEmpty: boolean | null) {
   const removals: (Removal & { path?: string })[] = [];
   const ordered = [...made].sort((x, y) => ORDER.indexOf(x.step) - ORDER.indexOf(y.step));
+  /** Set when the Worker stays: what it writes into stays with it. */
+  let workerStays = false;
   for (const one of ordered) {
     const there = await found(api, one);
-    if (!there) {
+    if (one.step === 'worker' && there) {
+      const going = new Set(
+        removals.flatMap((done) => (done.made.step === 'route' && done.remove ? done.made.id : [])),
+      );
+      const using = await stillUsing(api, made, going);
+      if (using.length > 0) {
+        workerStays = true;
+        const why =
+          `Mail still goes to it from ${using.join(', ')}, which setup has no record of making. ` +
+          'Removing it would lose that mail. Send it elsewhere first, then run undo again.';
+        removals.push({ made: one, title: there.title, remove: false, why });
+        continue;
+      }
+    }
+    if (there?.changed) {
+      removals.push({ made: one, title: there.title, remove: false, why: there.changed });
+    } else if (one.step === 'bucket' && there && workerStays) {
+      const why = 'The Worker that stays writes arriving mail into it.';
+      removals.push({ made: one, title: there.title, remove: false, why });
+    } else if (!there) {
       const why = 'What this app made is gone already.';
       removals.push({ made: one, title: `${one.step} of ${one.domain}`, remove: false, why });
     } else if (one.step === 'bucket' && bucketEmpty !== true) {

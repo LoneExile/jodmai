@@ -48,6 +48,8 @@ export function fakeAccount(zone = 'example.org') {
     extra: new Set<string>(),
     /** `METHOD path` prefixes that are refused, with what Cloudflare says. */
     refuse: new Map<string, Refusal>(),
+    /** The next call waits for this, so that a test can act while one is under way. */
+    hold: undefined as undefined | (() => Promise<void>),
     /** What the owner does by hand in the dashboard. */
     routingOn(domain: string) {
       account.records.push({ id: id('mx'), type: 'MX', name: domain, content: CLOUDFLARE_MX });
@@ -60,13 +62,19 @@ export function fakeAccount(zone = 'example.org') {
     Response.json({ success: false, errors: [{ code, message }], result: null }, { status });
 
   async function answer(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+    const { hold } = account;
+    account.hold = undefined;
+    await hold?.();
     const request = new Request(input, init);
     const { pathname, searchParams } = new URL(request.url);
     const path = pathname.replace('/client/v4', '');
     const call = `${request.method} ${path}`;
     const bearer = request.headers.get('authorization');
+    const verified = path.endsWith('/tokens/verify');
     if (bearer === `Bearer ${SEND_TOKEN}`) {
-      return account.extra.has(path) ? ok([]) : no(403, 9109, 'Unauthorized');
+      if (verified) return ok({ status: 'active' });
+      if (!account.extra.has(path)) return no(403, 9109, 'Unauthorized');
+      return path === '/zones' ? route(call, path, searchParams, undefined, request) : ok([]);
     }
     if (bearer !== `Bearer ${TOKEN}`) return no(401, 10000, 'Authentication error');
     for (const [prefix, refusal] of account.refuse) {
@@ -110,6 +118,11 @@ export function fakeAccount(zone = 'example.org') {
     request: Request,
   ): Promise<Response> {
     const method = request.method;
+    // The bounds of Cloudflare's published schema for these two lists.
+    const perPage = Number(query.get('per_page') ?? 20);
+    if (path === '/zones' || path.endsWith('/email/routing/rules')) {
+      if (perPage < 5 || perPage > 50) return no(400, 1004, 'per_page must be between 5 and 50');
+    }
     if (outside.includes(path)) {
       return account.extra.has(path) ? ok([]) : no(403, 9109, 'Unauthorized');
     }

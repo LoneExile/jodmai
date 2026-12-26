@@ -2,7 +2,7 @@
 
 const API = 'https://api.cloudflare.com/client/v4';
 const TIMEOUT_MS = 30_000;
-const PER_PAGE = 100;
+const PER_PAGE = 50;
 
 export class CloudflareError extends Error {
   override name = 'CloudflareError';

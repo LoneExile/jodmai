@@ -85,6 +85,38 @@ describe('guided setup over the API', () => {
     expect(state).toMatchObject({ by: null, made: ['bucket', 'worker', 'route'] });
   });
 
+  it('does one thing at a time: a second tab is told to wait', async () => {
+    const apply = () => post('apply', { ...where, token: TOKEN });
+    const reached = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    account.hold = () => {
+      reached.resolve();
+      return released.promise;
+    };
+    const first = apply();
+    await reached.promise;
+    const second = await apply();
+    released.resolve();
+    expect(second.status).toBe(409);
+    expect((await first).status).toBe(200);
+    expect(account.rules).toHaveLength(1);
+    expect((await apply()).status).toBe(200);
+  });
+
+  it('keeps the domain of a working setup when another one is refused', async () => {
+    await post('apply', { ...where, token: TOKEN });
+    const other = { domain: 'other.example', address: 'me@other.example' };
+    expect((await post('apply', { ...other, token: TOKEN })).ok).toBe(false);
+    const state = await jsonOf<object>(await browser.request('/api/mail-setup/state'));
+    expect(state).toMatchObject({ domain: 'example.org' });
+  });
+
+  it('keeps no sending token that Cloudflare does not know', async () => {
+    const keys = { ...where, ...KEYS, accountId: 'account-1', sendToken: 'mistyped' };
+    expect((await put(keys)).status).toBe(400);
+    expect(await mailConnection(h.db, h.config)).toBeUndefined();
+  });
+
   it('answers with what stands in the way, having made nothing', async () => {
     account.records.push({ id: 'x', type: 'MX', name: 'example.org', content: 'mx.other.example' });
     const refused = await post('apply', { ...where, token: TOKEN, confirmed: ['catch-all'] });

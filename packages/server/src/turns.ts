@@ -32,3 +32,16 @@ export function inTurn(most: number, mostWaiting: number) {
     };
   };
 }
+
+/** Each run begins when the one before has ended. One that failed does not stop the next. */
+export function oneAfterAnother(work: () => Promise<void>, failed: (error: Error) => void) {
+  let last = Promise.resolve();
+  const run = (): Promise<void> => {
+    const next = last.then(work);
+    last = next.catch(failed);
+    return next;
+  };
+  /** Resolves when every run asked for so far has ended. */
+  run.idle = () => last;
+  return run;
+}

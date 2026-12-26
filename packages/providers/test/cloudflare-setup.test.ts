@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { cloudflareApi } from '../src/cloudflare/api.ts';
 import {
   applySetup,
+  beyondSending,
+  knownToken,
   type Made,
   type Part,
   planSetup,
@@ -13,7 +15,7 @@ import {
   SetupStopped,
 } from '../src/cloudflare/setup.ts';
 import { applyUndo, planUndo } from '../src/cloudflare/undo.ts';
-import { fakeAccount, TOKEN } from './cloudflare-account.ts';
+import { fakeAccount, SEND_TOKEN, TOKEN } from './cloudflare-account.ts';
 
 const worker = 'export default {}';
 
@@ -190,6 +192,16 @@ describe('sending', () => {
     expect(account.changes).toEqual([]);
   });
 
+  it('takes a DMARC record that is a CNAME for one, and lists it as staying', async () => {
+    const { account, plan, apply } = start();
+    const content = 'dmarc.vendor.example';
+    account.records.push({ id: 'd', type: 'CNAME', name: '_dmarc.example.org', content });
+    await apply();
+    const shown = await plan('sending');
+    expect(shown.confirms).toEqual([]);
+    expect(shown.untouched.join(' ')).toContain(content);
+  });
+
   it('says before it is switched on what a new DMARC record would hit', async () => {
     const { account, plan, apply } = start();
     account.records.push(
@@ -250,6 +262,23 @@ describe('sending', () => {
 });
 
 describe('the token', () => {
+  it.each([429, 500])('goes no further when a probe is answered %s', async (status) => {
+    const { account, plan } = start();
+    account.refuse.set('GET /user/tokens', { status, code: 10000, message: 'try later' });
+    await expect(plan()).rejects.toMatchObject({ status });
+  });
+
+  it('knows a sending token from one nobody has, and sees what it reads in its zone', async () => {
+    const { account } = start();
+    const api = (token: string) => cloudflareApi(token, { fetch: account.fetch });
+    expect(await knownToken(api(SEND_TOKEN), 'account-1')).toBe(true);
+    expect(await knownToken(api('mistyped'), 'account-1')).toBe(false);
+    const beyond = () => beyondSending(api(SEND_TOKEN), 'account-1', 'mail.example.org');
+    expect(await beyond()).toEqual([]);
+    account.extra.add('/zones').add('/zones/zone-1/dns_records');
+    expect(await beyond()).toEqual(['DNS']);
+  });
+
   it('is told what it lacks, with nothing else looked at', async () => {
     const { account, plan } = start();
     account.refuse.set('GET /zones/zone-1/email/routing/rules', {
@@ -341,6 +370,39 @@ describe('undo', () => {
     await applyUndo(api, made, true, forget);
     expect(account.buckets).toEqual([]);
     expect(made).toEqual([]);
+  });
+
+  it('keeps the Worker and bucket while the owner’s own rules send to it, saying which', async () => {
+    const { account, api, made, forget } = await whole();
+    const actions = [{ type: 'worker', value: ['jodmai-door'] }];
+    const matchers = [{ field: 'to', value: 'sales@example.org' }];
+    account.rules.push({ id: 'sales', matchers, actions });
+    account.catchAll = { enabled: true, actions };
+    const done = await applyUndo(api, made, true, forget);
+    expect(account.workers.has('jodmai-door')).toBe(true);
+    expect(account.buckets.map((one) => one.name)).toEqual(['jodmai-mail']);
+    const kept = done.removals.find((one) => one.made.step === 'worker');
+    expect(kept?.why).toContain('sales@example.org, the catch-all');
+    expect(made.map((one) => one.step).sort()).toEqual(['bucket', 'worker']);
+
+    account.rules.splice(
+      account.rules.findIndex((one) => one.id === 'sales'),
+      1,
+    );
+    account.catchAll = null;
+    await applyUndo(api, made, true, forget);
+    expect(account.workers.size).toBe(0);
+    expect(account.buckets).toEqual([]);
+  });
+
+  it('leaves a rule the owner has pointed elsewhere since', async () => {
+    const { account, api, made, forget } = await whole();
+    const ours = account.rules.find((one) => one.id !== 'theirs');
+    if (ours) ours.actions = [{ type: 'forward', value: ['me@other.example'] }];
+    const done = await applyUndo(api, made, true, forget);
+    expect(account.rules).toContain(ours);
+    const kept = done.removals.find((one) => one.made.step === 'route');
+    expect(kept).toMatchObject({ remove: false, why: expect.stringContaining('changed') });
   });
 
   it('leaves what carries the name but not the id', async () => {
