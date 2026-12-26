@@ -48,7 +48,7 @@ test('claims a new server with a passkey, signs out and back in', async ({ page 
 
   // Said at the click what a device that is offline keeps.
   page.once('dialog', (asked) => {
-    expect(asked.message()).toContain('not yet sent is deleted');
+    expect(asked.message()).toContain('has not reached this server is deleted');
     void asked.accept();
   });
   await page.getByRole('button', { name: 'Sign out all other devices' }).click();

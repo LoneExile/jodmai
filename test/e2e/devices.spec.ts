@@ -172,7 +172,7 @@ test('a device signed out from elsewhere is shown as such until it has removed t
   });
   await row.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByText(/Signed out, not seen since/).first()).toBeVisible();
-  expect(asked[0]).toContain('not yet sent is deleted');
+  expect(asked[0]).toContain('has not reached this server is deleted');
   // Offline, it still has the mail: that is what the sentence says.
   expect(await holding(other.page)).toBeGreaterThan(0);
 

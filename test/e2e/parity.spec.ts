@@ -370,6 +370,8 @@ for (const layout of ['desk', 'talk'] as const) {
     await choose(page, layout);
     await page.goto(layout === 'desk' ? '/inbox' : '/talk/people');
     await expect(page.getByRole('searchbox')).toBeVisible();
+    // Enter opens the first of a list: there is none to open until the list has come.
+    await expect(rows(page).first()).toBeVisible();
     // Typed in the search field, they are words.
     await page.getByRole('searchbox').click();
     await page.keyboard.type('?c');

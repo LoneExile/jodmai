@@ -426,8 +426,9 @@ export type ChatFile = {
 
 /** What is so of every device signed out from elsewhere, said where it is done. */
 export const STILL_HELD =
-  'What was written on a signed-out device and not yet sent is deleted, with its copy of your ' +
-  'mail. A device that is offline keeps both until it next reaches this server.';
+  'What was written on a signed-out device and has not reached this server is deleted there, ' +
+  'with its copy of your mail. Saved drafts stay, and mail already on its way still goes. A ' +
+  'device that is offline keeps its copy until it next reaches this server.';
 
 /** A device that is signed in, or was until it was signed out from elsewhere. */
 export type Device = {

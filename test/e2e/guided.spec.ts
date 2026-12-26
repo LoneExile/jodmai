@@ -204,7 +204,7 @@ test('single sign-on lets in the linked account alone, and cannot move the mail'
   });
   await press(other, 'Sign out all other devices');
   await expect(other.getByRole('region', { name: 'Confirm it is you' })).toBeVisible();
-  expect(asked).toContain('not yet sent');
+  expect(asked).toContain('has not reached this server');
   expect((await page.request.get('/api/me')).status()).toBe(200);
   await other.screenshot({ path: test.info().outputPath('asks-for-passkey.png') });
   await elsewhere.close();
@@ -221,7 +221,7 @@ test('single sign-on lets in the linked account alone, and cannot move the mail'
   await expect(page.getByLabel('API token')).toHaveCount(0);
 
   await page.goto('/settings/devices');
-  await press(page, 'Sign out');
+  await settings.getByRole('button', { name: 'Sign out', exact: true }).click();
   const { OIDC_ISSUER } = JSON.parse(readFileSync(GUIDED_ENV_FILE, 'utf8'));
   const stranger = { sub: 'somebody-else', email: 'me@example.org' };
   await fetch(`${OIDC_ISSUER}/person`, { method: 'PUT', body: JSON.stringify(stranger) });

@@ -221,8 +221,9 @@ opened after 14 days without having reached the server.
 
 Settings, Devices lists what is signed in, and signs one or all of the others out. A device that is
 offline keeps its copy of your mail until it next reaches the server. Then it removes the copy,
-what was written on it and not sent included, and the list says "mail removed"; until then it says
-when the device was last seen. A sign-in that had run out by itself, after 30 days unused, is not
+with whatever was written on it and never reached the server, and the list says "mail removed";
+until then it says when the device was last seen. Drafts saved on the server stay, and mail already
+on its way still goes. A sign-in that had run out by itself, after 30 days unused, is not
 listed, and what was written on that device and not sent stays on it. None of this helps against somebody who takes the disk apart; the
 device's own encryption does.
 
