@@ -2,17 +2,14 @@ import { isIP, isIPv6 } from 'node:net';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { passkeys } from '../../auth/passkeys.ts';
-import { forgetOldAttempts, giveBack, takeAttempt } from '../../auth/rate-limit.ts';
+import { giveBack, takeAttempt } from '../../auth/rate-limit.ts';
 import {
-  createSession,
-  dropReplaced,
   endSession,
   endSessions,
   forgetDetached,
   listDevices,
   noteRemoved,
   SESSION_COOKIE,
-  SESSION_MAX_AGE,
   useRecoveryLink,
   wasEnded,
 } from '../../auth/sessions.ts';
@@ -21,7 +18,8 @@ import type { Deps } from '../../deps.ts';
 import { jsonBody } from '../body.ts';
 import type { Env } from '../env.ts';
 import { isId } from '../params.ts';
-import { clearSessionCookie, sendSessionCookie } from '../session-cookie.ts';
+import { clearSessionCookie } from '../session-cookie.ts';
+import { signBrowserIn } from '../sign-in.ts';
 
 const userName = (value: unknown): string | null => {
   const name = typeof value === 'string' ? value.trim() : '';
@@ -61,12 +59,7 @@ export function authRoutes(deps: Deps): Hono<Env> {
   const refused = (c: Context<Env>) => c.json({ error: 'not accepted' }, 403);
 
   const signIn = async (c: Context<Env>, userId: string, passkeyId: string | null) => {
-    const userAgent = c.req.header('user-agent') ?? '';
-    const before = getCookie(c, SESSION_COOKIE);
-    if (before) await dropReplaced(db, before);
-    const token = await createSession(db, userId, userAgent, clock(), passkeyId);
-    sendSessionCookie(c, token, SESSION_MAX_AGE);
-    await forgetOldAttempts(db, clock());
+    await signBrowserIn(c, deps, userId, { ...(passkeyId && { passkeyId }) });
     return c.json({ ok: true });
   };
 
@@ -98,8 +91,9 @@ export function authRoutes(deps: Deps): Hono<Env> {
   };
 
   // `guided`: mail is not set up by the environment, so the app goes on to set it up.
+  // `sso`: a provider is configured, so signing in through it is offered.
   routes.get('/setup/state', async (c) =>
-    c.json({ claimed: await isClaimed(db), guided: !config.mail }),
+    c.json({ claimed: await isClaimed(db), guided: !config.mail, sso: !!config.oidc }),
   );
 
   routes.post('/setup/register/options', async (c) => {
@@ -204,9 +198,10 @@ export function authRoutes(deps: Deps): Hono<Env> {
     return c.body(null, 204);
   });
 
+  // A sign-on provider that is broken into must not be able to leave a passkey behind.
   const stale = (c: Context<Env>) =>
-    clock().getTime() - c.var.session.createdAt.getTime() > FRESH
-      ? c.json({ error: 'sign in again to add a passkey' }, 403)
+    c.var.session.by === 'oidc' || clock().getTime() - c.var.session.createdAt.getTime() > FRESH
+      ? c.json({ error: 'sign in again with your passkey to add one', fresh: true }, 403)
       : null;
 
   routes.post('/passkeys/register/options', async (c) => {

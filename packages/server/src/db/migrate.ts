@@ -11,6 +11,7 @@ import * as leaving from './migrations/0008_leaving.ts';
 import * as restore from './migrations/0009_restore.ts';
 import * as devices from './migrations/0010_devices.ts';
 import * as mailSetup from './migrations/0011_mail_setup.ts';
+import * as oidc from './migrations/0012_oidc.ts';
 
 /** Forward only, in this order. A released migration is never edited. */
 const MIGRATIONS: { name: string; up: (db: Kysely<unknown>) => Promise<void> }[] = [
@@ -25,6 +26,7 @@ const MIGRATIONS: { name: string; up: (db: Kysely<unknown>) => Promise<void> }[]
   { name: '0009_restore', up: restore.up },
   { name: '0010_devices', up: devices.up },
   { name: '0011_mail_setup', up: mailSetup.up },
+  { name: '0012_oidc', up: oidc.up },
 ];
 
 export class NewerDatabaseError extends Error {

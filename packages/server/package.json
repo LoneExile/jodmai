@@ -15,6 +15,7 @@
     "ipaddr.js": "2.5.0",
     "kysely": "0.29.10",
     "nodemailer": "11.1.0",
+    "openid-client": "6.9.1",
     "pg": "8.23.1",
     "web-push": "4.0.0"
   },

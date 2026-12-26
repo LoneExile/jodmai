@@ -84,6 +84,19 @@ export interface DB {
     removed_at: Generated<Date | null>;
     /** Whether it keeps mail to be read with no network, as it last said. */
     keeps: Generated<boolean | null>;
+    /** Signed in through single sign-on, not with a passkey. */
+    via_oidc: Generated<boolean>;
+    oidc_identity_id: Generated<string | null>;
+  };
+  oidc_identities: {
+    id: Generated<string>;
+    user_id: string;
+    issuer: string;
+    subject: string;
+    /** What the provider calls the account, to show: it decides nothing. */
+    label: string;
+    created_at: Date;
+    last_used_at: Date | null;
   };
   sign_in_links: { token_hash: string; user_id: string; expires_at: Date };
   addresses: {

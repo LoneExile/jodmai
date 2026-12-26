@@ -17,8 +17,14 @@ export const SESSION_MAX_AGE = 180 * DAY;
 const LINK_LIFETIME = 10 * 60_000;
 
 export type User = { id: string; name: string; role: Role };
-/** The session a request came with: its stored hash and when it began. */
-export type Session = { hash: string; createdAt: Date };
+/**
+ * How a device signed in. A passkey is the owner himself; a recovery link stands in for a lost
+ * one; single sign-on lets him read and write, and changes nothing about who may get in.
+ */
+export type SignedInBy = 'passkey' | 'recovery' | 'oidc';
+
+/** The session a request came with: its stored hash, when it began and how. */
+export type Session = { hash: string; createdAt: Date; by: SignedInBy };
 
 const newToken = () => randomBytes(32).toString('base64url');
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -29,6 +35,7 @@ export async function createSession(
   userAgent: string,
   now: Date,
   passkeyId: string | null,
+  oidcIdentityId: string | null = null,
 ) {
   const token = newToken();
   // What ran out is cleared away. What was ended from elsewhere stays to be shown, until no
@@ -57,6 +64,7 @@ export async function createSession(
       token_hash: hash(token),
       user_id: userId,
       passkey_id: passkeyId,
+      ...(oidcIdentityId && { via_oidc: true, oidc_identity_id: oidcIdentityId }),
       created_at: now,
       last_seen_at: now,
       expires_at: new Date(now.getTime() + SESSION_LIFETIME),
@@ -97,6 +105,8 @@ export async function findSession(
       'users.role',
       'sessions.last_seen_at',
       'sessions.created_at',
+      'sessions.passkey_id',
+      'sessions.via_oidc',
     ])
     .where('token_hash', '=', token_hash)
     .where('expires_at', '>', now)
@@ -114,7 +124,11 @@ export async function findSession(
   }
   return {
     user: { id: found.id, name: found.name, role: found.role },
-    session: { hash: token_hash, createdAt: found.created_at },
+    session: {
+      hash: token_hash,
+      createdAt: found.created_at,
+      by: found.via_oidc ? 'oidc' : found.passkey_id ? 'passkey' : 'recovery',
+    },
   };
 }
 
@@ -155,7 +169,7 @@ export async function endSessions(
   db: Db,
   userId: string,
   now: Date,
-  which: { but?: string; id?: string; passkeyId?: string } = {},
+  which: { but?: string; id?: string; passkeyId?: string; oidcIdentityId?: string } = {},
 ): Promise<number> {
   let ending = db
     .updateTable('sessions')
@@ -166,6 +180,9 @@ export async function endSessions(
   if (which.but) ending = ending.where('token_hash', '!=', which.but);
   if (which.id) ending = ending.where('id', '=', which.id);
   if (which.passkeyId) ending = ending.where('passkey_id', '=', which.passkeyId);
+  if (which.oidcIdentityId) {
+    ending = ending.where('oidc_identity_id', '=', which.oidcIdentityId);
+  }
   const ended = await ending.returning('token_hash').execute();
   if (ended.length > 0) {
     await db
@@ -269,4 +286,25 @@ export async function useRecoveryLink(db: Db, token: string, now: Date): Promise
     await forgetDetached(trx, used.user_id);
     return used.user_id;
   });
+}
+
+/**
+ * Single sign-on switched off, or pointed at another provider: what it let in goes. Signing in
+ * with a passkey is as before.
+ */
+export async function endSingleSignOn(db: Db, now: Date, keepIssuer?: string): Promise<void> {
+  let gone = db
+    .selectFrom('sessions')
+    .leftJoin('oidc_identities as i', 'i.id', 'sessions.oidc_identity_id')
+    .select(['sessions.id', 'sessions.user_id'])
+    .where('sessions.via_oidc', '=', true)
+    .where('sessions.ended_at', 'is', null);
+  if (keepIssuer) {
+    gone = gone.where((eb) =>
+      eb.or([eb('i.issuer', 'is', null), eb('i.issuer', '!=', keepIssuer)]),
+    );
+  }
+  for (const one of await gone.execute()) {
+    await endSessions(db, one.user_id, now, { id: one.id });
+  }
 }

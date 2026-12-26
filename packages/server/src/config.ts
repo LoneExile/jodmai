@@ -17,6 +17,15 @@ export type Storage =
       secretAccessKey: string;
     };
 
+/** Single sign-on through an OpenID Connect provider, for identities linked beforehand. */
+export type Oidc = {
+  issuer: URL;
+  clientId: string;
+  clientSecret: string;
+  /** Claims an identity must carry to be let in: each the value itself, or a list holding it. */
+  requiredClaims: Record<string, string | number | boolean>;
+};
+
 export type Config = {
   appUrl: URL;
   /** 32 bytes that encrypt the secrets kept in the database. */
@@ -28,6 +37,7 @@ export type Config = {
   /** The built web page. */
   webDir: string;
   setupCode?: string;
+  oidc?: Oidc;
   /** The bucket arriving mail waits in; without it the app receives none. */
   mail?: {
     bucket: string;
@@ -132,6 +142,44 @@ function peerList(value: string, problems: string[]): BlockList {
   return list;
 }
 
+function requiredClaims(value: string | undefined): Oidc['requiredClaims'] | null {
+  if (!value) return {};
+  try {
+    const claims: unknown = JSON.parse(value);
+    if (typeof claims !== 'object' || claims === null || Array.isArray(claims)) return null;
+    const plain = Object.values(claims).every((one) =>
+      ['string', 'number', 'boolean'].includes(typeof one),
+    );
+    return plain ? (claims as Oidc['requiredClaims']) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Single sign-on: its three settings together, or none of it. */
+function openId(env: Record<string, string | undefined>, problems: string[]): Oidc | undefined {
+  const { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId } = env;
+  const { OIDC_CLIENT_SECRET: clientSecret, OIDC_REQUIRED_CLAIMS: claims } = env;
+  if (!issuer && !clientId && !clientSecret && !claims) return;
+  if (!issuer || !clientId || !clientSecret) {
+    problems.push('OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET must be set together');
+    return;
+  }
+  const url = URL.parse(issuer);
+  const secure =
+    url?.protocol === 'https:' || (url?.protocol === 'http:' && LOCAL_HOST.test(url.hostname));
+  if (!url || !secure || url.username || url.password || url.search || url.hash) {
+    problems.push('OIDC_ISSUER must be an https address, or http on localhost');
+    return;
+  }
+  const required = requiredClaims(claims);
+  if (!required) {
+    problems.push('OIDC_REQUIRED_CLAIMS must be a JSON object such as {"groups": "mail"}');
+    return;
+  }
+  return { issuer: url, clientId, clientSecret, requiredClaims: required };
+}
+
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const problems: string[] = [];
   const required = (name: string): string => {
@@ -197,6 +245,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     problems.push('SEND_DAILY_LIMIT must be a whole number above 0');
   }
 
+  const oidc = openId(env, problems);
   const config: Config = {
     appUrl: url ? appUrl(url, problems) : new URL('http://localhost'),
     appKey,
@@ -206,6 +255,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     port,
     webDir: env.WEB_DIR || fileURLToPath(new URL('../../web/dist', import.meta.url)),
     ...(env.SETUP_CODE && { setupCode: env.SETUP_CODE }),
+    ...(oidc && { oidc }),
     ...(mail && { mail }),
     ...(env.MAIL_ENDPOINT && { mailEndpoint: env.MAIL_ENDPOINT }),
     ...(env.MAIL_API_URL && { cloudflareApiUrl: apiUrl(env.MAIL_API_URL, problems) }),

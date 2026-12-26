@@ -226,6 +226,20 @@ when the device was last seen. A sign-in that had run out by itself, after 30 da
 listed, and what was written on that device and not sent stays on it. None of this helps against somebody who takes the disk apart; the
 device's own encryption does.
 
+## Single sign-on
+
+Jodmai can also sign you in through an OpenID Connect provider you run or trust. Register it there
+as a confidential client with the redirect address `<APP_URL>/api/auth/oidc/callback`, and set
+`OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `.env`. `OIDC_REQUIRED_CLAIMS` can ask
+for more of the account, such as `{"groups": "mail"}`. Then, signed in with your passkey, link your
+account under Settings, Devices.
+
+Only a linked account gets in. A matching e-mail address counts for nothing, and no user is ever
+created. Such a sign-in reads and writes your mail, but cannot add a passkey, link another account
+or change where mail goes. Unlinking it, or removing the settings and restarting, signs out what it
+let in; your passkey works as before. The provider is asked only at sign-in: if you close the
+account there, also use Settings, Devices, **Sign out all other devices**.
+
 ## Notifications
 
 Turn them on per device under Settings, Notifications. Browsers allow them only over HTTPS (or on

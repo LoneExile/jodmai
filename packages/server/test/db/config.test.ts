@@ -173,6 +173,30 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...env, SETUP_CODE: '1234-56' })).toThrow(/SETUP_CODE/);
   });
 
+  it('takes single sign-on whole or not at all, over https, with plain required claims', () => {
+    const sso = {
+      OIDC_ISSUER: 'https://sso.example.org/realms/home',
+      OIDC_CLIENT_ID: 'jodmai',
+      OIDC_CLIENT_SECRET: 'secret',
+    };
+    const load = (more: Record<string, string>) => loadConfig({ ...env, ...sso, ...more });
+    expect(loadConfig(env).oidc).toBeUndefined();
+    expect(load({}).oidc).toMatchObject({ clientId: 'jodmai', requiredClaims: {} });
+    expect(load({ OIDC_ISSUER: 'http://localhost:8080/realms/t' }).oidc).toBeDefined();
+    for (const one of Object.entries(sso)) {
+      expect(() => loadConfig({ ...env, ...Object.fromEntries([one]) })).toThrow(/set together/);
+    }
+    for (const issuer of ['http://sso.example.org', 'https://sso.example.org/?a', 'sso']) {
+      expect(() => load({ OIDC_ISSUER: issuer }), issuer).toThrow(/OIDC_ISSUER must/);
+    }
+    for (const claims of ['{', '[]', '"a"', '{"groups": ["a"]}', '{"groups": null}']) {
+      expect(() => load({ OIDC_REQUIRED_CLAIMS: claims }), claims).toThrow(/OIDC_REQUIRED_CLAIMS/);
+    }
+    expect(load({ OIDC_REQUIRED_CLAIMS: '{"groups":"mail"}' }).oidc?.requiredClaims).toEqual({
+      groups: 'mail',
+    });
+  });
+
   it('takes a mail bucket only with its keys, and a poke secret only if long', () => {
     expect(loadConfig(env).mail).toBeUndefined();
     expect(() => loadConfig({ ...env, MAIL_BUCKET: 'mail' })).toThrow(

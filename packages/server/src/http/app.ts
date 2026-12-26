@@ -24,12 +24,13 @@ import { poked } from './routes/poke.ts';
 import { pushRoutes } from './routes/push.ts';
 import { replyRoutes } from './routes/replies.ts';
 import { settingsRoutes } from './routes/settings.ts';
+import { ssoRoutes } from './routes/sso.ts';
 import { threadRoutes } from './routes/threads.ts';
 import { securityHeaders } from './security-headers.ts';
 
 /** Paths under `/api` that answer without a session. Everything else needs one. */
 const PUBLIC =
-  /^\/api\/(setup\/(state|register\/(options|verify))|auth\/(passkey\/(options|verify)|recover)|sessions\/forgotten)$/;
+  /^\/api\/(setup\/(state|register\/(options|verify))|auth\/(passkey\/(options|verify)|recover|oidc\/(start|callback))|sessions\/forgotten)$/;
 const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 const MAX_BODY = 64 * 1024;
 /** A draft holds the mail quoted under it; a file, what a mail can carry. */
@@ -68,6 +69,7 @@ function api(deps: Deps): Hono<Env> {
   });
 
   routes.route('/', authRoutes(deps));
+  routes.route('/', ssoRoutes(deps));
   routes.route('/addresses', addressRoutes(deps));
   routes.route('/', threadRoutes(deps));
   routes.route('/', imageRoutes(deps));

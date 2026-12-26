@@ -31,7 +31,7 @@ describe('a server nobody has claimed', () => {
     expect((await browser.post('/api/auth/passkey/options')).status).toBe(403);
     expect((await browser.post('/api/auth/recover', { token: 'x' })).status).toBe(403);
     const state = await browser.request('/api/setup/state');
-    expect(await state.json()).toEqual({ claimed: false, guided: true });
+    expect(await state.json()).toEqual({ claimed: false, guided: true, sso: false });
     expect((await browser.request('/healthz')).status).toBe(200);
   });
 
@@ -100,6 +100,7 @@ describe('claiming', () => {
     expect(await (await other.request('/api/setup/state')).json()).toEqual({
       claimed: true,
       guided: true,
+      sso: false,
     });
     expect((await other.post('/api/setup/register/options', { code: CODE })).status).toBe(403);
     expect((await other.claim('Eve')).response.status).toBe(403);
@@ -454,7 +455,7 @@ describe('a lost or stolen device', () => {
     minutes(11);
     const response = await lost.post('/api/passkeys/register/options');
     expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({ error: 'sign in again to add a passkey' });
+    expect(await response.json()).toMatchObject({ fresh: true });
   });
 
   it('is signed out for good after half a year, however much it is used', async () => {

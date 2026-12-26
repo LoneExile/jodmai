@@ -1,7 +1,9 @@
 /** Mail set up from the app, from an empty server to the first mail both ways. */
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import { virtualAuthenticator } from './passkey.ts';
 import { GUIDED_ENV_FILE, GUIDED_STAND_IN, SETUP_CODE } from './settings.ts';
@@ -9,6 +11,19 @@ import { GUIDED_ENV_FILE, GUIDED_STAND_IN, SETUP_CODE } from './settings.ts';
 const TOKEN = 'one-time-token';
 
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+
+/** In by a recovery link, as after a lost passkey, and a new passkey made. */
+async function recover(page: Page) {
+  const env = JSON.parse(readFileSync(GUIDED_ENV_FILE, 'utf8'));
+  const cli = fileURLToPath(new URL('../../packages/server/src/cli.ts', import.meta.url));
+  const said = execFileSync(process.execPath, [cli, 'recover'], {
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+  });
+  await page.goto(/http\S+/.exec(said)?.[0] as string);
+  await press(page, 'Sign in with this link');
+  await press(page, 'Create passkey');
+}
 
 /** Time passes: the sign-in is now older than a change of where mail goes allows. */
 async function ageSignIn() {
@@ -156,4 +171,39 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   await expect(page.getByRole('button', { name: 'Undo setup' })).toBeVisible();
   await press(page, 'Back to your mail');
   await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
+});
+
+test('single sign-on lets in the linked account alone, and cannot move the mail', async ({
+  page,
+}) => {
+  await virtualAuthenticator(page);
+  // The server's owner from the test before; this browser has no passkey of his, so it
+  // gets one the way a lost passkey is replaced.
+  await recover(page);
+  await press(page, 'Do not keep it');
+  await page.goto('/settings/devices');
+  // The link signed him in, and a recovery sign-in links nothing: his passkey is asked for.
+  await press(page, 'Link an account');
+  await press(page, 'Use your passkey');
+  await expect(page.getByRole('status').filter({ hasText: 'linked' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Single sign-on' })).toContainText('arin');
+
+  await press(page, 'Sign out');
+  await press(page, 'Sign in with single sign-on');
+  await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
+  // Signed in this moment, and still not enough to change where mail goes.
+  await page.goto('/setup');
+  await press(page, 'Back');
+  await expect(page.getByRole('button', { name: 'Use your passkey' })).toBeVisible();
+  await expect(page.getByLabel('API token')).toHaveCount(0);
+
+  await page.goto('/settings/devices');
+  await press(page, 'Sign out');
+  const { OIDC_ISSUER } = JSON.parse(readFileSync(GUIDED_ENV_FILE, 'utf8'));
+  const stranger = { sub: 'somebody-else', email: 'me@example.org' };
+  await fetch(`${OIDC_ISSUER}/person`, { method: 'PUT', body: JSON.stringify(stranger) });
+  await press(page, 'Sign in with single sign-on');
+  await expect(page.getByRole('alert')).toContainText('That account is not linked');
+  await press(page, 'Close');
+  await expect(page.getByRole('button', { name: 'Use a passkey' })).toBeVisible();
 });

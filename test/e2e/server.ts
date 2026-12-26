@@ -36,13 +36,22 @@ if (process.env.GUIDED) {
   // No mail set by the environment: it is set up from the app, against a stand-in.
   const { fakeAccount } = await import('../../packages/providers/test/cloudflare-account.ts');
   const account = fakeAccount('post.example');
+  // Single sign-on too, against a provider that says at once who is signed in there.
+  const { CLIENT, startIssuer } = await import('../../packages/server/test/auth/issuer.ts');
+  const issuer = await startIssuer();
+  Object.assign(command, {
+    OIDC_ISSUER: issuer.url,
+    OIDC_CLIENT_ID: CLIENT.id,
+    OIDC_CLIENT_SECRET: CLIENT.secret,
+  });
   await startBucket(GUIDED_PORT + 1, undefined, (request) => {
     // What the owner does by hand in Cloudflare's dashboard.
     if (new URL(request.url).pathname !== '/zones/by-hand') return account.fetch(request);
     account.routingOn('post.example');
     return Promise.resolve(Response.json({}));
   });
-  writeFileSync(GUIDED_ENV_FILE, JSON.stringify(command), { mode: 0o600 });
+  const commands = { ...command, APP_URL: GUIDED_ORIGIN };
+  writeFileSync(GUIDED_ENV_FILE, JSON.stringify(commands), { mode: 0o600 });
   Object.assign(process.env, command, shared, {
     APP_URL: GUIDED_ORIGIN,
     MAIL_ENDPOINT: GUIDED_STAND_IN,

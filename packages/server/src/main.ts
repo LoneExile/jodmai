@@ -2,6 +2,7 @@
 import type { Server } from 'node:http';
 import { serve } from '@hono/node-server';
 import { AUTH_SERV_ID } from '@jodmai/providers/cloudflare/inbound';
+import { endSingleSignOn } from './auth/sessions.ts';
 import { generateSetupCode, isClaimed } from './auth/setup.ts';
 import { openBlobStore } from './blobs/open.ts';
 import { ConfigError, loadConfig } from './config.ts';
@@ -28,6 +29,8 @@ try {
   const config = loadConfig(process.env);
   const db = createDb(config.databaseUrl);
   await migrate(db);
+  // Single sign-on switched off or moved: what it had let in is signed out.
+  await endSingleSignOn(db, new Date(), config.oidc?.issuer.href);
   const setupCode = (await isClaimed(db)) ? null : (config.setupCode ?? generateSetupCode());
   if (setupCode) {
     log.info(

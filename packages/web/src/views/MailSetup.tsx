@@ -22,11 +22,12 @@ import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
 import { LAYOUTS } from '../components/LayoutButton.tsx';
 import { SetupFrame } from '../components/SetupFrame.tsx';
+import { asksSignIn, SignInAgain } from '../components/SignInAgain.tsx';
 import { navigate } from '../navigate.ts';
 import { clock } from './desk/format.ts';
 import { CloudflareStep } from './setup/Cloudflare.tsx';
 import { Actions, DeleteToken, Head, Lines, Outside, ROUTING_PAGE, said } from './setup/Parts.tsx';
-import { asksSignIn, NewSignIn, SignInAgain } from './setup/SignIn.tsx';
+import { NewSignIn, WHY } from './setup/SignIn.tsx';
 
 const NOTE = 'About ten minutes. You can stop and come back.';
 
@@ -224,7 +225,7 @@ function KeysStep({
       </NewSignIn>
       {save.isError &&
         (asksSignIn(save.error) ? (
-          <SignInAgain onDone={() => save.mutate(save.variables)} />
+          <SignInAgain why={WHY} onDone={() => save.mutate(save.variables)} />
         ) : (
           <Alert>{said(save.error)}</Alert>
         ))}

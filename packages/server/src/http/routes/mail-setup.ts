@@ -76,6 +76,12 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
   const { db, blobs, reader, config, clock, log, send } = deps;
   const tools = deps.setup ?? setupTools();
   const routes = new Hono<Env>();
+  /** How long the sign-in still serves for changing where mail goes, in milliseconds. */
+  const signInLeft = (c: Context<Env>) =>
+    // Single sign-on never does: whoever is at the provider could send the mail elsewhere.
+    c.var.session.by === 'oidc'
+      ? 0
+      : FRESH - (clock().getTime() - c.var.session.createdAt.getTime());
 
   routes.use('/mail-setup/*', async (c, next) => {
     if (c.var.user.role !== 'owner') return c.json({ error: 'only the owner sets up mail' }, 403);
@@ -84,7 +90,7 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
   /** For what changes where mail goes: not where the environment says, and not on an old sign-in. */
   const guarded = (c: Context<Env>) => {
     if (config.mail) return c.json({ error: 'mail is set up by the environment' }, 409);
-    if (clock().getTime() - c.var.session.createdAt.getTime() > FRESH) {
+    if (signInLeft(c) <= 0) {
       return c.json({ error: 'sign in again to change where mail goes', fresh: true }, 403);
     }
     return null;
@@ -161,10 +167,9 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
   });
 
   /** Seconds the sign-in still has for changing where mail goes: asked before a secret is. */
-  routes.get('/mail-setup/sign-in', (c) => {
-    const left = FRESH - (clock().getTime() - c.var.session.createdAt.getTime());
-    return c.json({ left: Math.max(0, Math.floor(left / 1000)) });
-  });
+  routes.get('/mail-setup/sign-in', (c) =>
+    c.json({ left: Math.max(0, Math.floor(signInLeft(c) / 1000)) }),
+  );
 
   /** What the domain receives mail at today, looked up before any token is asked for. */
   routes.get('/mail-setup/domain', async (c) => {

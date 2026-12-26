@@ -73,10 +73,12 @@ export async function harness(
   };
   const app = createApp({ ...deps, config, setupCode: CODE, ...more });
 
-  /** A browser: keeps the session cookie and sends the page's origin. */
+  /** A browser: keeps the cookies it is given and sends the page's origin. */
   function browser(headers: Record<string, string> = {}, peer?: string): Browser {
     const env = peer ? { incoming: { socket: { remoteAddress: peer } } } : undefined;
-    let cookie = '';
+    const jar = new Map<string, string>();
+    const keep = (pair: string) => jar.set(pair.slice(0, pair.indexOf('=')), pair);
+    const cookies = () => [...jar.values()].join('; ');
     const request = async (path: string, init: RequestInit & { json?: unknown } = {}) => {
       const method = init.method ?? (init.json === undefined ? 'GET' : 'POST');
       const response = await app.request(
@@ -87,7 +89,7 @@ export async function harness(
           headers: {
             ...(method !== 'GET' && { origin: ORIGIN }),
             ...(init.json !== undefined && { 'content-type': 'application/json' }),
-            ...(cookie && { cookie }),
+            ...(jar.size > 0 && { cookie: cookies() }),
             ...headers,
             ...init.headers,
           },
@@ -95,17 +97,21 @@ export async function harness(
         },
         env,
       );
-      const set = response.headers.get('set-cookie');
-      if (set) cookie = set.includes('Max-Age=0') ? '' : (set.split(';')[0] as string);
+      for (const set of response.headers.getSetCookie()) {
+        const [pair = ''] = set.split(';');
+        if (set.includes('Max-Age=0')) jar.delete(pair.slice(0, pair.indexOf('=')));
+        else keep(pair);
+      }
       return response;
     };
     const post = (path: string, json: unknown = {}) => request(path, { json });
     return {
       request,
       post,
-      cookie: () => cookie,
+      cookie: cookies,
       setCookie: (value: string) => {
-        cookie = value;
+        if (value) for (const pair of value.split('; ')) keep(pair);
+        else jar.clear();
       },
       async claim(name = 'Ann') {
         const key = authenticator(ORIGIN);

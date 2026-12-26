@@ -24,6 +24,10 @@ services:
       MAIL_SEND_TOKEN: ${MAIL_SEND_TOKEN:-}
       MAIL_ACCOUNT_ID: ${MAIL_ACCOUNT_ID:-}
       SEND_DAILY_LIMIT: ${SEND_DAILY_LIMIT:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REQUIRED_CLAIMS: ${OIDC_REQUIRED_CLAIMS:-}
     volumes:
       - data:/data
     read_only: true

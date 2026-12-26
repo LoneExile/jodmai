@@ -10,6 +10,7 @@ import { NeedsServer } from '../../components/NeedsServer.tsx';
 import { Switch } from '../../components/Switch.tsx';
 import { fullTime } from '../desk/format.ts';
 import { deviceName } from './deviceName.ts';
+import { SingleSignOn } from './SingleSignOn.tsx';
 
 /** How often the list is asked again while it is looked at. */
 const AGAIN_MS = 10_000;
@@ -106,6 +107,7 @@ export function Devices() {
         >
           Sign out all other devices
         </Button>
+        <SingleSignOn />
       </NeedsServer>
       {gone.length > 0 && (
         <>

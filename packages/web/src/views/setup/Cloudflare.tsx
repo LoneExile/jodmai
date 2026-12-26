@@ -17,8 +17,9 @@ import {
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
+import { asksSignIn, SignInAgain } from '../../components/SignInAgain.tsx';
 import { Actions, Head, Outside, said } from './Parts.tsx';
-import { asksSignIn, NewSignIn, SignInAgain } from './SignIn.tsx';
+import { NewSignIn, WHY } from './SignIn.tsx';
 
 function Rights({ domain }: { domain: string }) {
   return (
@@ -241,14 +242,14 @@ function PartStep({
       {plan.isError &&
         !(asksSignIn(plan.error) && asksSignIn(make.error)) &&
         (asksSignIn(plan.error) ? (
-          <SignInAgain onDone={() => void plan.refetch()} />
+          <SignInAgain why={WHY} onDone={() => void plan.refetch()} />
         ) : (
           <Alert>{said(plan.error)}</Alert>
         ))}
       {make.isError &&
         (asksSignIn(make.error) ? (
           // He has said yes to the list once: it goes on from there.
-          <SignInAgain onDone={() => make.mutate(make.variables)} />
+          <SignInAgain why={WHY} onDone={() => make.mutate(make.variables)} />
         ) : (
           <Alert>{`${said(make.error)} What is listed as made already is in place.`}</Alert>
         ))}
@@ -304,13 +305,13 @@ function UndoStep({ token, onClose }: { token: string; onClose(): void }) {
       )}
       {look.isError &&
         (asksSignIn(look.error) ? (
-          <SignInAgain onDone={() => look.mutate(token)} />
+          <SignInAgain why={WHY} onDone={() => look.mutate(token)} />
         ) : (
           <Alert>{said(look.error)}</Alert>
         ))}
       {remove.isError &&
         (asksSignIn(remove.error) ? (
-          <SignInAgain onDone={() => remove.mutate(token)} />
+          <SignInAgain why={WHY} onDone={() => remove.mutate(token)} />
         ) : (
           <Alert>{said(remove.error)}</Alert>
         ))}
