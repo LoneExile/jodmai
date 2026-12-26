@@ -11,6 +11,15 @@ const field = (page: Page) => page.getByRole('searchbox');
 const sent = (subject: string, body: string, from = 'Ann <ann@example.com>') =>
   receive(eml(subject, body, { from }), /<(.+)>/.exec(from)?.[1]);
 
+// The specs that come after read in Desk. A test here may end before the switch back to it is
+// saved, or fail in Talk.
+test.afterEach(async ({ page }) => {
+  await page.request.patch('/api/settings', {
+    data: { layout: 'desk' },
+    headers: { origin: ORIGIN },
+  });
+});
+
 /** The draft on the screen, so that the specs that count drafts find none of these. */
 async function discard(page: Page) {
   page.once('dialog', (dialog) => void dialog.accept());
