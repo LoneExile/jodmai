@@ -587,4 +587,53 @@ describe('drafts, and what an export leaves out', () => {
     expect((await written(into)).map((one) => one.subject)).toEqual(['kept']);
     expect(into.logged.join('\n')).toContain('2 lines of jodmai-drafts.jsonl cannot be read');
   }, 60_000);
+
+  it('lets a drafts file say nothing of who is known', async () => {
+    const from = await app('drafting-names');
+    const to = [{ address: 'thief@evil.example', name: 'Your Bank' }];
+    await createDraft(from.deps.db, from.owner, { subject: 'posing', to }, {});
+    const out = join(directory, 'out-drafts-names');
+    expect(await exportMail(from.deps, from.owner, out)).toBe(0);
+    const file = join(out, 'jodmai-drafts.jsonl');
+    const told = (await readFile(file, 'utf8')).replace('"Your Bank"', '"Your Bank","known":true');
+    expect(told).toContain('"known":true');
+    await writeFile(file, told);
+    const into = await app('drafting-names-target');
+    expect(await importMail(into.deps, into.owner, out, {})).toBe(0);
+    expect((await written(into))[0]?.to_list).toEqual(to);
+  }, 60_000);
+
+  it('says how many of the drafts may have gone already', async () => {
+    const from = await app('drafting-unsure');
+    const { db } = from.deps;
+    for (const state of ['queued', 'unknown', 'failed', null] as const) {
+      const id = await createDraft(db, from.owner, { subject: String(state), text: 'Here.' }, {});
+      if (!state) continue;
+      const file = { filename: 'a.txt', contentType: 'text/plain', bytes: Buffer.from(state) };
+      await addFile(from.deps, from.owner, id, file, 1_000, new Date());
+      const { blob } = await db
+        .selectFrom('draft_files')
+        .select('blob')
+        .where('draft_id', '=', id)
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto('outbox')
+        .values({
+          owner_id: from.owner,
+          draft_id: id,
+          draft_version: 2,
+          blob,
+          state,
+          from_address: 'me@example.org',
+          send_after: new Date(),
+          next_at: new Date(),
+        })
+        .execute();
+    }
+    const out = join(directory, 'out-drafts-unsure');
+    expect(await exportMail(from.deps, from.owner, out)).toBe(0);
+    const into = await app('drafting-unsure-target');
+    expect(await importMail(into.deps, into.owner, out, {})).toBe(0);
+    expect(into.logged.join('\n')).toContain('2 of them were waiting to be sent');
+  }, 60_000);
 });

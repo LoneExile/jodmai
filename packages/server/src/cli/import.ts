@@ -192,6 +192,12 @@ export async function importMail(
   deps.log.info(counted('total', total));
   if (drafts) {
     deps.log.info(`drafts: ${drafts.brought} brought back, ${drafts.already} already there`);
+    if (drafts.unsure > 0) {
+      deps.log.info(
+        `${drafts.unsure} of them were waiting to be sent, or may have been sent, when the ` +
+          'export was made: look in Sent before you send one',
+      );
+    }
     if (drafts.unreadable > 0) {
       problems.push(`${drafts.unreadable} lines of ${DRAFTS_FILE} cannot be read`);
     }

@@ -6,6 +6,7 @@
 import { type FileHandle, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Addr } from '@jodmai/core/types';
+import { sql } from 'kysely';
 import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
 import type { Log } from '../log.ts';
@@ -37,6 +38,8 @@ type KeptDraft = {
   inReplyTo: string | null;
   refs: string[];
   leaving: string | null;
+  /** A send of it stood: waiting to go, or with no answer whether it went. */
+  unsure?: boolean;
   created: string;
   updated: string;
   files: KeptFile[];
@@ -83,7 +86,8 @@ export async function writeDrafts(
         }
       } catch (error) {
         lost++;
-        log.error(`draft "${draft.subject}" could not be read: ${(error as Error).message}`);
+        // No mail content in logs: the draft is named by its id.
+        log.error(`a file of draft ${draft.id} could not be read: ${(error as Error).message}`);
         continue;
       }
       const kept: KeptDraft = {
@@ -102,6 +106,12 @@ export async function writeDrafts(
         inReplyTo: draft.in_reply_to,
         refs: draft.refs,
         leaving: draft.leaving,
+        ...((await db
+          .selectFrom('outbox')
+          .select('id')
+          .where('draft_id', '=', draft.id)
+          .where('state', 'in', ['queued', 'sending', 'unknown'])
+          .executeTakeFirst()) && { unsure: true }),
         created: draft.created_at.toISOString(),
         updated: draft.updated_at.toISOString(),
         files,
@@ -150,7 +160,12 @@ function parse(line: string): KeptDraft | null {
       const file = (one ?? {}) as Partial<KeptFile>;
       return [file.name, file.type, file.base64].every(text) && optional(file.contentId);
     });
-  return sound ? (said as KeptDraft) : null;
+  if (!sound) return null;
+  const draft = said as KeptDraft;
+  // The two fields an address has, and no other: `known` is for this server to say.
+  const bare = (list: Addr[]) =>
+    list.map(({ address, name }) => ({ address, ...(name !== undefined && { name }) }));
+  return { ...draft, to: bare(draft.to), cc: bare(draft.cc), bcc: bare(draft.bcc) };
 }
 
 /** Brings the drafts of an export back. One that is here already stays as it is. */
@@ -158,8 +173,8 @@ export async function takeDrafts(
   { db, blobs }: { db: Db; blobs: BlobStore },
   ownerId: string,
   file: string,
-): Promise<{ brought: number; already: number; unreadable: number }> {
-  const count = { brought: 0, already: 0, unreadable: 0 };
+): Promise<{ brought: number; already: number; unreadable: number; unsure: number }> {
+  const count = { brought: 0, already: 0, unreadable: 0, unsure: 0 };
   let ours: boolean | undefined;
   for await (const line of lines(file)) {
     if (ours === undefined) {
@@ -171,7 +186,7 @@ export async function takeDrafts(
       count.unreadable++;
       continue;
     }
-    const added = await db.transaction().execute(async (trx) => {
+    const taken = db.transaction().execute(async (trx) => {
       await lockOwner(trx, ownerId);
       const answered = draft.answers
         ? await trx
@@ -207,18 +222,29 @@ export async function takeDrafts(
         .returning('id')
         .executeTakeFirst();
       if (!made) return false;
-      for (const one of draft.files) {
-        await keepFile(trx, blobs, ownerId, draft.id, {
+      for (const [at, one] of draft.files.entries()) {
+        const id = await keepFile(trx, blobs, ownerId, draft.id, {
           filename: one.name,
           contentType: one.type,
           contentId: one.contentId,
           bytes: Buffer.from(one.base64, 'base64'),
         });
+        // One transaction has one `now()`: without this the files would lose their order.
+        await sql`update draft_files set created_at = now() + ${at} * interval '1 millisecond'
+          where id = ${id}`.execute(trx);
       }
       return true;
     });
-    if (added) count.brought++;
-    else count.already++;
+    // A value the database will not hold spoils its own line, not the lines after it.
+    const added = await taken.catch((error: { code?: string }) => {
+      if (error.code?.startsWith('22')) return null;
+      throw error;
+    });
+    if (added === null) count.unreadable++;
+    else if (added) {
+      count.brought++;
+      if (draft.unsure === true) count.unsure++;
+    } else count.already++;
   }
   return count;
 }

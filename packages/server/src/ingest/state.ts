@@ -79,12 +79,19 @@ export function stateLine(state: MailState): string {
 }
 
 export async function* lines(file: string): AsyncGenerator<string> {
-  let rest = '';
+  // The pieces of a line not yet ended, joined once: a draft's line may hold megabytes.
+  let pieces: string[] = [];
   for await (const chunk of createReadStream(file, { encoding: 'utf8' })) {
-    const parts = (rest + chunk).split('\n');
-    rest = parts.pop() ?? '';
-    yield* parts;
+    const parts = (chunk as string).split('\n');
+    const last = parts.pop() as string;
+    if (parts.length > 0) {
+      parts[0] = pieces.join('') + parts[0];
+      pieces = [];
+      yield* parts;
+    }
+    pieces.push(last);
   }
+  const rest = pieces.join('');
   if (rest) yield rest;
 }
 
