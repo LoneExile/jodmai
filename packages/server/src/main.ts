@@ -1,4 +1,5 @@
 /** Starts the server. */
+import type { Server } from 'node:http';
 import { serve } from '@hono/node-server';
 import { AUTH_SERV_ID } from '@jodmai/providers/cloudflare/inbound';
 import { generateSetupCode, isClaimed } from './auth/setup.ts';
@@ -7,6 +8,7 @@ import { ConfigError, loadConfig } from './config.ts';
 import { createDb } from './db/client.ts';
 import { migrate } from './db/migrate.ts';
 import { createApp } from './http/app.ts';
+import { closeServer } from './http/close.ts';
 import { createPullStatus, openMailSource, runPuller } from './ingest/puller.ts';
 import { runIndexer } from './ingest/runner.ts';
 import { consoleLog as log } from './log.ts';
@@ -130,18 +132,17 @@ try {
   );
   const notifier = runNotifier({ db, log, clock, send }, stop.signal);
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => {
+    process.once(signal, async () => {
       stop.abort();
-      server.close(async () => {
-        // The message in hand is finished; being killed first loses nothing either.
-        await reconnect.idle();
-        await live.close();
-        await indexer;
-        await sweep;
-        await notifier;
-        await reader.close();
-        await db.destroy();
-      });
+      await closeServer(server as Server);
+      // The message in hand is finished; being killed first loses nothing either.
+      await reconnect.idle();
+      await live.close();
+      await indexer;
+      await sweep;
+      await notifier;
+      await reader.close();
+      await db.destroy();
     });
   }
 } catch (error) {
