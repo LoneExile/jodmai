@@ -6,6 +6,7 @@ import {
   endSession,
   endSessions,
   forgetDetached,
+  holdsOwnSignIn,
   listDevices,
   noteRemoved,
   SESSION_COOKIE,
@@ -141,9 +142,25 @@ export function authRoutes(deps: Deps): Hono<Env> {
     c.json(await listDevices(db, c.var.user.id, c.var.session.hash, clock())),
   );
 
+  /**
+   * A sign-on provider that is broken into must not be able to sign his own devices out, which
+   * removes what was written on them and not sent: such a sign-in ends only its own kind.
+   */
+  const ofItsKind = async (c: Context<Env>, which: { but?: string; id?: string }) => {
+    if (c.var.session.by !== 'oidc') return {};
+    if (!(await holdsOwnSignIn(db, c.var.user.id, clock(), which)))
+      return { viaOidc: true as const };
+    const error = 'use your passkey to sign out a device that did not use single sign-on';
+    return c.json({ error, fresh: true }, 403);
+  };
+
   routes.post('/sessions/end-others', async (c) => {
-    await endSessions(db, c.var.user.id, clock(), { but: c.var.session.hash });
-    await forgetDetached(db, c.var.user.id);
+    const which = { but: c.var.session.hash };
+    const only = await ofItsKind(c, which);
+    if (only instanceof Response) return only;
+    await endSessions(db, c.var.user.id, clock(), { ...which, ...only });
+    // Those left subscribed by sign-ins that ran out are not this one's to drop.
+    if (!only.viaOidc) await forgetDetached(db, c.var.user.id);
     return c.body(null, 204);
   });
 
@@ -151,7 +168,10 @@ export function authRoutes(deps: Deps): Hono<Env> {
     const id = c.req.param('id');
     // Not this one: a device signs itself out, and removes what it has as it does.
     const which = { id, but: c.var.session.hash };
-    const ended = isId(id) ? await endSessions(db, c.var.user.id, clock(), which) : 0;
+    if (!isId(id)) return c.json({ error: 'not found' }, 404);
+    const only = await ofItsKind(c, which);
+    if (only instanceof Response) return only;
+    const ended = await endSessions(db, c.var.user.id, clock(), { ...which, ...only });
     return ended > 0 ? c.body(null, 204) : c.json({ error: 'not found' }, 404);
   });
 

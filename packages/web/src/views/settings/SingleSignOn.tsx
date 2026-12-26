@@ -33,9 +33,14 @@ export function SingleSignOn() {
       <h2 className="font-semibold">Single sign-on</h2>
       <p className="text-small text-text-muted">
         A linked account can sign in to read and write. It cannot add a passkey, link another
-        account or change where your mail goes.
+        account, change where your mail goes or sign out your passkey devices.
         {!sso.data.configured && ' Single sign-on is switched off on this server.'}
       </p>
+      {sso.data.linked.length > 0 && (
+        <p className="text-small text-text-muted">
+          Closing an account at your provider does not sign out what it let in here. Unlink does.
+        </p>
+      )}
       {came && (
         <p role="status" className="text-small">
           {came}

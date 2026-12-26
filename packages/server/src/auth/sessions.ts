@@ -161,6 +161,28 @@ export async function dropReplaced(db: Db, token: string): Promise<void> {
   await endSession(db, token);
 }
 
+/** Which sign-ins: all but one, or one. */
+type Ending = { but?: string; id?: string };
+
+/** Whether any sign-in among these, still standing, began without a sign-on provider. */
+export async function holdsOwnSignIn(
+  db: Db,
+  userId: string,
+  now: Date,
+  which: Ending,
+): Promise<boolean> {
+  let own = db
+    .selectFrom('sessions')
+    .select('id')
+    .where('user_id', '=', userId)
+    .where('ended_at', 'is', null)
+    .where('expires_at', '>', now)
+    .where('via_oidc', '=', false);
+  if (which.but) own = own.where('token_hash', '!=', which.but);
+  if (which.id) own = own.where('id', '=', which.id);
+  return !!(await own.limit(1).executeTakeFirst());
+}
+
 /**
  * Signs devices out from elsewhere: all of a user's, or those `which` names. Each is told of
  * no more mail, and is remembered as ended, not yet known to have removed what it kept.
@@ -169,7 +191,7 @@ export async function endSessions(
   db: Db,
   userId: string,
   now: Date,
-  which: { but?: string; id?: string; passkeyId?: string; oidcIdentityId?: string } = {},
+  which: Ending & { passkeyId?: string; oidcIdentityId?: string; viaOidc?: true } = {},
 ): Promise<number> {
   // Signing a device out must hold although its browser is still signed in at the provider.
   if (!which.oidcIdentityId) {
@@ -184,6 +206,7 @@ export async function endSessions(
   if (which.but) ending = ending.where('token_hash', '!=', which.but);
   if (which.id) ending = ending.where('id', '=', which.id);
   if (which.passkeyId) ending = ending.where('passkey_id', '=', which.passkeyId);
+  if (which.viaOidc) ending = ending.where('via_oidc', '=', true);
   if (which.oidcIdentityId) {
     ending = ending.where('oidc_identity_id', '=', which.oidcIdentityId);
   }

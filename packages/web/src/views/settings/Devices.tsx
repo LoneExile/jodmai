@@ -7,6 +7,7 @@ import { setKeeping, useKeeping } from '../../api/kept.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { NeedsServer } from '../../components/NeedsServer.tsx';
+import { asksSignIn, SignInAgain } from '../../components/SignInAgain.tsx';
 import { Switch } from '../../components/Switch.tsx';
 import { fullTime } from '../desk/format.ts';
 import { deviceName } from './deviceName.ts';
@@ -50,7 +51,12 @@ export function Devices() {
   const here = listed.find((device) => device.current);
   const others = listed.filter((device) => !device.current && !device.ended);
   const gone = listed.filter((device) => device.ended);
-  const failed = devices.error ?? one.error ?? all.error;
+  const failed = [devices.error, one.error, all.error].find((error) => error && !asksSignIn(error));
+  const again = asksSignIn(one.error)
+    ? () => one.mutate(one.variables as string)
+    : asksSignIn(all.error)
+      ? () => all.mutate()
+      : null;
   return (
     <div className="max-w-2xl p-5 md:p-8">
       <h1 className="text-title font-bold">Devices</h1>
@@ -69,6 +75,14 @@ export function Devices() {
       </ul>
       {failed && <Alert>{explain(failed)}</Alert>}
       <NeedsServer>
+        {again && (
+          <div className="mt-4">
+            <SignInAgain
+              why="signing out a device that did not use single sign-on takes your passkey."
+              onDone={again}
+            />
+          </div>
+        )}
         <h2 className="mt-6 font-semibold">Also signed in</h2>
         {others.length === 0 && <p className="py-2 text-small text-text-muted">No other device.</p>}
         <ul>

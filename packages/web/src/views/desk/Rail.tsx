@@ -21,6 +21,7 @@ import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { LayoutButton } from '../../components/LayoutButton.tsx';
 import { Licences } from '../../components/Licences.tsx';
+import { asksSignIn, SignInAgain } from '../../components/SignInAgain.tsx';
 import { isBlank, syncDrafts } from '../../drafts/open.ts';
 import { localDrafts } from '../../drafts/store.ts';
 import { navigate } from '../../navigate.ts';
@@ -157,7 +158,14 @@ export function Account({ me, inSettings = false }: { me: Me; inSettings?: boole
           Sign out all other devices
         </Button>
       )}
-      {others.isError && <Alert>{explain(others.error)}</Alert>}
+      {asksSignIn(others.error) ? (
+        <SignInAgain
+          why="signing out a device that did not use single sign-on takes your passkey."
+          onDone={() => others.mutate()}
+        />
+      ) : (
+        others.isError && <Alert>{explain(others.error)}</Alert>
+      )}
       <Licences className="px-3" />
     </div>
   );

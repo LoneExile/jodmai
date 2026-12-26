@@ -202,6 +202,47 @@ describe('what a single sign-on may do', () => {
     await throughProvider(device);
   });
 
+  it('signs out only its own kind of device, until the passkey is used', async () => {
+    const sibling = h.browser();
+    await throughProvider(sibling);
+    const here = await jsonOf<{ id: string; current: boolean }[]>(
+      await device.request('/api/sessions'),
+    );
+    const mine = here.find((one) => one.current)?.id;
+    const standing = await h.db
+      .selectFrom('sessions')
+      .select(['id', 'via_oidc'])
+      .where('ended_at', 'is', null)
+      .execute();
+    const passkey = standing.find((one) => !one.via_oidc)?.id;
+    const other = standing.find((one) => one.via_oidc && one.id !== mine)?.id;
+
+    for (const path of [`/api/sessions/${passkey}/end`, '/api/sessions/end-others']) {
+      const response = await device.post(path);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ fresh: true });
+    }
+    expect([await signedIn(owner), await signedIn(sibling)]).toEqual([true, true]);
+    expect((await device.post(`/api/sessions/${other}/end`)).status).toBe(204);
+    expect([await signedIn(owner), await signedIn(sibling)]).toEqual([true, false]);
+
+    // With no passkey device left standing, all the others are its to sign out.
+    await owner.post('/api/auth/logout');
+    const third = h.browser();
+    await throughProvider(third);
+    expect((await device.post('/api/sessions/end-others')).status).toBe(204);
+    expect([await signedIn(third), await signedIn(device)]).toEqual([false, true]);
+
+    // The passkey on this device makes it his own sign-in.
+    const phone = h.browser();
+    for (const browser of [phone, device]) {
+      const options = await jsonOf(await browser.post('/api/auth/passkey/options'));
+      await browser.post('/api/auth/passkey/verify', { response: key.signIn(options.challenge) });
+    }
+    expect((await device.post('/api/sessions/end-others')).status).toBe(204);
+    expect(await signedIn(phone)).toBe(false);
+  });
+
   it('reads, but adds no passkey, links nothing and moves no mail, however new it is', async () => {
     expect((await device.request('/api/threads')).status).toBe(200);
     for (const path of ['/api/passkeys/register/options', '/api/sso/link']) {

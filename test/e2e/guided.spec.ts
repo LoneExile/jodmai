@@ -175,6 +175,7 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
 
 test('single sign-on lets in the linked account alone, and cannot move the mail', async ({
   page,
+  browser,
 }) => {
   await virtualAuthenticator(page);
   // The server's owner from the test before; this browser has no passkey of his, so it
@@ -188,7 +189,29 @@ test('single sign-on lets in the linked account alone, and cannot move the mail'
   await expect(page.getByRole('status').filter({ hasText: 'linked' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Single sign-on' })).toContainText('arin');
 
-  await press(page, 'Sign out');
+  // A device that came by single sign-on does not sign the passkey device out by itself, and
+  // says first what goes with a device.
+  const elsewhere = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  const other = await elsewhere.newPage();
+  await other.goto('/');
+  await press(other, 'Sign in with single sign-on');
+  await press(other, 'Do not keep it');
+  await other.goto('/settings/devices');
+  let asked = '';
+  other.once('dialog', (dialog) => {
+    asked = dialog.message();
+    void dialog.accept();
+  });
+  await press(other, 'Sign out all other devices');
+  await expect(other.getByRole('region', { name: 'Confirm it is you' })).toBeVisible();
+  expect(asked).toContain('not yet sent');
+  expect((await page.request.get('/api/me')).status()).toBe(200);
+  await other.screenshot({ path: test.info().outputPath('asks-for-passkey.png') });
+  await elsewhere.close();
+
+  // Its own, not the one beside the other device.
+  const settings = page.getByRole('navigation', { name: 'Settings' });
+  await settings.getByRole('button', { name: 'Sign out', exact: true }).click();
   await press(page, 'Sign in with single sign-on');
   await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
   // Signed in this moment, and still not enough to change where mail goes.

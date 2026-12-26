@@ -113,6 +113,8 @@ export type Listed = {
   count: number;
   attachments: number;
   marks: Marks;
+  /** Listed among Spam because he blocked who sent it. */
+  blocked?: true;
 };
 
 /** Where a mail a search found lies, when not among the ordinary ones. */
@@ -138,6 +140,8 @@ export type FoundFile = {
   from: Person;
   at: string;
   place: Aside;
+  /** It lies in Spam because he blocked who sent it. */
+  blocked?: true;
 };
 
 /** Somebody whose name or address answers a search, and the conversation of Talk with them. */
@@ -422,7 +426,8 @@ export type ChatFile = {
 
 /** What is so of every device signed out from elsewhere, said where it is done. */
 export const STILL_HELD =
-  'A device that is offline keeps its copy of your mail until it next reaches this server.';
+  'What was written on a signed-out device and not yet sent is deleted, with its copy of your ' +
+  'mail. A device that is offline keeps both until it next reaches this server.';
 
 /** A device that is signed in, or was until it was signed out from elsewhere. */
 export type Device = {
