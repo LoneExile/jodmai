@@ -158,9 +158,10 @@ Press `?` for the list of keys, or `Ctrl+K` (`Cmd+K` on a Mac) to type what you 
 ## Without a network
 
 The newest 200 messages are kept in the browser, so the app opens and they can be read with no
-network, in the layout you use. Attached files are not kept. Drafts stay; sending waits until you
-are online. Signing out removes the kept mail from the device. Browsers allow this only over HTTPS
-(or on `http://localhost`).
+network, in the layout you use. Attached files are not kept. You can write, and your drafts stay.
+What needs the server (sending, replying, archiving, deleting and the rest) is greyed out until it
+answers again, and nothing is queued to happen later. Signing out removes the kept mail from the
+device. Browsers allow this only over HTTPS (or on `http://localhost`).
 
 ## Notifications
 

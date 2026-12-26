@@ -1,7 +1,9 @@
 /** Where a draft's words are: in the browser, where newer ones may wait, or on the server. */
+
 import type { Draft, DraftListed } from '@jodmai/core/api';
 import { ApiError } from '../api/client.ts';
 import { createDraft, type Fields, fetchDraft, fetchDrafts, updateDraft } from '../api/drafts.ts';
+import { isReachable } from '../api/kept.ts';
 import { DraftSaver, holds, type LocalDraft, type Remote } from './saver.ts';
 import { localDrafts } from './store.ts';
 
@@ -57,7 +59,8 @@ export async function openDraft(key: string, onKey: (key: string) => void): Prom
   const local = await localDrafts.get(key);
   const id = local?.id ?? (key.startsWith('new-') ? null : key);
   let server: Draft | null = null;
-  if (id) {
+  // With no server, what was written here stands: the copy kept of it may be older.
+  if (id && (isReachable() || !local)) {
     server = await fetchDraft(id).catch((error) => {
       // Gone there, only what was written here and never saved is still worth showing.
       if (error instanceof ApiError && error.status === 404) return null;

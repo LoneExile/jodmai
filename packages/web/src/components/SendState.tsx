@@ -1,4 +1,5 @@
 /** Where a mail of his stands once Send was pressed. */
+
 import type { SendState } from '@jodmai/core/api';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleAlert } from 'lucide-react';
@@ -7,6 +8,7 @@ import { fetchDraft, sendDraft } from '../api/drafts.ts';
 import { type Listed, listDrafts } from '../drafts/open.ts';
 import { Button } from './Button.tsx';
 import { useCompose } from './ComposeProvider.tsx';
+import { NeedsServer } from './NeedsServer.tsx';
 import { inWords } from './Recipients.tsx';
 import { TOAST } from './UndoToast.tsx';
 
@@ -51,20 +53,22 @@ export function SendPanel({ send, busy, onRetry, onArrived, onDiscard }: PanelPr
           ? 'Ask them before sending it again.'
           : 'Your message is safe in Drafts: change it and send, or try again.'}
       </p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <Button variant="secondary" disabled={busy} onClick={onRetry}>
-          {unknown ? 'Send again' : 'Retry'}
-        </Button>
-        {unknown ? (
-          <Button variant="link" disabled={busy} onClick={onArrived}>
-            It arrived
+      <NeedsServer>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button variant="secondary" disabled={busy} onClick={onRetry}>
+            {unknown ? 'Send again' : 'Retry'}
           </Button>
-        ) : (
-          <Button variant="link" disabled={busy} onClick={onDiscard}>
-            Discard this send
-          </Button>
-        )}
-      </div>
+          {unknown ? (
+            <Button variant="link" disabled={busy} onClick={onArrived}>
+              It arrived
+            </Button>
+          ) : (
+            <Button variant="link" disabled={busy} onClick={onDiscard}>
+              Discard this send
+            </Button>
+          )}
+        </div>
+      </NeedsServer>
     </div>
   );
 }
@@ -99,11 +103,13 @@ export function SendLine({ send }: { send: SendState }) {
       <span className={send.state === 'failed' || send.state === 'unknown' ? 'text-danger' : ''}>
         {words}
       </span>
-      {send.state === 'queued' && (
-        <Button variant="link" onClick={() => compose.undo(send.outboxId, send.draftId)}>
-          Undo
-        </Button>
-      )}
+      <NeedsServer>
+        {send.state === 'queued' && (
+          <Button variant="link" onClick={() => compose.undo(send.outboxId, send.draftId)}>
+            Undo
+          </Button>
+        )}
+      </NeedsServer>
       {(send.state === 'failed' || send.state === 'unknown') && (
         <Button variant="link" onClick={() => compose.open(send.draftId)}>
           Open draft
@@ -165,11 +171,13 @@ export function Failures() {
         {draft.state === 'failed' ? 'Could not send to ' : 'May not have been sent to '}
         {name(draft)}
       </button>
-      {draft.state === 'failed' && (
-        <button type="button" onClick={retry} className="h-9 font-semibold underline">
-          Retry
-        </button>
-      )}
+      <NeedsServer>
+        {draft.state === 'failed' && (
+          <button type="button" onClick={retry} className="h-9 font-semibold underline">
+            Retry
+          </button>
+        )}
+      </NeedsServer>
       <button type="button" onClick={close} className="h-9 underline">
         Close
       </button>

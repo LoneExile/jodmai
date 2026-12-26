@@ -1,9 +1,11 @@
 /** One mail on a page of its own, as it was laid out. */
+
 import type { ChatMessage } from '@jodmai/core/api';
 import type { ReplyMode } from '@jodmai/core/reply';
 import { Archive, ArrowLeft, Forward, Reply, ReplyAll } from 'lucide-react';
 import { useEffect } from 'react';
 import { Button } from '../../components/Button.tsx';
+import { NeedsServer } from '../../components/NeedsServer.tsx';
 import { hasThai } from '../desk/format.ts';
 import { Message } from '../desk/Message.tsx';
 
@@ -50,13 +52,15 @@ export function LetterView({
           Back to conversation
         </Button>
         <span className="ml-auto" />
-        {message && (
-          <>
-            {icon('Reply', Reply, () => onReply('sender'))}
-            {icon('Forward', Forward, () => onReply('forward'))}
-            {icon('Archive', Archive, onArchive)}
-          </>
-        )}
+        <NeedsServer>
+          {message && (
+            <>
+              {icon('Reply', Reply, () => onReply('sender'))}
+              {icon('Forward', Forward, () => onReply('forward'))}
+              {icon('Archive', Archive, onArchive)}
+            </>
+          )}
+        </NeedsServer>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[680px] px-4 py-6 md:py-8">
@@ -69,18 +73,20 @@ export function LetterView({
                 {message.subject || '(no subject)'}
               </h2>
               <Message key={message.id} summary={message} first />
-              <div className="mt-4 flex flex-wrap gap-2">
-                <Button onClick={() => onReply('sender')}>
-                  <Reply className="size-4" aria-hidden="true" />
-                  Write back
-                </Button>
-                {several && (
-                  <Button variant="link" onClick={() => onReply('all')}>
-                    <ReplyAll className="size-4" aria-hidden="true" />
-                    Reply to everyone
+              <NeedsServer>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Button onClick={() => onReply('sender')}>
+                    <Reply className="size-4" aria-hidden="true" />
+                    Write back
                   </Button>
-                )}
-              </div>
+                  {several && (
+                    <Button variant="link" onClick={() => onReply('all')}>
+                      <ReplyAll className="size-4" aria-hidden="true" />
+                      Reply to everyone
+                    </Button>
+                  )}
+                </div>
+              </NeedsServer>
             </>
           ) : (
             <p className="text-text-muted">

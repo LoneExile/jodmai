@@ -2,11 +2,13 @@
  * Which of the two layouts shows the mail. The account keeps the choice; an address of the
  * other layout, such as a notification's, is read as the same place in this one.
  */
+
 import type { Settings } from '@jodmai/core/api';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, use, useEffect, useRef, useState } from 'react';
 import { placeInDesk, placeInTalk } from './api/chats.ts';
 import { explain } from './api/errors.ts';
+import { isReachable, subscribe } from './api/kept.ts';
 import { fetchSettings, saveLayout } from './api/settings.ts';
 import { navigate } from './navigate.ts';
 import { useKeys } from './views/desk/keys.ts';
@@ -83,8 +85,11 @@ export function LayoutProvider({ path, children }: { path: string; children: Rea
     };
   }, [astray, layout, path]);
 
+  // What was said while the server was out of reach is over once it answers.
+  useEffect(() => subscribe(() => isReachable() && setFailed('')), []);
   const choose = async (to: Layout) => {
     if (to === layout) return;
+    if (!isReachable()) return setFailed('You are offline, so the layout stays as it is.');
     const place = neither(path) ? null : await across(to, path);
     // Both at once, so the old layout is never shown the new address.
     setPicked(to);

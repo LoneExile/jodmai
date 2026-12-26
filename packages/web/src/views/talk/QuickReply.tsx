@@ -3,6 +3,7 @@
  * saves one: his words apart from the signature and quote that go under them. Who it goes to,
  * and from which address, is shown before Send.
  */
+
 import type { ChatView, Draft, DraftFile, Recipient, Replaced } from '@jodmai/core/api';
 import type { ReplyMode } from '@jodmai/core/reply';
 import { replySubject } from '@jodmai/core/subject';
@@ -19,6 +20,7 @@ import {
   sendDraft,
   uploadFile,
 } from '../../api/drafts.ts';
+import { useOffline } from '../../api/kept.ts';
 import { refresh } from '../../api/live.ts';
 import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
@@ -50,6 +52,7 @@ export function QuickReply({
   input: RefObject<HTMLTextAreaElement | null>;
 }) {
   const compose = useCompose();
+  const offline = useOffline();
   const queries = useQueryClient();
   const [anyway, setAnyway] = useState(false);
   const [words, setWords] = useState(() => localStorage.getItem(kept(chat.id)) ?? '');
@@ -618,9 +621,9 @@ export function QuickReply({
             type="button"
             aria-label={label}
             title={label}
-            disabled={!address.data || busy}
+            disabled={offline || !address.data || busy}
             onClick={() => ref.current?.click()}
-            className={`flex size-9 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover pointer-coarse:size-11 ${Icon === Image ? 'max-md:hidden' : ''}`}
+            className={`flex size-9 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover disabled:opacity-40 pointer-coarse:size-11 ${Icon === Image ? 'max-md:hidden' : ''}`}
           >
             <Icon className="size-5" aria-hidden="true" />
           </button>
@@ -662,15 +665,15 @@ export function QuickReply({
           type="button"
           aria-label="Open in the editor"
           title="Open in the editor"
-          disabled={!address.data || busy}
+          disabled={offline || !address.data || busy}
           onClick={() => void widen()}
-          className="flex size-9 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover max-md:hidden"
+          className="flex size-9 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover disabled:opacity-40 max-md:hidden"
         >
           <Maximize2 className="size-4" aria-hidden="true" />
         </button>
         <Button
           aria-label="Send"
-          disabled={empty || busy || locked || conflict || !to}
+          disabled={offline || empty || busy || locked || conflict || !to}
           onClick={() => void send()}
           className="shrink-0 max-md:size-11 max-md:px-0"
         >
@@ -681,7 +684,7 @@ export function QuickReply({
       {askFile && (
         <p role="alert" className="flex flex-wrap items-center gap-3 pt-2 text-small">
           You wrote about a file, and none is attached.
-          <Button variant="link" onClick={() => void send(true)}>
+          <Button variant="link" disabled={offline} onClick={() => void send(true)}>
             Send without one
           </Button>
         </p>

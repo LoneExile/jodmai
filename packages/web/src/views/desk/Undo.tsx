@@ -1,5 +1,7 @@
 /** Says what was just done, with the way back, for a while. */
+
 import { useEffect } from 'react';
+import { NeedsServer } from '../../components/NeedsServer.tsx';
 
 const SHOWN_MS = 8000;
 
@@ -17,13 +19,15 @@ export function Undo({ done, onUndo, onDone }: { done: Undoable; onUndo(): void;
       className="fixed bottom-20 left-1/2 z-20 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-4 rounded-lg bg-text px-4 py-2 text-bg shadow-lg md:bottom-6"
     >
       <span>{done.said}</span>
-      <button
-        type="button"
-        onClick={onUndo}
-        className="h-9 font-semibold underline pointer-coarse:h-11"
-      >
-        Undo
-      </button>
+      <NeedsServer>
+        <button
+          type="button"
+          onClick={onUndo}
+          className="h-9 font-semibold underline pointer-coarse:h-11"
+        >
+          Undo
+        </button>
+      </NeedsServer>
     </div>
   );
 }

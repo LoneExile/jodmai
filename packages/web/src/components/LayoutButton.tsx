@@ -1,5 +1,6 @@
 import { Check, type LucideIcon, MessagesSquare, PanelLeft } from 'lucide-react';
 import { useId } from 'react';
+import { useOffline } from '../api/kept.ts';
 import { type Layout, useLayout } from '../layout.tsx';
 
 export const LAYOUTS: Record<Layout, { name: string; Icon: LucideIcon; says: string }> = {
@@ -13,18 +14,21 @@ const KEY = 'rounded-sm border border-line bg-bg px-2 text-caption font-semibold
 export function LayoutButton({ compact = false, place }: { compact?: boolean; place: string }) {
   const { layout, choose } = useLayout();
   const menu = useId();
+  // Only the mail of the layout in use is kept on the device.
+  const offline = useOffline();
   const { name, Icon } = LAYOUTS[layout];
   return (
     <>
       <button
         type="button"
         popoverTarget={menu}
+        disabled={offline}
         aria-label={compact ? 'Layout' : undefined}
         title={compact ? 'Layout' : undefined}
         className={
           compact
-            ? 'flex size-9 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text pointer-coarse:size-11'
-            : 'inline-flex h-9 items-center gap-2 rounded-md px-3 text-ui hover:bg-bg-hover pointer-coarse:h-11'
+            ? 'flex size-9 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text disabled:opacity-40 pointer-coarse:size-11'
+            : 'inline-flex h-9 items-center gap-2 rounded-md px-3 text-ui hover:bg-bg-hover disabled:opacity-40 pointer-coarse:h-11'
         }
       >
         <Icon className={compact ? 'size-5' : 'size-4'} aria-hidden="true" />

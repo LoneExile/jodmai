@@ -14,6 +14,7 @@ import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
 import { Fallible } from '../../components/Fallible.tsx';
 import { MessageFrame } from '../../components/MessageFrame.tsx';
+import { NeedsServer, ServerLink } from '../../components/NeedsServer.tsx';
 import { SendLine } from '../../components/SendState.tsx';
 import { type Cleaned, sanitizeMailHtml } from '../../components/sanitize.ts';
 import { Avatar } from './Avatar.tsx';
@@ -78,13 +79,13 @@ export function Words({ text, off }: { text: string; off: boolean }) {
 
 function Original({ message }: { message: MessageView }) {
   return (
-    <a
+    <ServerLink
       href={`/api/messages/${message.id}/raw`}
       download
       className="font-semibold text-accent underline"
     >
       Download the original
-    </a>
+    </ServerLink>
   );
 }
 
@@ -251,19 +252,21 @@ function HtmlBody({
         </button>
       )}
       {cleaned.blockedRemote > 0 && !pictures.shown && (
-        <PicturesBlocked message={message} onShow={pictures.show} />
+        <NeedsServer>
+          <PicturesBlocked message={message} onShow={pictures.show} />
+        </NeedsServer>
       )}
       {pictures.failed && <Alert>{explain(pictures.failed)}</Alert>}
       {picturesTooLarge && (
         <p className="mb-2 text-small text-text-muted">
           The pictures in this message are too large to show here.{' '}
-          <a
+          <ServerLink
             href={`/api/messages/${message.id}/raw`}
             download
             className="font-semibold text-accent underline"
           >
             Download the original
-          </a>
+          </ServerLink>
         </p>
       )}
       <Elsewhere links={cleaned.elsewhere} />
@@ -301,7 +304,7 @@ function FileCards({ files }: { files: Attachment[] }) {
         const Icon = file.contentType.startsWith('image/') ? ImageIcon : FileText;
         return (
           <li key={file.id} className="min-w-0">
-            <a
+            <ServerLink
               href={`/api/attachments/${file.id}`}
               download={file.filename}
               className="flex items-center gap-3 rounded-md border border-line p-3 hover:bg-bg-hover"
@@ -311,7 +314,7 @@ function FileCards({ files }: { files: Attachment[] }) {
                 <span className="block truncate text-small font-semibold">{file.filename}</span>
                 <span className="block text-caption text-text-muted">{fileSize(file.size)}</span>
               </span>
-            </a>
+            </ServerLink>
           </li>
         );
       })}
@@ -654,22 +657,28 @@ export function Message({
           </p>
         </div>
         <span className="shrink-0 text-caption text-text-muted">{fullTime(summary.at)}</span>
-        {message.data?.unsubscribable && <Unsubscribe id={summary.id} from={name} />}
-        <a
+        {message.data?.unsubscribable && (
+          <NeedsServer>
+            <Unsubscribe id={summary.id} from={name} />
+          </NeedsServer>
+        )}
+        <ServerLink
           href={`/api/messages/${summary.id}/raw`}
           download
           title="Download the original"
           className="rounded-sm p-1 text-text-muted hover:bg-bg-hover"
         >
           <Download className="size-4" aria-label="Download the original" />
-        </a>
+        </ServerLink>
       </header>
       {summary.send && <SendLine send={summary.send} />}
       {message.isError && <Alert>{explain(message.error)}</Alert>}
       {message.isPending && <p className="text-text-muted">Loading…</p>}
       {message.data && (
         <>
-          <Warnings message={message.data} onSpam={onSpam} />
+          <NeedsServer>
+            <Warnings message={message.data} onSpam={onSpam} />
+          </NeedsServer>
           <Notes message={message.data} />
           <LinksOff linksOff={message.data.linksOff} />
           <Content message={message.data} />

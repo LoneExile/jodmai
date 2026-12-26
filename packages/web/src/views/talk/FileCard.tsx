@@ -1,4 +1,5 @@
 import { FileText, Image } from 'lucide-react';
+import { ServerLink } from '../../components/NeedsServer.tsx';
 import { fileSize } from '../desk/format.ts';
 
 export function FileCard({
@@ -11,7 +12,7 @@ export function FileCard({
 }) {
   const Icon = file.contentType.startsWith('image/') ? Image : FileText;
   return (
-    <a
+    <ServerLink
       href={`/api/attachments/${file.id}`}
       download={file.filename}
       className="flex items-center gap-3 rounded-md border border-line bg-bg p-3 hover:bg-bg-hover"
@@ -24,6 +25,6 @@ export function FileCard({
           {note && ` · ${note}`}
         </span>
       </span>
-    </a>
+    </ServerLink>
   );
 }

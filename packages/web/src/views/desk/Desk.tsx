@@ -26,6 +26,7 @@ import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
 import { Wordmark } from '../../components/Logo.tsx';
 import { Marked } from '../../components/Marked.tsx';
+import { NeedsServer } from '../../components/NeedsServer.tsx';
 import { OfflineNotice } from '../../components/OfflineNotice.tsx';
 import { focusSearch, SearchField } from '../../components/SearchField.tsx';
 import { useDrafts } from '../../components/SendState.tsx';
@@ -191,37 +192,39 @@ export function Conversation({
           <ArrowLeft className="size-5" aria-hidden="true" />
           <span className="text-heading font-semibold">{NAMES[folder]}</span>
         </button>
-        {target && (
-          <div className="flex items-center gap-1 max-md:hidden">
-            {(
-              [
-                ['Reply', Reply, 'sender'],
-                ['Reply to all', ReplyAll, 'all'],
-                ['Forward', Forward, 'forward'],
-              ] as const
-            ).map(([label, Icon, mode]) => (
-              <button
-                key={mode}
-                type="button"
-                aria-label={label}
-                title={label}
-                onClick={() => answer(mode)}
-                className="flex size-9 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text pointer-coarse:size-11"
-              >
-                <Icon className="size-5" aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-        )}
-        {newest && (
-          <Toolbar
-            folder={folder}
-            starred={newest.starred}
-            labels={newest.labels}
-            latest={incoming ? { id: incoming.id, suspicious: incoming.marks.suspicious } : null}
-            onDoing={(action, labelId) => void doing(action, labelId)}
-          />
-        )}
+        <NeedsServer>
+          {target && (
+            <div className="flex items-center gap-1 max-md:hidden">
+              {(
+                [
+                  ['Reply', Reply, 'sender'],
+                  ['Reply to all', ReplyAll, 'all'],
+                  ['Forward', Forward, 'forward'],
+                ] as const
+              ).map(([label, Icon, mode]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-label={label}
+                  title={label}
+                  onClick={() => answer(mode)}
+                  className="flex size-9 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text pointer-coarse:size-11"
+                >
+                  <Icon className="size-5" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          )}
+          {newest && (
+            <Toolbar
+              folder={folder}
+              starred={newest.starred}
+              labels={newest.labels}
+              latest={incoming ? { id: incoming.id, suspicious: incoming.marks.suspicious } : null}
+              onDoing={(action, labelId) => void doing(action, labelId)}
+            />
+          )}
+        </NeedsServer>
       </div>
       <div className="max-w-4xl p-4 md:p-8">
         {failed && <Alert>{failed}</Alert>}
@@ -252,50 +255,54 @@ export function Conversation({
                 onSpam={folder === 'junk' ? undefined : () => void doing('junk')}
               />
             ))}
-            {target && (
-              <div className="mt-4 flex flex-wrap gap-2 max-md:hidden">
-                <Button variant="secondary" onClick={() => answer(several ? 'all' : 'sender')}>
-                  {several ? (
-                    <ReplyAll className="size-4" aria-hidden="true" />
-                  ) : (
-                    <Reply className="size-4" aria-hidden="true" />
-                  )}
-                  {several ? 'Reply all' : 'Reply'}
-                </Button>
-                <Button variant="link" onClick={() => answer('forward')}>
-                  <Forward className="size-4" aria-hidden="true" />
-                  Forward
-                </Button>
-              </div>
-            )}
+            <NeedsServer>
+              {target && (
+                <div className="mt-4 flex flex-wrap gap-2 max-md:hidden">
+                  <Button variant="secondary" onClick={() => answer(several ? 'all' : 'sender')}>
+                    {several ? (
+                      <ReplyAll className="size-4" aria-hidden="true" />
+                    ) : (
+                      <Reply className="size-4" aria-hidden="true" />
+                    )}
+                    {several ? 'Reply all' : 'Reply'}
+                  </Button>
+                  <Button variant="link" onClick={() => answer('forward')}>
+                    <Forward className="size-4" aria-hidden="true" />
+                    Forward
+                  </Button>
+                </div>
+              )}
+            </NeedsServer>
           </>
         )}
       </div>
-      {target && (
-        <div className="sticky bottom-0 flex gap-2 border-t border-line bg-bg p-3 md:hidden">
-          <Button className="flex-1" onClick={() => answer(several ? 'all' : 'sender')}>
-            {several ? (
-              <ReplyAll className="size-4" aria-hidden="true" />
-            ) : (
-              <Reply className="size-4" aria-hidden="true" />
-            )}
-            {several ? 'Reply all' : 'Reply'}
-          </Button>
-          <Button variant="secondary" className="flex-1" onClick={() => answer('forward')}>
-            <Forward className="size-4" aria-hidden="true" />
-            Forward
-          </Button>
-          {several && (
-            <Button
-              variant="secondary"
-              aria-label="Reply to the sender"
-              onClick={() => answer('sender')}
-            >
-              <Reply className="size-4" aria-hidden="true" />
+      <NeedsServer>
+        {target && (
+          <div className="sticky bottom-0 flex gap-2 border-t border-line bg-bg p-3 md:hidden">
+            <Button className="flex-1" onClick={() => answer(several ? 'all' : 'sender')}>
+              {several ? (
+                <ReplyAll className="size-4" aria-hidden="true" />
+              ) : (
+                <Reply className="size-4" aria-hidden="true" />
+              )}
+              {several ? 'Reply all' : 'Reply'}
             </Button>
-          )}
-        </div>
-      )}
+            <Button variant="secondary" className="flex-1" onClick={() => answer('forward')}>
+              <Forward className="size-4" aria-hidden="true" />
+              Forward
+            </Button>
+            {several && (
+              <Button
+                variant="secondary"
+                aria-label="Reply to the sender"
+                onClick={() => answer('sender')}
+              >
+                <Reply className="size-4" aria-hidden="true" />
+              </Button>
+            )}
+          </div>
+        )}
+      </NeedsServer>
     </>
   );
 }

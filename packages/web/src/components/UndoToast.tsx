@@ -1,6 +1,8 @@
 /** The seconds in which a send can still be taken back. */
+
 import { Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { NeedsServer } from './NeedsServer.tsx';
 
 export type Pending = {
   outboxId: string;
@@ -39,9 +41,11 @@ export function UndoToast({ pending, onUndo, onGone }: Props) {
       <span className="min-w-0 flex-1 break-words">
         Sending to {pending.to} in {seconds} s
       </span>
-      <button type="button" onClick={onUndo} className="h-9 font-semibold underline">
-        Undo
-      </button>
+      <NeedsServer>
+        <button type="button" onClick={onUndo} className="h-9 font-semibold underline">
+          Undo
+        </button>
+      </NeedsServer>
     </div>
   );
 }

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { type Me, signOut, signOutOtherDevices } from '../../api/auth.ts';
 import { explain } from '../../api/errors.ts';
-import { wipe } from '../../api/kept.ts';
+import { useOffline, wipe } from '../../api/kept.ts';
 import { searchFor } from '../../api/search.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -120,6 +120,7 @@ export function Account({ me, inSettings = false }: { me: Me; inSettings?: boole
     onSuccess: (left) => (left ? queryClient.resetQueries() : undefined),
   });
   const others = useMutation({ mutationFn: signOutOtherDevices });
+  const offline = useOffline();
   return (
     <div className="flex flex-col items-start gap-1 text-small">
       <p className="px-3 text-text-muted">{me.name}</p>
@@ -133,7 +134,16 @@ export function Account({ me, inSettings = false }: { me: Me; inSettings?: boole
       <Button variant="quiet" onClick={() => leave.mutate()}>
         Sign out
       </Button>
-      <Button variant="quiet" disabled={others.isPending} onClick={() => others.mutate()}>
+      {leave.isError && (
+        <Alert>
+          {`Still signed in. ${explain(leave.error)} The copy of your mail on this device is removed.`}
+        </Alert>
+      )}
+      <Button
+        variant="quiet"
+        disabled={offline || others.isPending}
+        onClick={() => others.mutate()}
+      >
         Sign out all other devices
       </Button>
       {others.isSuccess && (

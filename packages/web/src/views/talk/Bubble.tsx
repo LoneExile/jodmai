@@ -2,6 +2,7 @@
  * One mail as a chat line: its own new words as plain text, never its HTML, with what it
  * quotes a press away.
  */
+
 import type { ChatMessage, Person } from '@jodmai/core/api';
 import type { ReplyMode } from '@jodmai/core/reply';
 import { useQueryClient } from '@tanstack/react-query';
@@ -9,6 +10,7 @@ import { BookOpen, Ellipsis, Forward, Image, Paperclip, Reply, ReplyAll } from '
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { refresh } from '../../api/live.ts';
 import { chooseNotify } from '../../api/push.ts';
+import { NeedsServer } from '../../components/NeedsServer.tsx';
 import { NotifyChoice } from '../../components/NotifyChoice.tsx';
 import { SendLine } from '../../components/SendState.tsx';
 import { Avatar } from '../desk/Avatar.tsx';
@@ -91,19 +93,23 @@ function Menu({ message, actions }: { message: ChatMessage; actions: MessageActi
           role="menu"
           className={`absolute bottom-full z-20 w-70 rounded-lg border border-line bg-bg-raised p-2 text-ui shadow-xl ${message.outgoing ? 'right-0' : 'left-0 max-md:right-0 max-md:left-auto'}`}
         >
-          <Item
-            icon={<Reply className="size-4" aria-hidden="true" />}
-            onClick={does(() => actions.reply(message.id, 'sender'))}
-          >
-            Reply
-          </Item>
-          {several && (
+          <NeedsServer>
             <Item
-              icon={<ReplyAll className="size-4" aria-hidden="true" />}
-              onClick={does(() => actions.reply(message.id, 'all'))}
+              icon={<Reply className="size-4" aria-hidden="true" />}
+              onClick={does(() => actions.reply(message.id, 'sender'))}
             >
-              Reply to everyone
+              Reply
             </Item>
+          </NeedsServer>
+          {several && (
+            <NeedsServer>
+              <Item
+                icon={<ReplyAll className="size-4" aria-hidden="true" />}
+                onClick={does(() => actions.reply(message.id, 'all'))}
+              >
+                Reply to everyone
+              </Item>
+            </NeedsServer>
           )}
           <Item
             icon={<BookOpen className="size-4" aria-hidden="true" />}
@@ -111,26 +117,30 @@ function Menu({ message, actions }: { message: ChatMessage; actions: MessageActi
           >
             Open as letter
           </Item>
-          <Item
-            icon={<Forward className="size-4" aria-hidden="true" />}
-            onClick={does(() => actions.forward(message.id))}
-          >
-            Forward
-          </Item>
-          {sender && (
-            <div className="mt-2 border-t border-line pt-2">
-              <p className="px-1 pb-1 text-caption text-text-muted">
-                Notify me about mail from {personName(message.from)}
-              </p>
-              <NotifyChoice
-                label={`Notify me about mail from ${personName(message.from)}`}
-                value={sender.notify}
-                onChoose={(choice) =>
-                  void chooseNotify(sender.personId, choice).then(() => refresh(queries))
-                }
-              />
-            </div>
-          )}
+          <NeedsServer>
+            <Item
+              icon={<Forward className="size-4" aria-hidden="true" />}
+              onClick={does(() => actions.forward(message.id))}
+            >
+              Forward
+            </Item>
+          </NeedsServer>
+          <NeedsServer>
+            {sender && (
+              <div className="mt-2 border-t border-line pt-2">
+                <p className="px-1 pb-1 text-caption text-text-muted">
+                  Notify me about mail from {personName(message.from)}
+                </p>
+                <NotifyChoice
+                  label={`Notify me about mail from ${personName(message.from)}`}
+                  value={sender.notify}
+                  onChoose={(choice) =>
+                    void chooseNotify(sender.personId, choice).then(() => refresh(queries))
+                  }
+                />
+              </div>
+            )}
+          </NeedsServer>
         </div>
       )}
     </div>

@@ -1,4 +1,5 @@
 /** Beside a conversation: whether it rings, who is in it, where it goes, and its files. */
+
 import type { ChatMember, ChatView, NotifyChoice as Choice } from '@jodmai/core/api';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Download, Eye, EyeOff, Paperclip, X } from 'lucide-react';
@@ -9,6 +10,7 @@ import { refresh } from '../../api/live.ts';
 import { chooseNotify } from '../../api/push.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
+import { NeedsServer, ServerLink } from '../../components/NeedsServer.tsx';
 import { NotifyChoice } from '../../components/NotifyChoice.tsx';
 import { why } from '../../components/why.ts';
 import { Avatar } from '../desk/Avatar.tsx';
@@ -55,14 +57,14 @@ function Files({ chat }: { chat: ChatView }) {
       </div>
       {!!files.data?.length && (
         <div className="p-4">
-          <a
+          <ServerLink
             href={`/api/chats/${chat.id}/files.zip`}
             download="files.zip"
             className="flex h-11 items-center justify-center gap-2 rounded-md border border-line font-semibold hover:bg-bg-hover"
           >
             <Download className="size-4" aria-hidden="true" />
             Download all, {fileSize(total)}
-          </a>
+          </ServerLink>
         </div>
       )}
     </>
@@ -101,46 +103,48 @@ function Member({
         <span className="text-small text-text-muted">{named(member.notify)}</span>
         <Chevron className="size-4 shrink-0 text-text-muted" aria-hidden="true" />
       </button>
-      {open && member.personId && (
-        <div className="flex flex-col items-start gap-2 pb-2">
-          <p className="text-caption text-text-muted">Notify me about mail from {name}</p>
-          <div className="w-full">
-            <NotifyChoice
-              label={`Notify me about mail from ${name}`}
-              value={member.notify}
-              onChoose={(choice) => onDone(() => chooseNotify(member.personId as string, choice))}
-            />
+      <NeedsServer>
+        {open && member.personId && (
+          <div className="flex flex-col items-start gap-2 pb-2">
+            <p className="text-caption text-text-muted">Notify me about mail from {name}</p>
+            <div className="w-full">
+              <NotifyChoice
+                label={`Notify me about mail from ${name}`}
+                value={member.notify}
+                onChoose={(choice) => onDone(() => chooseNotify(member.personId as string, choice))}
+              />
+            </div>
+            {!member.known && (
+              <Button
+                variant="link"
+                onClick={() => onDone(() => acceptPerson(member.personId as string))}
+              >
+                I know {shortName(member)}
+              </Button>
+            )}
+            {member.blocked ? (
+              <Button
+                variant="link"
+                onClick={() => onDone(() => unblockPerson(member.personId as string))}
+              >
+                <Eye className="size-4" aria-hidden="true" />
+                Unblock sender
+              </Button>
+            ) : (
+              <Button
+                variant="link"
+                onClick={() => {
+                  const sure = `Block ${name}? Their mail then goes to spam.`;
+                  if (window.confirm(sure)) onBlock(member.personId as string, name);
+                }}
+              >
+                <EyeOff className="size-4" aria-hidden="true" />
+                Block sender
+              </Button>
+            )}
           </div>
-          {!member.known && (
-            <Button
-              variant="link"
-              onClick={() => onDone(() => acceptPerson(member.personId as string))}
-            >
-              I know {shortName(member)}
-            </Button>
-          )}
-          {member.blocked ? (
-            <Button
-              variant="link"
-              onClick={() => onDone(() => unblockPerson(member.personId as string))}
-            >
-              <Eye className="size-4" aria-hidden="true" />
-              Unblock sender
-            </Button>
-          ) : (
-            <Button
-              variant="link"
-              onClick={() => {
-                const sure = `Block ${name}? Their mail then goes to spam.`;
-                if (window.confirm(sure)) onBlock(member.personId as string, name);
-              }}
-            >
-              <EyeOff className="size-4" aria-hidden="true" />
-              Block sender
-            </Button>
-          )}
-        </div>
-      )}
+        )}
+      </NeedsServer>
     </li>
   );
 }
@@ -197,17 +201,19 @@ export function PersonPanel({
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
           {problem && <Alert>{problem}</Alert>}
-          <section className="border-t border-line py-4">
-            <h3 className="mb-2 text-small font-semibold">Notify me</h3>
-            <NotifyChoice
-              label="Notify me about this conversation"
-              value={chat.notify}
-              onChoose={(notify) => does(() => changeChat(chat.id, { notify }))}
-            />
-            <p className="mt-2 text-caption text-text-muted">
-              {chat.notify === null ? BY_DEFAULT[chat.lane] : ''} A person’s own setting wins.
-            </p>
-          </section>
+          <NeedsServer>
+            <section className="border-t border-line py-4">
+              <h3 className="mb-2 text-small font-semibold">Notify me</h3>
+              <NotifyChoice
+                label="Notify me about this conversation"
+                value={chat.notify}
+                onChoose={(notify) => does(() => changeChat(chat.id, { notify }))}
+              />
+              <p className="mt-2 text-caption text-text-muted">
+                {chat.notify === null ? BY_DEFAULT[chat.lane] : ''} A person’s own setting wins.
+              </p>
+            </section>
+          </NeedsServer>
           {chat.members.length > 0 && (
             <section className="border-t border-line py-4">
               <h3 className="mb-1 text-small font-semibold">People</h3>
@@ -223,21 +229,23 @@ export function PersonPanel({
               </ul>
             </section>
           )}
-          {movable && (
-            <section className="border-t border-line py-4">
-              <Button
-                variant="secondary"
-                className="w-full"
-                onClick={() =>
-                  does(() =>
-                    changeChat(chat.id, { lane: chat.lane === 'people' ? 'updates' : 'people' }),
-                  )
-                }
-              >
-                Move to {chat.lane === 'people' ? 'Updates' : 'People'}
-              </Button>
-            </section>
-          )}
+          <NeedsServer>
+            {movable && (
+              <section className="border-t border-line py-4">
+                <Button
+                  variant="secondary"
+                  className="w-full"
+                  onClick={() =>
+                    does(() =>
+                      changeChat(chat.id, { lane: chat.lane === 'people' ? 'updates' : 'people' }),
+                    )
+                  }
+                >
+                  Move to {chat.lane === 'people' ? 'Updates' : 'People'}
+                </Button>
+              </section>
+            )}
+          </NeedsServer>
           <section className="border-t border-line py-4">
             <h3 className="mb-2 text-small font-semibold">Files</h3>
             <Button variant="secondary" className="w-full" onClick={() => onShow('files')}>

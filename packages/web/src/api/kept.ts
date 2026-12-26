@@ -21,20 +21,36 @@ export async function wipe(): Promise<void> {
 
 export const savedNow = () => localStorage.setItem(SAVED_AT, new Date().toISOString());
 
+/** How often a server that does not answer is asked again. */
+const AGAIN_MS = 5_000;
+
 let reachable = true;
+let asking: ReturnType<typeof setInterval> | undefined;
 const listeners = new Set<() => void>();
+
+export const isReachable = () => reachable;
 
 export function setReachable(now: boolean): void {
   if (now === reachable) return;
   reachable = now;
+  clearInterval(asking);
+  // Nothing else may be asking: what is unavailable would then stay so.
+  if (!now) asking = setInterval(askAgain, AGAIN_MS);
   for (const told of listeners) told();
 }
 
-globalThis.addEventListener?.('offline', () => setReachable(false));
+const askAgain = () =>
+  fetch('/api/setup/state').then(
+    (response) => response.ok && setReachable(true),
+    () => {},
+  );
 
-const subscribe = (told: () => void) => {
+globalThis.addEventListener?.('offline', () => setReachable(false));
+globalThis.addEventListener?.('online', () => void askAgain());
+
+export const subscribe = (told: () => void) => {
   listeners.add(told);
-  return () => listeners.delete(told);
+  return () => void listeners.delete(told);
 };
 
 /** When the kept mail was saved, while the server does not answer; else null. */
@@ -42,3 +58,5 @@ export const useOfflineSince = () =>
   useSyncExternalStore(subscribe, () =>
     reachable ? null : (localStorage.getItem(SAVED_AT) ?? ''),
   );
+
+export const useOffline = () => useOfflineSince() !== null;

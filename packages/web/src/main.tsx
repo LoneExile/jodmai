@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
+import { isReachable, subscribe } from './api/kept.ts';
 
 // With no network the questions are still asked: what was kept on the device answers them.
 const queryClient = new QueryClient({
@@ -15,6 +16,11 @@ const queryClient = new QueryClient({
     queries: { retry: false, refetchOnWindowFocus: false, networkMode: 'always' },
     mutations: { networkMode: 'always' },
   },
+});
+
+// What was answered from the copy is asked again once the server answers.
+subscribe(() => {
+  if (isReachable()) void queryClient.invalidateQueries();
 });
 
 // The worker keeps the page itself, so that it opens with no network.

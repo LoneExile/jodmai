@@ -33,6 +33,7 @@ let asked: string[];
 
 function answer(path: string): unknown {
   if (path === '/api/settings') return { layout };
+  if (path === '/api/drafts') return [{ id: 'd1' }];
   const [at = '', query = ''] = path.split('?');
   if (at === '/api/threads' || at === '/api/chats') {
     const lane = new URLSearchParams(query).get('lane');
@@ -78,6 +79,12 @@ describe('the newest mail on the device', () => {
     expect(await kept('/threads/t0?folder=inbox')).toBeDefined();
   });
 
+  it('includes each draft that is listed', async () => {
+    await keepRecent();
+    expect(await kept('/drafts')).toEqual([{ id: 'd1' }]);
+    expect(await kept('/drafts/d1')).toBeDefined();
+  });
+
   it('asks again only for what changed, and drops what has left the list', async () => {
     await keepRecent();
     asked = [];
@@ -92,7 +99,9 @@ describe('the newest mail on the device', () => {
     layout = 'talk';
     conversations = ['c1'];
     await keepRecent();
-    expect(await kept('/chats?lane=people')).toBeDefined();
+    for (const lane of ['people', 'updates', 'new']) {
+      expect(await kept(`/chats?lane=${lane}`)).toBeDefined();
+    }
     expect(await kept('/chats/c1/messages')).toBeDefined();
     expect(asked.some((path) => path.startsWith('/api/threads'))).toBe(false);
   });

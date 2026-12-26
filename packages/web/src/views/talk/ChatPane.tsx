@@ -1,4 +1,5 @@
 /** The open conversation: its mails, a line to answer them, and what stands beside them. */
+
 import type { Action } from '@jodmai/core/api';
 import type { ReplyMode } from '@jodmai/core/reply';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
@@ -7,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { act } from '../../api/actions.ts';
 import { fetchChat } from '../../api/chats.ts';
 import { explain } from '../../api/errors.ts';
+import { useOffline } from '../../api/kept.ts';
 import { refresh } from '../../api/live.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
@@ -53,6 +55,7 @@ export function ChatPane({
 }) {
   const queries = useQueryClient();
   const compose = useCompose();
+  const offline = useOffline();
   const chat = useInfiniteQuery({
     queryKey: ['chat', id],
     queryFn: ({ pageParam }) => fetchChat(id, pageParam),
@@ -221,7 +224,8 @@ export function ChatPane({
                     aria-label="Archive"
                     title="Archive"
                     onClick={() => void doing('archive')}
-                    className={`${headButton} max-md:hidden`}
+                    disabled={offline}
+                    className={`${headButton} disabled:opacity-40 max-md:hidden`}
                   >
                     <Archive className="size-5" aria-hidden="true" />
                   </button>
@@ -254,11 +258,12 @@ export function ChatPane({
                             key={label}
                             type="button"
                             role="menuitem"
+                            disabled={offline && label !== 'About this conversation'}
                             onClick={() => {
                               setMenu(false);
                               pick();
                             }}
-                            className="h-10 rounded-md px-3 text-left hover:bg-bg-hover pointer-coarse:h-11"
+                            className="disabled:opacity-40 h-10 rounded-md px-3 text-left hover:bg-bg-hover pointer-coarse:h-11"
                           >
                             {label}
                           </button>

@@ -8,6 +8,7 @@ import {
   ShieldBan,
 } from 'lucide-react';
 import type { Me } from '../../api/auth.ts';
+import { NeedsServer } from '../../components/NeedsServer.tsx';
 import { useLayout } from '../../layout.tsx';
 import { navigate } from '../../navigate.ts';
 import { Account } from '../desk/Rail.tsx';
@@ -64,7 +65,9 @@ export function Settings({ me, path }: { me: Me; path: string }) {
         </div>
       </nav>
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <shown.Page />
+        <NeedsServer>
+          <shown.Page />
+        </NeedsServer>
       </main>
     </div>
   );

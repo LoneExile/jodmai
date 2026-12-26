@@ -2,6 +2,7 @@
  * Writing a mail: a panel over the Desk, the whole screen on a phone. Every word is kept as
  * it is typed; closing keeps it too.
  */
+
 import type { Draft, DraftFile } from '@jodmai/core/api';
 import { htmlToText } from '@jodmai/core/html-text';
 import { splitText } from '@jodmai/core/quote';
@@ -37,6 +38,7 @@ import {
   sendDraft,
   uploadFile,
 } from '../api/drafts.ts';
+import { useOffline } from '../api/kept.ts';
 import { fetchSettings } from '../api/settings.ts';
 import { createFrom, isBlank, type Opened, openDraft } from '../drafts/open.ts';
 import { resignHtml } from '../drafts/resign.ts';
@@ -46,6 +48,7 @@ import { Alert } from './Alert.tsx';
 import { Button } from './Button.tsx';
 import { useCompose } from './ComposeProvider.tsx';
 import { asHtml, isFormatted, RichText } from './Editor.tsx';
+import { NeedsServer } from './NeedsServer.tsx';
 import { addAddresses, inWords, Recipients, readAddresses } from './Recipients.tsx';
 import { SendPanel } from './SendState.tsx';
 import type { Pending } from './UndoToast.tsx';
@@ -126,6 +129,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
   const [asked, setMore] = useState(false);
   // Never out of sight while anyone is on them, wherever those came from.
   const more = asked || fields.cc.length + fields.bcc.length > 0;
+  const offline = useOffline();
   const [formatting, setFormatting] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [wide, setWide] = useState(false);
@@ -418,7 +422,10 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
       }[saver.state];
   const name = title(mode, fields.subject);
   const sendButton = (
-    <Button disabled={frozen || uploads.length > 0 || elsewhere} onClick={() => void submit()}>
+    <Button
+      disabled={offline || frozen || uploads.length > 0 || elsewhere}
+      onClick={() => void submit()}
+    >
       <Send className="size-4" aria-hidden="true" />
       Send
     </Button>
@@ -455,7 +462,9 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
         <p role="status" className="text-caption text-text-muted max-md:hidden">
           {kept}
         </p>
-        {icon('Attach a file', Paperclip, () => picker.current?.click(), 'md:hidden')}
+        <NeedsServer>
+          {icon('Attach a file', Paperclip, () => picker.current?.click(), 'md:hidden')}
+        </NeedsServer>
         <span className="md:hidden">{sendButton}</span>
         {icon(
           wide ? 'Smaller' : 'Larger',
@@ -651,7 +660,7 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
             >
               Add a file
             </Button>
-            <Button variant="link" onClick={() => void submit(true)}>
+            <Button variant="link" disabled={offline} onClick={() => void submit(true)}>
               Send anyway
             </Button>
           </div>
@@ -677,8 +686,10 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
         <span className="mr-2 max-md:hidden">{sendButton}</span>
         {!locked && (
           <>
-            {icon('Attach a file', Paperclip, () => picker.current?.click())}
-            {icon('Add a picture', ImageIcon, () => pictures.current?.click())}
+            <NeedsServer>
+              {icon('Attach a file', Paperclip, () => picker.current?.click())}
+              {icon('Add a picture', ImageIcon, () => pictures.current?.click())}
+            </NeedsServer>
             {icon(
               'Formatting',
               Type,

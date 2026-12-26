@@ -2,14 +2,14 @@
  * Keeps the newest mail on this device, under the addresses the pages ask for it at, so that
  * it can be read with no network. What was held and has not changed is not asked for again.
  */
-import type { ChatList, ChatView, Settings, ThreadView } from '@jodmai/core/api';
+import type { ChatList, ChatView, DraftListed, Settings, ThreadView } from '@jodmai/core/api';
 import { chatPath, chatsPath } from '../api/chats.ts';
 import { openKept, savedNow } from '../api/kept.ts';
 import { messagePath, type Page, threadPath, threadsPath } from '../api/mail.ts';
 
 export const MOST_MESSAGES = 200;
 /** What the pages need besides the mail itself to show it. */
-const ALWAYS = ['/setup/state', '/me', '/folders', '/drafts', '/addresses'];
+const ALWAYS = ['/setup/state', '/me', '/folders', '/addresses'];
 /** Where is noted what each kept answer was asked for. */
 const NOTES = '/api/kept';
 
@@ -45,6 +45,8 @@ export async function keepRecent(): Promise<void> {
 
   const { layout } = await ask<Settings>('/settings');
   for (const path of ALWAYS) await keep(path);
+  // Each draft too, so that one listed as kept can be opened.
+  for (const draft of await ask<DraftListed[]>('/drafts')) await keep(`/drafts/${draft.id}`, draft);
   let left = MOST_MESSAGES;
 
   /** One list page by page, each conversation of it with the whole text of its newest mail. */
@@ -67,7 +69,7 @@ export async function keepRecent(): Promise<void> {
   }
 
   if (layout === 'talk') {
-    for (const lane of ['people', 'updates'] as const) {
+    for (const lane of ['people', 'updates', 'new'] as const) {
       await list(
         (cursor) => chatsPath(lane, cursor),
         (id) => chatPath(id, null),

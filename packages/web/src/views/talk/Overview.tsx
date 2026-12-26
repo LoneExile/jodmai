@@ -1,4 +1,5 @@
 /** What a tab shows before a conversation is chosen: updates as cards, and new senders to judge. */
+
 import type { ChatListed } from '@jodmai/core/api';
 import { useQueryClient } from '@tanstack/react-query';
 import { Archive, Check, Newspaper, ShieldBan, TriangleAlert, User } from 'lucide-react';
@@ -8,6 +9,7 @@ import { acceptPerson, changeChat } from '../../api/chats.ts';
 import { refresh } from '../../api/live.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
+import { NeedsServer } from '../../components/NeedsServer.tsx';
 import { why } from '../../components/why.ts';
 import { hasThai, shortTime } from '../desk/format.ts';
 import type { Undoable } from '../desk/Undo.tsx';
@@ -114,7 +116,7 @@ export function Updates({ onOpen }: { onOpen(id: string): void }) {
       title="Updates"
       aside={
         chats.length > 0 && (
-          <>
+          <NeedsServer>
             <Button variant="link" onClick={() => all('read')}>
               <Check className="size-4" aria-hidden="true" />
               Mark all read
@@ -123,7 +125,7 @@ export function Updates({ onOpen }: { onOpen(id: string): void }) {
               <Archive className="size-4" aria-hidden="true" />
               Archive all
             </Button>
-          </>
+          </NeedsServer>
         )
       }
     >
@@ -177,66 +179,68 @@ function Judge({
       <button type="button" onClick={onOpen} className="flex flex-col gap-1 text-left">
         <Says chat={chat} />
       </button>
-      {trick ? (
-        <div className="flex flex-col gap-2 rounded-md bg-warn-soft p-4 text-small">
-          <p className="flex items-center gap-2 font-semibold text-warn">
-            <TriangleAlert className="size-4" aria-hidden="true" />
-            This message may be a trick.
-          </p>
-          <p>
-            {failed
-              ? 'It claims to be from somebody it did not come from.'
-              : 'Look at the address before you believe what it says.'}
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <Button onClick={spam}>Move to spam</Button>
-            {!failed && people.length > 0 && (
-              <Button variant="link" onClick={accept}>
-                I know this sender
+      <NeedsServer>
+        {trick ? (
+          <div className="flex flex-col gap-2 rounded-md bg-warn-soft p-4 text-small">
+            <p className="flex items-center gap-2 font-semibold text-warn">
+              <TriangleAlert className="size-4" aria-hidden="true" />
+              This message may be a trick.
+            </p>
+            <p>
+              {failed
+                ? 'It claims to be from somebody it did not come from.'
+                : 'Look at the address before you believe what it says.'}
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <Button onClick={spam}>Move to spam</Button>
+              {!failed && people.length > 0 && (
+                <Button variant="link" onClick={accept}>
+                  I know this sender
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {chat.kind === 'newcomer' ? (
+              <p className="w-full text-small text-text-muted">
+                Writes into a conversation they take no part in.
+              </p>
+            ) : (
+              <>
+                {people.length > 0 && (
+                  <Button onClick={accept}>
+                    <User className="size-4" aria-hidden="true" />
+                    Add to People
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  onClick={() => does(() => changeChat(chat.id, { lane: 'updates' }))}
+                >
+                  <Newspaper className="size-4" aria-hidden="true" />
+                  Send to Updates
+                </Button>
+              </>
+            )}
+            {only?.personId && (
+              <Button
+                variant="link"
+                onClick={() => {
+                  const sure = `Block ${chatTitle(chat)}? Their mail then goes to spam.`;
+                  if (window.confirm(sure)) {
+                    const id = only.personId as string;
+                    does(() => block(queries, id, chatTitle(chat)).then(onBlocked));
+                  }
+                }}
+              >
+                <ShieldBan className="size-4" aria-hidden="true" />
+                Block
               </Button>
             )}
           </div>
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          {chat.kind === 'newcomer' ? (
-            <p className="w-full text-small text-text-muted">
-              Writes into a conversation they take no part in.
-            </p>
-          ) : (
-            <>
-              {people.length > 0 && (
-                <Button onClick={accept}>
-                  <User className="size-4" aria-hidden="true" />
-                  Add to People
-                </Button>
-              )}
-              <Button
-                variant="secondary"
-                onClick={() => does(() => changeChat(chat.id, { lane: 'updates' }))}
-              >
-                <Newspaper className="size-4" aria-hidden="true" />
-                Send to Updates
-              </Button>
-            </>
-          )}
-          {only?.personId && (
-            <Button
-              variant="link"
-              onClick={() => {
-                const sure = `Block ${chatTitle(chat)}? Their mail then goes to spam.`;
-                if (window.confirm(sure)) {
-                  const id = only.personId as string;
-                  does(() => block(queries, id, chatTitle(chat)).then(onBlocked));
-                }
-              }}
-            >
-              <ShieldBan className="size-4" aria-hidden="true" />
-              Block
-            </Button>
-          )}
-        </div>
-      )}
+        )}
+      </NeedsServer>
     </li>
   );
 }
