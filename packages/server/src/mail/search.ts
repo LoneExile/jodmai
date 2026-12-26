@@ -18,6 +18,7 @@ import { lanesOf } from './conversations.ts';
 import {
   acquaintances,
   addressee,
+  blockedSenders,
   type Cursor,
   columns,
   folders,
@@ -107,6 +108,10 @@ export async function search(
   const nothing = { items: [], files: [], people: [], away: 0, next: null };
   if (!asks(q)) return nothing;
   const { shows, away, junked, binned } = await folders(db, ownerId);
+  const blocked = await blockedSenders(db, ownerId);
+  // Said of what would otherwise be said to lie in Spam.
+  const why = (row: { junk: boolean; bin: boolean; from_key: string | null }) =>
+    aside(row) === 'spam' && blocked.has(row.from_key ?? '') && { blocked: true as const };
   const places = { mail: sql<boolean>`not ${away}`, spam: shows.junk, bin: shows.trash };
   const place = q.in === 'anywhere' ? sql<boolean>`true` : places[q.in];
   const narrowed = all(filters(q, timeZone));
@@ -160,6 +165,7 @@ export async function search(
         count: 1,
         attachments: row.attachments,
         marks,
+        ...why(row),
       },
     ];
   });
@@ -203,6 +209,7 @@ export async function search(
       from: judge(row, owner).from,
       at: row.received_at.toISOString(),
       place: aside(row),
+      ...why(row),
     }));
   }
 

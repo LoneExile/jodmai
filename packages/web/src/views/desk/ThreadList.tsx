@@ -162,7 +162,13 @@ export function ThreadList({
         )}
         <ul aria-label="Conversations" className="flex flex-col gap-0.5">
           {items.map((item) => (
-            <Row key={item.id} item={item} open={item.id === open} onOpen={() => onOpen(item.id)} />
+            <Row
+              key={item.id}
+              item={item}
+              tag={item.blocked ? 'Blocked' : undefined}
+              open={item.id === open}
+              onOpen={() => onOpen(item.id)}
+            />
           ))}
         </ul>
         {list.hasNextPage && (

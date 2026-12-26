@@ -23,6 +23,9 @@ import { Row } from './ThreadList.tsx';
 const PAUSE_MS = 200;
 const FILTERS = /\b(?:from|after|before):(?:"[^"]*"?|\S*)|\bhas:attachment\b/gi;
 const PLACES = { spam: 'Spam', bin: 'Bin' } as const;
+/** Where it lies; in Spam because he blocked the sender, it says that: clear beats short. */
+const lies = ({ place, blocked }: Pick<Found, 'place' | 'blocked'>) =>
+  place ? (blocked ? 'Blocked' : PLACES[place]) : undefined;
 
 /** What a result opens: its thread, or in Talk its conversation at that mail. */
 export type Opened = Pick<Found, 'chatId' | 'lane' | 'place'> & {
@@ -160,7 +163,7 @@ function Files({ files }: { files: FoundFile[] }) {
             note={[
               `from ${personName(file.from)}`,
               shortTime(file.at),
-              ...(file.place ? [`in ${PLACES[file.place]}`] : []),
+              ...(file.place ? [file.blocked ? 'Blocked' : `in ${PLACES[file.place]}`] : []),
             ].join(', ')}
           />
         </li>
@@ -246,7 +249,7 @@ export function SearchResults({
           <Row
             key={item.messageId}
             item={item}
-            tag={item.place ? PLACES[item.place] : undefined}
+            tag={lies(item)}
             open={item.id === open || item.chatId === open}
             onOpen={() =>
               onOpen({

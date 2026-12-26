@@ -354,6 +354,7 @@ export async function listThreads(
   const owner = await acquaintances(db, ownerId);
   const byThread = Map.groupBy(rows, (row) => row.thread_id);
   const apart = folder === 'junk' || folder === 'trash';
+  const blocked = folder === 'junk' ? await blockedSenders(db, ownerId) : null;
 
   const items = page.flatMap(({ id }): Listed[] => {
     const all = byThread.get(id) ?? [];
@@ -380,11 +381,24 @@ export async function listThreads(
         count: shown.length,
         attachments: shown.reduce((sum, row) => sum + row.attachments, 0),
         marks: judge(latest, owner).marks,
+        ...(blocked?.has(latest.from_key ?? '') && { blocked: true as const }),
       },
     ];
   });
   const next = threads.length > limit ? (page.at(-1) as Cursor) : null;
   return { items, next, seq };
+}
+
+/** The addresses of those he blocked: where their mail is listed in Spam, it says why. */
+export async function blockedSenders(db: Db, ownerId: string): Promise<Set<string>> {
+  const rows = await db
+    .selectFrom('person_addresses as a')
+    .innerJoin('people as p', 'p.id', 'a.person_id')
+    .select('a.address_key')
+    .where('a.owner_id', '=', ownerId)
+    .where('p.blocked', '=', true)
+    .execute();
+  return new Set(rows.map((row) => row.address_key));
 }
 
 /** How many conversations hold something unread, where the rail says so. */

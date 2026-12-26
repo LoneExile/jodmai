@@ -322,6 +322,24 @@ describe('where a conversation goes, and who is who', () => {
     expect([before.id, after.id]).not.toContain(undefined);
   });
 
+  it('says why where mail of a blocked sender is listed or found, and only there', async () => {
+    await arrive({ from: 'pest@example.net', subject: 'Offer' });
+    const [chat] = (await list('new')).items;
+    const other = await arrive({ from: 'kim@example.net', subject: 'Raffle' });
+    await act('junk', { messageIds: [other.id] }, (await view(chat?.id as string)).seq + 1);
+    await browser.post(`/api/people/${chat?.members[0]?.personId}/block`);
+    type Said = { items: { subject: string; place?: string; blocked?: true }[] };
+    const said = async (path: string) =>
+      Object.fromEntries(
+        (await get<Said>(path)).items.map((item) => [item.subject, item.blocked ?? false]),
+      );
+    const expected = { Offer: true, Raffle: false };
+    expect(await said('/api/threads?folder=junk')).toEqual(expected);
+    expect(await said(`/api/search?q=${encodeURIComponent('from:example.net in:spam')}`)).toEqual(
+      expected,
+    );
+  });
+
   it('lists who is blocked, and unblocking puts back what blocking had put away', async () => {
     const subjects = async (folder: string) =>
       (await get<{ items: ThreadView[] }>(`/api/threads?folder=${folder}`)).items
