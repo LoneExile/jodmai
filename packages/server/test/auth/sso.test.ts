@@ -346,4 +346,18 @@ describe('the sign-on routes', () => {
     minutes(16);
     expect(await throughProvider(stranger)).toBe('/');
   });
+
+  it('count a good answer for an account nobody linked, and never one that gets in', async () => {
+    const own = issuer.person;
+    const browser = () => h.browser({}, '203.0.113.8');
+    for (let time = 0; time < 12; time++) {
+      expect(await throughProvider(browser())).toBe('/');
+    }
+    issuer.person = { sub: 'sub-stranger' };
+    for (let attempt = 0; attempt < 10; attempt++) {
+      expect(await throughProvider(browser())).toBe('/?sso=refused');
+    }
+    issuer.person = own;
+    expect(await throughProvider(browser())).toBe('/?sso=failed');
+  });
 });

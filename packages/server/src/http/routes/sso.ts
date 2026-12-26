@@ -94,7 +94,6 @@ export function ssoRoutes(deps: Deps): Hono<Env> {
     }
     // Said apart from "not linked": a linked account that lacks a claim is not unlinked.
     if (!identity) return c.redirect(carried.link ? `${back}?sso=refused` : '/?sso=lacks');
-    await giveBack(db, attempt);
 
     if (carried.link) {
       // The sign-in that asked, still there: linking is never done for whoever holds the answer.
@@ -103,6 +102,8 @@ export function ssoRoutes(deps: Deps): Hono<Env> {
       if (found?.session.hash !== carried.link || found.session.by !== 'passkey') {
         return c.redirect(`${back}?sso=failed`);
       }
+      // Only an answer that gets someone something is given back.
+      await giveBack(db, attempt);
       const { issuer, subject, label } = identity;
       await db
         .insertInto('oidc_identities')
@@ -132,6 +133,7 @@ export function ssoRoutes(deps: Deps): Hono<Env> {
     if (after && !(identity.asked && identity.asked.getTime() >= after.getTime() - SKEW_MS)) {
       return c.redirect('/?sso=stale');
     }
+    await giveBack(db, attempt);
     await db
       .updateTable('oidc_identities')
       .set({ last_used_at: clock() })
