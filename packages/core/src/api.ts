@@ -419,3 +419,23 @@ export type ChatFile = {
   messageId: string;
   at: string;
 };
+
+/** What is so of every device signed out from elsewhere, said where it is done. */
+export const STILL_HELD =
+  'A device that is offline keeps its copy of your mail until it next reaches this server.';
+
+/** A device that is signed in, or was until it was signed out from elsewhere. */
+export type Device = {
+  id: string;
+  current: boolean;
+  /** What its browser calls itself. */
+  agent: string;
+  /** When it last reached the server, to within an hour. */
+  lastSeen: string;
+  /** When it was signed out from elsewhere. */
+  ended: string | null;
+  /** When it then said that it holds none of the mail any more. */
+  removed: string | null;
+  /** Whether it keeps mail to be read with no network; null when it has not said. */
+  keeps: boolean | null;
+};

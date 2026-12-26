@@ -165,11 +165,22 @@ is open takes keys; so they are while a line in Talk holds words.
 
 ## Without a network
 
-The newest 200 messages are kept in the browser, so the app opens and they can be read with no
-network, in the layout you use. Attached files are not kept. You can write, and your drafts stay.
-What needs the server (sending, replying, archiving, deleting and the rest) is greyed out until it
-answers again, and nothing is queued to happen later. Signing out removes the kept mail from the
-device. Browsers allow this only over HTTPS (or on `http://localhost`).
+On each device you are asked once whether mail stays on it. Say yes, and the newest 200 messages
+are kept in the browser, so the app opens and they can be read with no network, in the layout you
+use. Attached files are not kept. You can write, and your drafts stay. What needs the server
+(sending, replying, archiving, deleting and the rest) is greyed out until it answers again, and
+nothing is queued to happen later. Browsers allow this only over HTTPS (or on `http://localhost`).
+
+The kept mail goes when you sign out, when you say no under Settings, Devices, and when the app is
+opened after 14 days without having reached the server.
+
+## Devices
+
+Settings, Devices lists what is signed in, and signs one or all of the others out. A device that is
+offline keeps its copy of your mail until it next reaches the server. Then it removes the copy,
+what was written on it and not sent included, and the list says "mail removed"; until then it says
+when the device was last seen. None of this helps against somebody who takes the disk apart; the
+device's own encryption does.
 
 ## Notifications
 

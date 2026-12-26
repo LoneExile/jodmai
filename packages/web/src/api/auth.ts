@@ -11,7 +11,6 @@ export type Me = { id: string; name: string; role: 'owner' | 'member' };
 export const fetchSetupState = () => get<{ claimed: boolean }>('/setup/state');
 export const fetchMe = () => get<Me>('/me');
 export const signOut = () => post('/auth/logout');
-export const signOutOtherDevices = () => post('/sessions/end-others');
 
 export async function signInWithPasskey(): Promise<void> {
   const optionsJSON = await post<PublicKeyCredentialRequestOptionsJSON>('/auth/passkey/options');

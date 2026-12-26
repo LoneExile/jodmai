@@ -1,5 +1,5 @@
 /** Requests to our own server, the only one the page talks to. */
-import { kept, setReachable, wipe } from './kept.ts';
+import { contacted, kept, leaveBehind, setReachable } from './kept.ts';
 
 export class ApiError extends Error {
   override name = 'ApiError';
@@ -26,10 +26,15 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw error;
   }
   setReachable(true);
-  // Signed out, here or from elsewhere: his mail does not stay behind.
-  if (response.status === 401) await wipe();
+  contacted();
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    const body = (await response.json().catch(() => null)) as {
+      error?: string;
+      ended?: boolean;
+    } | null;
+    // Signed out, here or from elsewhere: his mail does not stay behind. A device that could
+    // not be emptied or cannot say so tries again at the next answer.
+    if (response.status === 401) await leaveBehind(body?.ended === true).catch(() => {});
     const words = body?.error ?? `the server answered ${response.status}`;
     throw new ApiError(response.status, words, { ...body });
   }

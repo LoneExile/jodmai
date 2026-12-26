@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
-import { isReachable, subscribe } from './api/kept.ts';
+import { isReachable, isStale, subscribe, wipe } from './api/kept.ts';
 
 // With no network the questions are still asked: what was kept on the device answers them.
 const queryClient = new QueryClient({
@@ -22,6 +22,9 @@ const queryClient = new QueryClient({
 subscribe(() => {
   if (isReachable()) void queryClient.invalidateQueries();
 });
+
+// Before anything is shown: mail kept here does not outlast two weeks without the server.
+if (isStale()) await wipe().catch(() => {});
 
 // The worker keeps the page itself, so that it opens with no network.
 if (import.meta.env.PROD) navigator.serviceWorker?.register('/sw.js').catch(() => {});

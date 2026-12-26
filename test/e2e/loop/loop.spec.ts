@@ -53,6 +53,7 @@ test.beforeAll(async ({ browser }) => {
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('Your name').fill('Arin Example');
   await page.getByRole('button', { name: 'Create passkey' }).click();
+  await page.getByRole('button', { name: 'Do not keep it' }).click();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   const added = await page.request.post('/api/addresses', {
     headers: { origin: ORIGIN },

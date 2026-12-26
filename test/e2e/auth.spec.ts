@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { answerKeeping } from './mail.ts';
 import { virtualAuthenticator } from './passkey.ts';
 import { ORIGIN, SETUP_CODE } from './settings.ts';
 
@@ -24,6 +25,7 @@ test('claims a new server with a passkey, signs out and back in', async ({ page 
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('Your name').fill('Arin Example');
   await page.getByRole('button', { name: 'Create passkey' }).click();
+  await answerKeeping(page);
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   expect((await (await page.request.get('/api/me')).json()).name).toBe('Arin Example');
 
@@ -44,8 +46,13 @@ test('claims a new server with a passkey, signs out and back in', async ({ page 
   await page.getByRole('button', { name: 'Use a passkey' }).click();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
 
+  // Said at the click what a device that is offline keeps.
+  page.once('dialog', (asked) => {
+    expect(asked.message()).toContain('keeps its copy of your mail until it next reaches');
+    void asked.accept();
+  });
   await page.getByRole('button', { name: 'Sign out all other devices' }).click();
-  await expect(page.getByRole('status')).toHaveText('Every other device is signed out.');
+  await expect(page.getByRole('heading', { name: 'Devices' })).toBeVisible();
   expect((await page.request.get('/api/me')).status()).toBe(200);
   expect(problems).toEqual([]);
 });

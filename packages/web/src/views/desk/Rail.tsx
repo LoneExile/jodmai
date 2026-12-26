@@ -1,3 +1,4 @@
+import { STILL_HELD } from '@jodmai/core/api';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
@@ -11,7 +12,8 @@ import {
   Star,
   Trash2,
 } from 'lucide-react';
-import { type Me, signOut, signOutOtherDevices } from '../../api/auth.ts';
+import { type Me, signOut } from '../../api/auth.ts';
+import { signOutOtherDevices } from '../../api/devices.ts';
 import { explain } from '../../api/errors.ts';
 import { useOffline, wipe } from '../../api/kept.ts';
 import { searchFor } from '../../api/search.ts';
@@ -119,7 +121,11 @@ export function Account({ me, inSettings = false }: { me: Me; inSettings?: boole
     },
     onSuccess: (left) => (left ? queryClient.resetQueries() : undefined),
   });
-  const others = useMutation({ mutationFn: signOutOtherDevices });
+  // What became of each is shown where the devices are.
+  const others = useMutation({
+    mutationFn: signOutOtherDevices,
+    onSuccess: () => navigate('/settings/devices'),
+  });
   const offline = useOffline();
   return (
     <div className="flex flex-col items-start gap-1 text-small">
@@ -139,17 +145,17 @@ export function Account({ me, inSettings = false }: { me: Me; inSettings?: boole
           {`Still signed in. ${explain(leave.error)} The copy of your mail on this device is removed.`}
         </Alert>
       )}
-      <Button
-        variant="quiet"
-        disabled={offline || others.isPending}
-        onClick={() => others.mutate()}
-      >
-        Sign out all other devices
-      </Button>
-      {others.isSuccess && (
-        <p role="status" className="px-3 text-text-muted">
-          Every other device is signed out.
-        </p>
+      {/* In the settings it stands with the devices. */}
+      {!inSettings && (
+        <Button
+          variant="quiet"
+          disabled={offline || others.isPending}
+          onClick={() => {
+            if (window.confirm(`Sign out all other devices? ${STILL_HELD}`)) others.mutate();
+          }}
+        >
+          Sign out all other devices
+        </Button>
       )}
       {others.isError && <Alert>{explain(others.error)}</Alert>}
       <Licences className="px-3" />

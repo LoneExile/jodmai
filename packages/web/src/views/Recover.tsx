@@ -1,3 +1,4 @@
+import { STILL_HELD } from '@jodmai/core/api';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Fingerprint } from 'lucide-react';
 import { useState } from 'react';
@@ -57,7 +58,7 @@ export function Recover({ onDone }: { onDone: () => void }) {
             ) : (
               <>
                 <p className="text-small text-text-muted">
-                  Using this link signs out every other device.
+                  Using this link signs out every other device. {STILL_HELD}
                 </p>
                 <Button
                   className="h-11 w-full"

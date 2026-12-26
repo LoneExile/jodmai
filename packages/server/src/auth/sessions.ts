@@ -1,5 +1,7 @@
 /** Sessions and recovery links: random tokens, of which only the hash is kept. */
 import { createHash, randomBytes } from 'node:crypto';
+import type { Device } from '@jodmai/core/api';
+import { sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import type { Role } from '../db/schema.ts';
 
@@ -25,6 +27,9 @@ export async function createSession(
   passkeyId: string | null,
 ) {
   const token = newToken();
+  // What ran out is cleared away. What was ended from elsewhere stays to be shown, until no
+  // browser can still hold it.
+  const forgotten = new Date(now.getTime() - SESSION_MAX_AGE);
   // A device stays subscribed to pushes when its sign-in merely runs out.
   await db
     .updateTable('push_subscriptions')
@@ -33,7 +38,15 @@ export async function createSession(
       eb.selectFrom('sessions').select('token_hash').where('expires_at', '<=', now),
     )
     .execute();
-  await db.deleteFrom('sessions').where('expires_at', '<=', now).execute();
+  await db
+    .deleteFrom('sessions')
+    .where((eb) =>
+      eb.or([
+        eb.and([eb('ended_at', 'is', null), eb('expires_at', '<=', now)]),
+        eb('ended_at', '<=', forgotten),
+      ]),
+    )
+    .execute();
   await db
     .insertInto('sessions')
     .values({
@@ -63,6 +76,7 @@ export async function sessionLives(db: Db, token: string, now: Date): Promise<bo
     .select('user_id')
     .where('token_hash', '=', hash(token))
     .where('expires_at', '>', now)
+    .where('ended_at', 'is', null)
     .executeTakeFirst();
   return found !== undefined;
 }
@@ -85,6 +99,7 @@ export async function findSession(
     ])
     .where('token_hash', '=', token_hash)
     .where('expires_at', '>', now)
+    .where('ended_at', 'is', null)
     .executeTakeFirst();
   if (!found) return null;
   let renewedUntil: Date | null = null;
@@ -120,13 +135,93 @@ export async function endSession(db: Db, token: string): Promise<void> {
   await db.deleteFrom('sessions').where('token_hash', '=', hash(token)).execute();
 }
 
-/** Ends a user's sessions, all or all but one, and returns how many. */
-export async function endSessions(db: Db, userId: string, keep?: string): Promise<number> {
-  let ending = db.deleteFrom('sessions').where('user_id', '=', userId);
-  if (keep) ending = ending.where('token_hash', '!=', keep);
-  const { numDeletedRows } = await ending.executeTakeFirst();
-  await forgetDetached(db, userId);
-  return Number(numDeletedRows);
+/**
+ * Signs devices out from elsewhere: all of a user's, or those `which` names. Each is told of
+ * no more mail, and is remembered as ended, not yet known to have removed what it kept.
+ */
+export async function endSessions(
+  db: Db,
+  userId: string,
+  now: Date,
+  which: { but?: string; id?: string; passkeyId?: string } = {},
+): Promise<number> {
+  let ending = db
+    .updateTable('sessions')
+    // It outlives its passkey, which would take it along.
+    .set({ ended_at: now, passkey_id: null })
+    .where('user_id', '=', userId)
+    .where('ended_at', 'is', null);
+  if (which.but) ending = ending.where('token_hash', '!=', which.but);
+  if (which.id) ending = ending.where('id', '=', which.id);
+  if (which.passkeyId) ending = ending.where('passkey_id', '=', which.passkeyId);
+  const ended = await ending.returning('token_hash').execute();
+  if (ended.length > 0) {
+    await db
+      .deleteFrom('push_subscriptions')
+      .where(
+        'session_hash',
+        'in',
+        ended.map((one) => one.token_hash),
+      )
+      .execute();
+  }
+  return ended.length;
+}
+
+/** Whether the token signed a device in that was since signed out from elsewhere. */
+export async function wasEnded(db: Db, token: string): Promise<boolean> {
+  const found = await db
+    .selectFrom('sessions')
+    .select('id')
+    .where('token_hash', '=', hash(token))
+    .where('ended_at', 'is not', null)
+    .executeTakeFirst();
+  return found !== undefined;
+}
+
+/** A device signed out from elsewhere says that it holds none of the mail any more. */
+export async function noteRemoved(db: Db, token: string, now: Date): Promise<void> {
+  await db
+    .updateTable('sessions')
+    .set({ removed_at: now })
+    .where('token_hash', '=', hash(token))
+    .where('ended_at', 'is not', null)
+    .where('removed_at', 'is', null)
+    .execute();
+}
+
+/** How many of the devices that were signed out are shown. */
+const ENDED_SHOWN = 20;
+
+/** A user's devices: those signed in, this one first, then those signed out from elsewhere. */
+export async function listDevices(
+  db: Db,
+  userId: string,
+  current: string,
+  now: Date,
+): Promise<Device[]> {
+  const rows = await db
+    .selectFrom('sessions')
+    .selectAll()
+    .where('user_id', '=', userId)
+    .where((eb) => eb.or([eb('ended_at', 'is not', null), eb('expires_at', '>', now)]))
+    .orderBy(sql`ended_at is not null`)
+    .orderBy(sql`token_hash = ${current}`, 'desc')
+    .orderBy('ended_at', 'desc')
+    .orderBy('last_seen_at', 'desc')
+    .execute();
+  let ended = 0;
+  return rows
+    .filter((row) => row.ended_at === null || ++ended <= ENDED_SHOWN)
+    .map((row) => ({
+      id: row.id,
+      current: row.token_hash === current,
+      agent: row.user_agent,
+      lastSeen: row.last_seen_at.toISOString(),
+      ended: row.ended_at?.toISOString() ?? null,
+      removed: row.removed_at?.toISOString() ?? null,
+      keeps: row.keeps,
+    }));
 }
 
 /** A link that signs its user in once, within ten minutes. The token stays in the fragment. */
@@ -158,7 +253,7 @@ export async function useRecoveryLink(db: Db, token: string, now: Date): Promise
       .executeTakeFirst();
     if (!used) return null;
     await trx.deleteFrom('sign_in_links').where('user_id', '=', used.user_id).execute();
-    await trx.deleteFrom('sessions').where('user_id', '=', used.user_id).execute();
+    await endSessions(trx, used.user_id, now);
     await forgetDetached(trx, used.user_id);
     return used.user_id;
   });

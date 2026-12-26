@@ -5,6 +5,7 @@ import { ApiError } from './api/client.ts';
 import { explain } from './api/errors.ts';
 import { Alert } from './components/Alert.tsx';
 import { ComposeProvider } from './components/ComposeProvider.tsx';
+import { KeepChoice } from './components/KeepChoice.tsx';
 import { Shortcuts } from './components/Shortcuts.tsx';
 import { LayoutProvider, useLayout } from './layout.tsx';
 import { navigate } from './navigate.ts';
@@ -48,6 +49,7 @@ function SignedIn({ me }: { me: Me }) {
   return (
     <LayoutProvider path={path}>
       {path.startsWith('/settings') ? <Settings me={me} path={path} /> : <Mail me={me} />}
+      <KeepChoice />
     </LayoutProvider>
   );
 }

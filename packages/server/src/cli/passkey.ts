@@ -1,4 +1,5 @@
-import { forgetDetached } from '../auth/sessions.ts';
+import { STILL_HELD } from '@jodmai/core/api';
+import { endSessions, forgetDetached } from '../auth/sessions.ts';
 import type { Db } from '../db/client.ts';
 import type { Log } from '../log.ts';
 
@@ -25,16 +26,22 @@ export async function passkeyRemove(
   id: string,
   log: Log,
 ): Promise<number> {
-  const { numDeletedRows } = await db
-    .deleteFrom('passkeys')
-    .where('user_id', '=', ownerId)
-    .where('id', '=', id)
-    .executeTakeFirst();
-  if (numDeletedRows === 0n) {
+  const ended = await db.transaction().execute(async (trx) => {
+    // Its sign-ins first: with the passkey gone they would be gone without a trace.
+    const count = await endSessions(trx, ownerId, new Date(), { passkeyId: id });
+    const { numDeletedRows } = await trx
+      .deleteFrom('passkeys')
+      .where('user_id', '=', ownerId)
+      .where('id', '=', id)
+      .executeTakeFirst();
+    return numDeletedRows === 0n ? null : count;
+  });
+  if (ended === null) {
     log.error('no such passkey; see: jodmai passkey list');
     return 1;
   }
   await forgetDetached(db, ownerId);
   log.info('the passkey is removed and its sessions have ended');
+  if (ended > 0) log.info(STILL_HELD);
   return 0;
 }

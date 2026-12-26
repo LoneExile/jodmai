@@ -28,7 +28,7 @@ import { securityHeaders } from './security-headers.ts';
 
 /** Paths under `/api` that answer without a session. Everything else needs one. */
 const PUBLIC =
-  /^\/api\/(setup\/(state|register\/(options|verify))|auth\/(passkey\/(options|verify)|recover))$/;
+  /^\/api\/(setup\/(state|register\/(options|verify))|auth\/(passkey\/(options|verify)|recover)|sessions\/forgotten)$/;
 const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 const MAX_BODY = 64 * 1024;
 /** A draft holds the mail quoted under it; a file, what a mail can carry. */

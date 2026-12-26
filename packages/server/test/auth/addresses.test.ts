@@ -157,7 +157,9 @@ describe('the command line', () => {
         })
         .execute();
       expect((await run('passkey', 'remove', '-dash-key')).code).toBe(0);
-      const count = async () => (await db.selectFrom('sessions').selectAll().execute()).length;
+      const count = async () =>
+        (await db.selectFrom('sessions').selectAll().where('ended_at', 'is', null).execute())
+          .length;
 
       expect((await run('passkey', 'list')).out).toMatch(/key-one/);
       expect(await run('passkey', 'remove', 'missing')).toMatchObject({ code: 1 });

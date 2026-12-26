@@ -1,6 +1,6 @@
 import { getCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
-import { findSession, SESSION_COOKIE } from '../auth/sessions.ts';
+import { findSession, SESSION_COOKIE, wasEnded } from '../auth/sessions.ts';
 import type { Deps } from '../deps.ts';
 import type { Env } from './env.ts';
 import { sendSessionCookie } from './session-cookie.ts';
@@ -11,7 +11,12 @@ export const requireUser = ({ db, clock }: Deps) =>
     const token = getCookie(c, SESSION_COOKIE);
     const now = clock();
     const found = token ? await findSession(db, token, now) : null;
-    if (!token || !found) return c.json({ error: 'sign in first' }, 401);
+    if (!token || !found) {
+      // A device signed out from elsewhere is told so: it has more to remove than one whose
+      // sign-in ran out.
+      const ended = token !== undefined && (await wasEnded(db, token));
+      return c.json({ error: 'sign in first', ...(ended && { ended }) }, 401);
+    }
     if (found.renewedUntil) {
       sendSessionCookie(c, token, found.renewedUntil.getTime() - now.getTime());
     }

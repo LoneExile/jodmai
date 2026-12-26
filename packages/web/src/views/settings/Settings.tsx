@@ -3,6 +3,7 @@ import {
   AtSign,
   Bell,
   EyeOff,
+  MonitorSmartphone,
   PanelLeft,
   Signature as Pen,
   ShieldBan,
@@ -14,6 +15,7 @@ import { navigate } from '../../navigate.ts';
 import { Account } from '../desk/Rail.tsx';
 import { Addresses } from './Addresses.tsx';
 import { Blocked } from './Blocked.tsx';
+import { Devices } from './Devices.tsx';
 import { Layout } from './Layout.tsx';
 import { Notifications } from './Notifications.tsx';
 import { RemoteImages } from './RemoteImages.tsx';
@@ -25,6 +27,13 @@ const PAGES = [
   { path: '/settings/notifications', name: 'Notifications', Icon: Bell, Page: Notifications },
   { path: '/settings/images', name: 'Remote images', Icon: EyeOff, Page: RemoteImages },
   { path: '/settings/blocked', name: 'Blocked senders', Icon: ShieldBan, Page: Blocked },
+  {
+    path: '/settings/devices',
+    name: 'Devices',
+    Icon: MonitorSmartphone,
+    Page: Devices,
+    alone: true,
+  },
   { path: '/settings/layout', name: 'Layout', Icon: PanelLeft, Page: Layout },
 ];
 
@@ -65,9 +74,14 @@ export function Settings({ me, path }: { me: Me; path: string }) {
         </div>
       </nav>
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <NeedsServer>
+        {'alone' in shown ? (
+          // The page itself says what of it needs the server.
           <shown.Page />
-        </NeedsServer>
+        ) : (
+          <NeedsServer>
+            <shown.Page />
+          </NeedsServer>
+        )}
       </main>
     </div>
   );

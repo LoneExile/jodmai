@@ -4,7 +4,7 @@
  */
 import type { ChatList, ChatView, DraftListed, Settings, ThreadView } from '@jodmai/core/api';
 import { chatPath, chatsPath } from '../api/chats.ts';
-import { openKept, savedNow } from '../api/kept.ts';
+import { keeping, openKept, savedNow, wipe } from '../api/kept.ts';
 import { messagePath, type Page, threadPath, threadsPath } from '../api/mail.ts';
 
 export const MOST_MESSAGES = 200;
@@ -14,6 +14,7 @@ const ALWAYS = ['/setup/state', '/me', '/folders', '/addresses'];
 const NOTES = '/api/kept';
 
 export async function keepRecent(): Promise<void> {
+  if (keeping() !== true) return;
   const store = await openKept();
   if (!store) return;
   const before: Record<string, string> = (await (await store.match(NOTES))?.json()) ?? {};
@@ -87,6 +88,8 @@ export async function keepRecent(): Promise<void> {
     const { pathname, search } = new URL(request.url);
     if (!wanted.has(pathname + search)) await store.delete(request);
   }
+  // Said no while it was being kept: what was written since goes too.
+  if (keeping() !== true) return wipe();
   savedNow();
 }
 

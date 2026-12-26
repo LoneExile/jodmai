@@ -1,14 +1,22 @@
 /** What this device has kept of the server's answers, and whether the server answers now. */
 import { useSyncExternalStore } from 'react';
+import { localDrafts } from '../drafts/store.ts';
 
 const STORE = 'jodmai-mail';
 const SAVED_AT = 'jodmai.savedAt';
+/** The owner's answer for this device, `yes` or `no`: whether mail stays here. */
+const KEEP = 'jodmai.keep';
+/** When the server last answered. */
+const CONTACT = 'jodmai.contact';
+/** Kept mail goes when the app is opened after the server was not reached for this long. */
+const ALONE_MS = 14 * 24 * 60 * 60_000;
 
 /** Null where the browser keeps nothing: an insecure address. */
 export const openKept = () => ('caches' in globalThis ? caches.open(STORE) : null);
 
 /** The answer kept for a question, or undefined. */
 export async function kept(path: string): Promise<unknown> {
+  if (isStale()) await wipe();
   const hit = await (await openKept())?.match(`/api${path}`, { ignoreVary: true });
   return hit?.json();
 }
@@ -21,6 +29,48 @@ export async function wipe(): Promise<void> {
     if (key.startsWith('jodmai.line.')) localStorage.removeItem(key);
   }
   if ('caches' in globalThis) await caches.delete(STORE);
+  // Drafts the server has too are copies of it. What is only here is his writing, and stays.
+  if ('indexedDB' in globalThis) {
+    for (const draft of await localDrafts.all()) {
+      if (!draft.changed) await localDrafts.delete(draft.key);
+    }
+  }
+}
+
+export const contacted = () => localStorage.setItem(CONTACT, String(Date.now()));
+
+/** Whether the server has been out of reach too long for mail to stay here. */
+export function isStale(): boolean {
+  const last =
+    Number(globalThis.localStorage?.getItem(CONTACT)) ||
+    Date.parse(globalThis.localStorage?.getItem(SAVED_AT) ?? '');
+  return Date.now() - last > ALONE_MS;
+}
+
+/**
+ * A device that is signed out. One signed out from elsewhere is left with nothing of his, what
+ * was written and not sent included, and then tells the server so.
+ */
+export async function leaveBehind(ended: boolean): Promise<void> {
+  if (ended) await localDrafts.clear();
+  await wipe();
+  if (!ended) return;
+  // Signing in on it again, it asks again.
+  localStorage.removeItem(KEEP);
+  await fetch('/api/sessions/forgotten', { method: 'POST' });
+}
+
+/** Null until he has answered for this device. */
+export function keeping(): boolean | null {
+  const said = globalThis.localStorage?.getItem(KEEP) ?? null;
+  return said === null ? null : said === 'yes';
+}
+
+/** Said no, the copy goes at once. */
+export async function setKeeping(keeps: boolean): Promise<void> {
+  localStorage.setItem(KEEP, keeps ? 'yes' : 'no');
+  for (const told of listeners) told();
+  if (!keeps) await wipe();
 }
 
 export const savedNow = () => localStorage.setItem(SAVED_AT, new Date().toISOString());
@@ -64,3 +114,4 @@ export const useOfflineSince = () =>
   );
 
 export const useOffline = () => useOfflineSince() !== null;
+export const useKeeping = () => useSyncExternalStore(subscribe, keeping);

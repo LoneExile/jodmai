@@ -7,14 +7,19 @@ import {
   createSession,
   endSession,
   endSessions,
+  forgetDetached,
+  listDevices,
+  noteRemoved,
   SESSION_COOKIE,
   SESSION_LIFETIME,
   useRecoveryLink,
+  wasEnded,
 } from '../../auth/sessions.ts';
 import { claim, isClaimed, sameCode } from '../../auth/setup.ts';
 import type { Deps } from '../../deps.ts';
 import { jsonBody } from '../body.ts';
 import type { Env } from '../env.ts';
+import { isId } from '../params.ts';
 import { clearSessionCookie, sendSessionCookie } from '../session-cookie.ts';
 
 const userName = (value: unknown): string | null => {
@@ -152,8 +157,44 @@ export function authRoutes(deps: Deps): Hono<Env> {
 
   routes.get('/me', (c) => c.json(c.var.user));
 
+  routes.get('/sessions', async (c) =>
+    c.json(await listDevices(db, c.var.user.id, c.var.session.hash, clock())),
+  );
+
   routes.post('/sessions/end-others', async (c) => {
-    await endSessions(db, c.var.user.id, c.var.session.hash);
+    await endSessions(db, c.var.user.id, clock(), { but: c.var.session.hash });
+    await forgetDetached(db, c.var.user.id);
+    return c.body(null, 204);
+  });
+
+  routes.post('/sessions/:id/end', async (c) => {
+    const id = c.req.param('id');
+    // Not this one: a device signs itself out, and removes what it has as it does.
+    const which = { id, but: c.var.session.hash };
+    const ended = isId(id) ? await endSessions(db, c.var.user.id, clock(), which) : 0;
+    return ended > 0 ? c.body(null, 204) : c.json({ error: 'not found' }, 404);
+  });
+
+  routes.patch('/sessions/current', async (c) => {
+    const { keeps } = await jsonBody(c);
+    if (typeof keeps !== 'boolean') return c.json({ error: 'bad request' }, 400);
+    await db
+      .updateTable('sessions')
+      .set({ keeps })
+      .where('token_hash', '=', c.var.session.hash)
+      .execute();
+    return c.body(null, 204);
+  });
+
+  // Open to a sign-in that was ended: it is all such a device may still say.
+  routes.post('/sessions/forgotten', async (c) => {
+    const token = getCookie(c, SESSION_COOKIE);
+    if (token && (await wasEnded(db, token))) {
+      await noteRemoved(db, token, clock());
+      clearSessionCookie(c);
+      // Pictures fetched from elsewhere go from the browser's cache too.
+      c.header('Clear-Site-Data', '"cache"');
+    }
     return c.body(null, 204);
   });
 

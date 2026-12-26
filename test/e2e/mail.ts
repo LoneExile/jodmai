@@ -74,7 +74,10 @@ export function mailbox(files: Record<string, string>): string {
 }
 
 /** The first spec claims the server with its passkey; the others get in by a recovery link. */
-export async function signIn(page: Page): Promise<void> {
+export async function signIn(
+  page: Page,
+  keeps: 'Keep mail here' | 'Do not keep it' = 'Keep mail here',
+): Promise<void> {
   await virtualAuthenticator(page);
   await page.goto('/');
   const { claimed } = await (await page.request.get('/api/setup/state')).json();
@@ -89,7 +92,20 @@ export async function signIn(page: Page): Promise<void> {
     await page.getByRole('button', { name: 'Sign in with this link' }).click();
     await page.getByRole('button', { name: 'Not now' }).click();
   }
+  await answerKeeping(page, keeps);
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+}
+
+/** Each browser is asked once whether mail stays in it. */
+export async function answerKeeping(
+  page: Page,
+  keeps: 'Keep mail here' | 'Do not keep it' = 'Keep mail here',
+): Promise<void> {
+  await page.waitForFunction(
+    () => localStorage.getItem('jodmai.keep') !== null || document.querySelector('dialog[open]'),
+  );
+  const answer = page.getByRole('button', { name: keeps });
+  if (await answer.isVisible()) await answer.click();
 }
 
 export const rows = (page: Page) =>

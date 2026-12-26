@@ -55,7 +55,7 @@ beforeEach(() => {
   layout = 'desk';
   conversations = Array.from({ length: 150 }, (_, i) => `t${i}`);
   asked = [];
-  const local = new Map<string, string>();
+  const local = new Map<string, string>([['jodmai.keep', 'yes']]);
   vi.stubGlobal('caches', cacheStorage());
   vi.stubGlobal('localStorage', {
     getItem: (name: string) => local.get(name) ?? null,
@@ -110,6 +110,30 @@ describe('the newest mail on the device', () => {
     await keepRecent();
     await wipe();
     expect(await kept('/messages/t0-first')).toBeUndefined();
+    expect(await kept('/me')).toBeUndefined();
+  });
+});
+
+describe('whether anything stays', () => {
+  it('keeps nothing until he says so', async () => {
+    for (const said of ['no', null]) {
+      if (said) localStorage.setItem('jodmai.keep', said);
+      else localStorage.removeItem('jodmai.keep');
+      await keepRecent();
+      expect(asked).toEqual([]);
+      expect(await kept('/me')).toBeUndefined();
+    }
+  });
+
+  it('gives up what it kept after two weeks without the server, and not before', async () => {
+    await keepRecent();
+    const alone = (days: number) =>
+      localStorage.setItem('jodmai.contact', String(Date.now() - days * 24 * 60 * 60_000));
+    alone(13);
+    expect(await kept('/me')).toEqual({ path: '/api/me' });
+    alone(15);
+    expect(await kept('/me')).toBeUndefined();
+    alone(0);
     expect(await kept('/me')).toBeUndefined();
   });
 });

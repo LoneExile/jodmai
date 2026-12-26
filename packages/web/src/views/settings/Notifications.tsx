@@ -6,6 +6,7 @@ import { chooseNotify, fetchChosen, testPush } from '../../api/push.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { NotifyChoice } from '../../components/NotifyChoice.tsx';
+import { Switch } from '../../components/Switch.tsx';
 import { choose, deviceState, turnOff, turnOn } from '../../pwa/push.ts';
 import { Avatar } from '../desk/Avatar.tsx';
 
@@ -56,17 +57,12 @@ function ThisDevice() {
           <h2 className="font-semibold">Notifications on this device</h2>
           <p className="text-small text-text-muted">{state ? STATUS[state] : 'Loading…'}</p>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={on !== null}
-          aria-label="Notifications on this device"
+        <Switch
+          label="Notifications on this device"
+          checked={on !== null}
           disabled={state !== 'on' && state !== 'off'}
-          onClick={() => toggle.mutate(on === null)}
-          className="group flex h-7 w-12 shrink-0 items-center rounded-full bg-line-strong p-0.5 aria-checked:bg-accent disabled:opacity-50"
-        >
-          <span className="size-6 rounded-full bg-bg-raised shadow-sm transition-transform group-aria-checked:translate-x-5" />
-        </button>
+          onChange={(turnOn) => toggle.mutate(turnOn)}
+        />
       </div>
       {failed && <Alert>{why(failed)}</Alert>}
       {state === 'off' && (

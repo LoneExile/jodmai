@@ -74,6 +74,14 @@ export interface DB {
     last_seen_at: Created;
     expires_at: Date;
     user_agent: Generated<string>;
+    /** How the device is named to the pages: never the token or its hash. */
+    id: Generated<string>;
+    /** When it was signed out from elsewhere. */
+    ended_at: Generated<Date | null>;
+    /** When it then said that it holds none of the mail any more. */
+    removed_at: Generated<Date | null>;
+    /** Whether it keeps mail to be read with no network, as it last said. */
+    keeps: Generated<boolean | null>;
   };
   sign_in_links: { token_hash: string; user_id: string; expires_at: Date };
   addresses: {
