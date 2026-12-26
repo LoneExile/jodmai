@@ -159,7 +159,9 @@ words together. Spam and Bin are left out, and you are told when they hold a mat
 
 ## Keys
 
-Press `?` for the list of keys, or `Ctrl+K` (`Cmd+K` on a Mac) to type what you want to do.
+Press `?` for the list of keys, or `Ctrl+K` (`Cmd+K` on a Mac) to type what you want to do. While
+a mail is being written, or a menu or window is open, the keys of the mail are off and only what
+is open takes keys; so they are while a line in Talk holds words.
 
 ## Without a network
 

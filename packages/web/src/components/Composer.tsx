@@ -51,6 +51,7 @@ import { asHtml, isFormatted, RichText } from './Editor.tsx';
 import { NeedsServer } from './NeedsServer.tsx';
 import { addAddresses, inWords, Recipients, readAddresses } from './Recipients.tsx';
 import { SendPanel } from './SendState.tsx';
+import { keepFocus } from './surfaces.ts';
 import type { Pending } from './UndoToast.tsx';
 import { notSent, why } from './why.ts';
 
@@ -447,6 +448,8 @@ function Writing({ opened, fresh, closer, onClose, onSent }: Props & { opened: O
       role="dialog"
       aria-label={name}
       data-composer
+      ref={keepFocus}
+      tabIndex={-1}
       onKeyDownCapture={pressed}
       onDragOver={dragged}
       onDragLeave={dragged}

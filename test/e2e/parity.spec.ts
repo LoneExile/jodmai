@@ -397,3 +397,168 @@ for (const layout of ['desk', 'talk'] as const) {
     await expect(page).toHaveURL(layout === 'desk' ? /\/archive/ : /\/talk\/archive/);
   });
 }
+
+/** Every key the help lists. Escape is left out: each surface closes at it. */
+const MAIL_KEYS = [
+  'j',
+  'k',
+  'Enter',
+  'e',
+  '#',
+  's',
+  'u',
+  'z',
+  'c',
+  'r',
+  'a',
+  'f',
+  '/',
+  '?',
+  'Control+k',
+  'Control+Enter',
+  'g i',
+  'g l',
+];
+
+/** What the mail behind is, as the server has it: what is in each folder, read and starred. */
+const mailBehind = (page: Page) =>
+  Promise.all(
+    ['inbox', 'starred', 'archive', 'junk', 'trash'].map(async (name) => {
+      const { items } = (await (await page.request.get(`/api/threads?folder=${name}`)).json()) as {
+        items: { id: string; unread: boolean; starred: boolean }[];
+      };
+      return items.map(({ id, unread, starred }) => ({ id, unread, starred }));
+    }),
+  );
+
+const letGo = (page: Page) =>
+  page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+const inSurface = (page: Page) =>
+  page.evaluate(() => !!document.activeElement?.closest('[data-composer]'));
+const openSurfaces = (page: Page) =>
+  page.evaluate(
+    () =>
+      document.querySelectorAll('[role="dialog"], dialog[open], [role="menu"], :popover-open')
+        .length,
+  );
+
+/**
+ * Loses the focus in each of the ways, then presses every key: nothing behind may change, and
+ * what is open stays as it is.
+ */
+async function pressEverything(page: Page, losses: Record<string, () => Promise<unknown>>) {
+  const where = page.url();
+  const mail = await mailBehind(page);
+  const surfaces = await openSurfaces(page);
+  for (const [how, lose] of Object.entries(losses)) {
+    for (const keys of MAIL_KEYS) {
+      await lose();
+      for (const key of keys.split(' ')) await page.keyboard.press(key);
+      expect(page.url(), `${keys} after ${how}`).toBe(where);
+      expect(await openSurfaces(page), `${keys} after ${how}`).toBe(surfaces);
+    }
+    expect(await mailBehind(page), how).toEqual(mail);
+  }
+}
+
+const FILE = { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('A note.') };
+
+test('while a mail is written, no key reaches the mail, wherever the focus went', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await open(page);
+  await from('Put by', 'To be put away.');
+  await from('Left alone', 'To stay.');
+  await read(page, 'Put by');
+  // Something for `z` to take back.
+  await page.keyboard.press('e');
+  await expect(row(page, 'Put by')).toHaveCount(0);
+  await read(page, 'Left alone');
+  await page.keyboard.press('c');
+  const composer = page.getByRole('dialog');
+  await composer.getByRole('textbox', { name: 'Message' }).fill('Half a thought.');
+  await expect(composer.getByRole('status')).toHaveText(/Draft saved/);
+
+  await pressEverything(page, {
+    'the focus is let go': () => letGo(page),
+    'a press on the window itself': () => composer.getByRole('heading').click(),
+    'a press outside it': () => page.locator('body').click({ position: { x: 5, y: 5 } }),
+    'a file is taken off': async () => {
+      await composer.getByLabel('Files to attach').setInputFiles(FILE);
+      await composer.getByRole('button', { name: `Remove ${FILE.name}` }).click();
+      await expect(composer.getByRole('button', { name: `Remove ${FILE.name}` })).toHaveCount(0);
+      // Nor is whoever uses a keyboard or a screen reader left nowhere.
+      await expect.poll(() => inSurface(page)).toBe(true);
+    },
+  });
+  await expect(composer.getByRole('textbox', { name: 'Message' })).toContainText('Half a thought.');
+  await discardDrafts(page);
+});
+
+test('a line in Talk that holds words keeps the keys off', async ({ page }) => {
+  test.setTimeout(120_000);
+  await open(page);
+  await choose(page, 'talk');
+  await page.goto('/talk/people');
+  await row(page, 'Noi Parity').first().click();
+  const main = page.getByRole('main');
+  const line = main.getByRole('textbox', { name: 'Message' });
+  await line.fill('Half a thought.');
+  await expect(main.getByText('Draft saved')).toBeVisible();
+
+  // The button that takes a file off goes with it, and the line has the focus again.
+  await main.locator('input[type="file"]').first().setInputFiles(FILE);
+  await main.getByRole('button', { name: `Remove ${FILE.name}` }).click();
+  await expect(main.getByRole('button', { name: `Remove ${FILE.name}` })).toHaveCount(0);
+  await expect.poll(() => inSurface(page)).toBe(true);
+
+  await pressEverything(page, {
+    'the focus is let go': () => letGo(page),
+    'a press on what is around the line': () =>
+      page.locator('[data-composer]').click({ position: { x: 3, y: 3 } }),
+    'a press outside it': () => page.locator('body').click({ position: { x: 5, y: 5 } }),
+  });
+  await expect(line).toHaveValue('Half a thought.');
+  await line.fill('');
+  await discardDrafts(page);
+});
+
+test('an open menu or window keeps the keys off', async ({ page }) => {
+  test.setTimeout(180_000);
+  await open(page);
+  const surfaces: [string, 'desk' | 'talk', () => Promise<unknown>][] = [
+    ['More actions', 'desk', () => page.getByRole('button', { name: 'More actions' }).click()],
+    [
+      'Layout',
+      'desk',
+      () =>
+        page
+          .getByRole('button', { name: /^Layout/ })
+          .first()
+          .click(),
+    ],
+    ['Help', 'desk', () => page.keyboard.press('?')],
+    ['Commands', 'desk', () => page.keyboard.press('Control+k')],
+    ['More', 'talk', () => page.getByRole('main').getByRole('button', { name: 'More' }).click()],
+    [
+      'Message actions',
+      'talk',
+      () => page.getByRole('button', { name: 'Message actions' }).first().click(),
+    ],
+  ];
+  for (const [name, layout, show] of surfaces) {
+    await choose(page, layout);
+    await page.goto(layout === 'desk' ? '/inbox' : '/talk/people');
+    if (layout === 'desk') await read(page, 'Left alone');
+    else await row(page, 'Noi Parity').first().click();
+    await expect(page.getByRole('main').getByText('Loading…')).toHaveCount(0);
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    expect(await openSurfaces(page), name).toBe(0);
+    await show();
+    await expect.poll(() => openSurfaces(page), { message: name }).toBeGreaterThan(0);
+    await pressEverything(page, { [`${name}, the focus let go`]: () => letGo(page) });
+    await page.keyboard.press('Escape');
+    await expect.poll(() => openSurfaces(page), { message: `${name}, closed` }).toBe(0);
+  }
+});

@@ -6,7 +6,7 @@ import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useLayout } from '../layout.tsx';
 import { navigate } from '../navigate.ts';
-import { TYPING, useKeys } from '../views/desk/keys.ts';
+import { held, TYPING, useKeys } from '../views/desk/keys.ts';
 import { Button } from './Button.tsx';
 import { useCompose } from './ComposeProvider.tsx';
 import { focusSearch } from './SearchField.tsx';
@@ -208,7 +208,7 @@ export function Shortcuts() {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k') {
         return;
       }
-      if ((event.target as Element).closest?.(TYPING)) return;
+      if ((event.target as Element).closest?.(TYPING) || held()) return;
       event.preventDefault();
       setOpen('palette');
     };

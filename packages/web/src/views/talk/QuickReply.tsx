@@ -26,6 +26,7 @@ import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
 import { speaksOfAFile } from '../../components/Composer.tsx';
 import { allNames, inWords } from '../../components/Recipients.tsx';
+import { keepFocus, useDismiss } from '../../components/surfaces.ts';
 import { notSent, why } from '../../components/why.ts';
 import { openDraft } from '../../drafts/open.ts';
 import type { DraftSaver } from '../../drafts/saver.ts';
@@ -61,6 +62,8 @@ export function QuickReply({
     subject: '',
   });
   const [choosing, setChoosing] = useState(false);
+  const chooser = useRef<HTMLDivElement>(null);
+  useDismiss(choosing, chooser, () => setChoosing(false));
   const [draft, setDraft] = useState<Loaded | null>(null);
   /** A draft of this conversation left to the composer: formatted, or open in it. */
   const [left, setLeft] = useState(chat.draft?.formatted ? chat.draft.id : null);
@@ -469,7 +472,13 @@ export function QuickReply({
   const chip =
     'flex min-h-8 items-center gap-1.5 rounded-full border border-line px-3 text-caption';
   return (
-    <div className="border-t border-line px-3 pt-2 pb-3 md:px-5" data-composer>
+    <div
+      className="border-t border-line px-3 pt-2 pb-3 md:px-5"
+      data-composer
+      data-writing={!empty || undefined}
+      ref={keepFocus}
+      tabIndex={-1}
+    >
       <div className="flex flex-wrap items-center gap-2 pb-2">
         {(
           [
@@ -494,7 +503,7 @@ export function QuickReply({
             <span className="min-w-0 break-all">{to.from}</span>
           </p>
         )}
-        <div className="relative min-w-0">
+        <div className="relative min-w-0" ref={chooser}>
           <button
             type="button"
             aria-haspopup="dialog"
@@ -516,7 +525,6 @@ export function QuickReply({
               role="dialog"
               aria-label="Topic"
               className="absolute bottom-full left-0 z-20 mb-2 flex w-80 max-w-[85vw] flex-col gap-2 rounded-lg border border-line bg-bg-raised p-3 shadow-xl"
-              onKeyDown={(event) => event.key === 'Escape' && setChoosing(false)}
             >
               <label className="flex gap-2 text-small">
                 <input
@@ -587,7 +595,11 @@ export function QuickReply({
               <button
                 type="button"
                 aria-label={`Remove ${file.filename}`}
-                onClick={() => detach(file)}
+                onClick={() => {
+                  detach(file);
+                  // The button goes with the file: the words are what comes next.
+                  input.current?.focus();
+                }}
                 className="flex size-8 items-center justify-center pointer-coarse:size-11"
               >
                 <X className="size-4" aria-hidden="true" />

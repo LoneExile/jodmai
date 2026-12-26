@@ -12,6 +12,7 @@ import { useOffline } from '../../api/kept.ts';
 import { refresh } from '../../api/live.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
+import { useDismiss } from '../../components/surfaces.ts';
 import { SOUGHT_PAGES } from '../desk/Desk.tsx';
 import { hasThai } from '../desk/format.ts';
 import { useKeys } from '../desk/keys.ts';
@@ -82,6 +83,8 @@ export function ChatPane({
   }, [seeking, isFetchingNextPage, fetchNextPage]);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [menu, setMenu] = useState(false);
+  const more = useRef<HTMLDivElement>(null);
+  useDismiss(menu, more, () => setMenu(false));
   const [picked, setPicked] = useState<Picked | null>(null);
   const [failed, setFailed] = useState('');
   const line = useRef<HTMLTextAreaElement>(null);
@@ -229,7 +232,7 @@ export function ChatPane({
                   >
                     <Archive className="size-5" aria-hidden="true" />
                   </button>
-                  <div className="relative">
+                  <div ref={more} className="relative">
                     <button
                       type="button"
                       aria-label="More"

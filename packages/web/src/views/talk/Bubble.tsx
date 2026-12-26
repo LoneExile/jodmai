@@ -7,12 +7,13 @@ import type { ChatMessage, Person } from '@jodmai/core/api';
 import type { ReplyMode } from '@jodmai/core/reply';
 import { useQueryClient } from '@tanstack/react-query';
 import { BookOpen, Ellipsis, Forward, Image, Paperclip, Reply, ReplyAll } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { refresh } from '../../api/live.ts';
 import { chooseNotify } from '../../api/push.ts';
 import { NeedsServer } from '../../components/NeedsServer.tsx';
 import { NotifyChoice } from '../../components/NotifyChoice.tsx';
 import { SendLine } from '../../components/SendState.tsx';
+import { useDismiss } from '../../components/surfaces.ts';
 import { Avatar } from '../desk/Avatar.tsx';
 import { clock } from '../desk/format.ts';
 import { Words } from '../desk/Message.tsx';
@@ -57,19 +58,7 @@ function Menu({ message, actions }: { message: ChatMessage; actions: MessageActi
   const [open, setOpen] = useState(false);
   const queries = useQueryClient();
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: Event) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const pressed = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false);
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', pressed);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('keydown', pressed);
-    };
-  }, [open]);
+  useDismiss(open, box, () => setOpen(false));
   const does = (what: () => void) => () => {
     setOpen(false);
     what();
