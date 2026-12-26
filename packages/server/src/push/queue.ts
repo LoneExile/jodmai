@@ -77,7 +77,7 @@ async function ask(trx: Db, messageId: string) {
   const { rows: held } = await sql<{ answered: boolean; spam: boolean }>`
     select
       exists (select 1 from messages m
-        where m.thread_id = ${row.thread_id} and m.direction = 'out'
+        where m.thread_id = ${row.thread_id} and m.direction = 'out' and m.leaving is null
           and m.received_at <= ${row.received_at}) as answered,
       exists (select 1 from deliveries d
           where d.message_ref = ${messageId} and d.spam = 'fail')

@@ -248,6 +248,25 @@ describe('what reaches the phone', () => {
     expect(await rings(() => arrive(reply))).toHaveLength(1);
   });
 
+  it('not for the answer to a mail that only asked a list to be left', async () => {
+    await imported(
+      mail('me@example.org', 'unsubscribe')
+        .replace(/Message-ID: .*/, 'Message-ID: <leave@example.org>')
+        .replace('To: me@example.org', 'To: off@example.net'),
+      'Sent',
+    );
+    await server.db
+      .updateTable('messages')
+      .set({ leaving: 'off@example.net' })
+      .where('owner_id', '=', owner)
+      .execute();
+    const reply = mail('no-reply@example.net', 'Re: unsubscribe', [
+      'In-Reply-To: <leave@example.org>',
+      'Auto-Submitted: auto-replied',
+    ]);
+    expect(await rings(() => arrive(reply))).toEqual([]);
+  });
+
   it('a sender a forgery was junked under, imported or live', async () => {
     const alert = () =>
       arrive(
