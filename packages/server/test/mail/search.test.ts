@@ -288,3 +288,62 @@ describe('whose mail', () => {
     expect((await server.browser().request('/api/search?q=needle')).status).toBe(401);
   });
 });
+
+describe('Thai as it may be written', () => {
+  it('finds sara am typed as its two signs, and Thai digits by the others', async () => {
+    await arrive({ subject: 'น\u0e49\u0e33 ๑๒ ขวด' });
+    await arrive({ subject: 'น\u0e4d\u0e49\u0e32 other' });
+    for (const q of ['น\u0e49\u0e33', 'น\u0e4d\u0e49\u0e32', 'subject:น\u0e49\u0e33']) {
+      expect((await subjects(q)).length, q).toBe(2);
+    }
+    for (const q of ['12', '๑๒']) expect(await subjects(q), q).toEqual(['น้ำ ๑๒ ขวด']);
+  });
+});
+
+/** Runs `work` while nothing can be read of the mail. */
+async function locked(work: () => Promise<void>) {
+  await server.db.transaction().execute(async (trx) => {
+    await sql`lock table messages in access exclusive mode`.execute(trx);
+    await work();
+  });
+}
+
+const kept = async () => {
+  const { rows } = await sql<{ n: number }>`
+    select count(*)::int as n from pg_stat_activity
+    where datname = current_database() and wait_event_type = 'Lock'
+  `.execute(server.db);
+  return rows[0]?.n;
+};
+
+const asked = (q: string) => browser.request(`/api/search?q=${encodeURIComponent(q)}`);
+
+describe('what a search may take', () => {
+  it('refuses more than five filters of a field at once', async () => {
+    const many = 'from:a to:b subject:c label:d from:e';
+    expect((await asked(many)).status).toBe(200);
+    const refused = await asked(`${many} to:f`);
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toEqual({ error: expect.stringContaining('at most 5') });
+  });
+
+  it('runs two at once, and lets the rest wait for their turn', async () => {
+    await arrive({ subject: 'Waiting' });
+    const all: Promise<Response>[] = [];
+    await locked(async () => {
+      for (let i = 0; i < 5; i++) all.push(Promise.resolve(asked('Waiting')));
+      await expect.poll(kept).toBe(2);
+      await new Promise((later) => setTimeout(later, 200));
+      expect(await kept()).toBe(2);
+    });
+    expect((await Promise.all(all)).map((one) => one.status)).toEqual([200, 200, 200, 200, 200]);
+  });
+
+  it('gives up on a search that takes too long, and says so', async () => {
+    await locked(async () => {
+      const given = await asked('anything');
+      expect(given.status).toBe(503);
+      expect(await given.json()).toEqual({ error: expect.stringContaining('too long') });
+    });
+  }, 20_000);
+});

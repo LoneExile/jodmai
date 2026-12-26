@@ -1,15 +1,24 @@
 import { FOLDERS, type Folder } from '@jodmai/core/api';
 import { parseQuery } from '@jodmai/core/search';
 import { Hono } from 'hono';
+import { sql } from 'kysely';
 import type { Deps } from '../../deps.ts';
 import { placeInTalk } from '../../mail/conversations.ts';
 import { listThreads, threadView, unreadCounts, writeCursor } from '../../mail/queries.ts';
 import { search } from '../../mail/search.ts';
+import { inTurn } from '../../turns.ts';
 import type { Env } from '../env.ts';
 import { isId, readCursor } from '../params.ts';
 
 const PAGE = 50;
 const MOST = 100;
+
+/** A search holds a database connection that taking in mail needs too: few at once, none long. */
+const SEARCHES_AT_ONCE = 2;
+const SEARCHES_WAITING = 8;
+const LONGEST_SEARCH_MS = 8000;
+/** `from:`, `to:`, `subject:` and `label:` together: each is a look through every mail. */
+const MOST_FIELD_FILTERS = 5;
 const LONGEST_QUERY = 1000;
 
 /** A named zone of the tz database, which days of a search are counted in; else UTC. */
@@ -27,6 +36,7 @@ const folderNamed = (value: string): Folder | undefined =>
 
 export function threadRoutes({ db }: Deps): Hono<Env> {
   const routes = new Hono<Env>();
+  const turn = inTurn(SEARCHES_AT_ONCE, SEARCHES_WAITING);
 
   routes.get('/threads', async (c) => {
     const folder = folderNamed(c.req.query('folder') ?? 'inbox');
@@ -53,7 +63,30 @@ export function threadRoutes({ db }: Deps): Hono<Env> {
       return c.json({ error: 'bad request' }, 400);
     }
     const asked = { cursor, limit, timeZone: timeZone(c.req.query('tz')) };
-    return c.json(await search(db, c.get('user').id, parseQuery(q), asked));
+    const query = parseQuery(q);
+    const { from, to, subject, label } = query;
+    if (from.length + to.length + subject.length + label.length > MOST_FIELD_FILTERS) {
+      const error = `Use at most ${MOST_FIELD_FILTERS} of from:, to:, subject: and label: at once.`;
+      return c.json({ error }, 422);
+    }
+    const done = await turn();
+    if (!done) return c.json({ error: 'Too many searches at once. Try again.' }, 503);
+    try {
+      // Gone while it waited: he typed on, or closed the page.
+      if (c.req.raw.signal.aborted) return c.body(null, 204);
+      const found = await db.transaction().execute(async (trx) => {
+        const longest = String(LONGEST_SEARCH_MS);
+        await sql`select set_config('statement_timeout', ${longest}, true)`.execute(trx);
+        return search(trx, c.get('user').id, query, asked);
+      });
+      return c.json(found);
+    } catch (error) {
+      // PostgreSQL's code for a statement it gave up on.
+      if ((error as { code?: string }).code !== '57014') throw error;
+      return c.json({ error: 'That search takes too long. Add a word or a date.' }, 503);
+    } finally {
+      done();
+    }
   });
 
   routes.get('/threads/:id', async (c) => {

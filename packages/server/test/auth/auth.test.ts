@@ -182,6 +182,7 @@ describe('signing in', () => {
     const out = await browser.post('/api/auth/logout');
     expect(out.status).toBe(204);
     expect(out.headers.get('set-cookie')).toContain('Max-Age=0');
+    expect(out.headers.get('clear-site-data')).toBe('"cache"');
     browser.setCookie(stolen);
     expect((await browser.request('/api/me')).status).toBe(401);
     expect(await h.db.selectFrom('sessions').selectAll().execute()).toEqual([]);

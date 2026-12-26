@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Fingerprint } from 'lucide-react';
+import { useEffect } from 'react';
 import { signInWithPasskey } from '../api/auth.ts';
 import { explain } from '../api/errors.ts';
+import { wipe } from '../api/kept.ts';
 import { Alert } from '../components/Alert.tsx';
 import { Button } from '../components/Button.tsx';
 import { Licences } from '../components/Licences.tsx';
@@ -9,6 +11,8 @@ import { Wordmark } from '../components/Logo.tsx';
 
 export function SignIn() {
   const queryClient = useQueryClient();
+  // Once more, after the views that were open have gone: one of them keeps words as it goes.
+  useEffect(() => void wipe(), []);
   const signIn = useMutation({
     mutationFn: signInWithPasskey,
     onSuccess: () => queryClient.invalidateQueries(),

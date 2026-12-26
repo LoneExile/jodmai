@@ -3,7 +3,15 @@
  * `messages.search`. Spam and Bin are looked at only when asked for, and what lies there says so.
  */
 import type { Aside, Found, FoundFile, FoundPerson, SearchPage } from '@jodmai/core/api';
-import { asks, CURLY, type SearchQuery, STRAIGHT, UNSEEN_CHARS } from '@jodmai/core/search';
+import {
+  asks,
+  CURLY,
+  DIGITS,
+  type SearchQuery,
+  STRAIGHT,
+  THAI_DIGITS,
+  UNSEEN_CHARS,
+} from '@jodmai/core/search';
 import { type RawBuilder, sql } from 'kysely';
 import type { Db } from '../db/client.ts';
 import { lanesOf } from './conversations.ts';
@@ -32,8 +40,10 @@ const holds = (text: string) =>
   sql<boolean>`m.search like lower(${`%${text.replace(/[\\%_]/g, '\\$&')}%`})`;
 
 /** A column compared as `messages.search` holds its text. */
+const SARA_AM = '\u0e4d([\u0e48-\u0e4b]?)\u0e32';
 const folded = (value: RawBuilder<unknown>) =>
-  sql<string>`translate(normalize(${value}, NFC), ${CURLY + UNSEEN_CHARS}, ${STRAIGHT})`;
+  sql<string>`regexp_replace(translate(normalize(${value}, NFC),
+    ${CURLY + THAI_DIGITS + UNSEEN_CHARS}, ${STRAIGHT + DIGITS}), ${SARA_AM}, ${'\\1\u0e33'}, 'g')`;
 
 const all = (conditions: RawBuilder<boolean>[]) =>
   conditions.length === 0

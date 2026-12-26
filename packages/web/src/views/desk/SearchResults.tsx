@@ -7,6 +7,7 @@ import type { Found, FoundFile, FoundPerson } from '@jodmai/core/api';
 import { asks, parseQuery } from '@jodmai/core/search';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useState } from 'react';
+import { ApiError } from '../../api/client.ts';
 import { explain } from '../../api/errors.ts';
 import { searchFor, searchMail, useSearch } from '../../api/search.ts';
 import { Alert } from '../../components/Alert.tsx';
@@ -168,6 +169,12 @@ function Files({ files }: { files: FoundFile[] }) {
   );
 }
 
+/** A search that was not run says why in the server's own words. */
+const told = (error: unknown) =>
+  error instanceof ApiError && (error.status === 422 || error.status === 503)
+    ? error.message
+    : explain(error);
+
 export function SearchResults({
   open,
   onOpen,
@@ -225,7 +232,7 @@ export function SearchResults({
           </Button>
         </p>
       )}
-      {list.isError && <Alert>{explain(list.error)}</Alert>}
+      {list.isError && <Alert>{told(list.error)}</Alert>}
       {nothing && <p className="p-3 text-text-muted">No mail matches. Try fewer words.</p>}
       {people.length > 0 && onPerson && (
         <>

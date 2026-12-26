@@ -29,13 +29,20 @@ const UNSEEN = new RegExp(`[${UNSEEN_CHARS}]`, 'g');
 export const CURLY = '\u2018\u2019\u201c\u201d';
 export const STRAIGHT = `''""`;
 
+/** Thai digits are the ones everybody types. */
+export const THAI_DIGITS = '๐๑๒๓๔๕๖๗๘๙';
+export const DIGITS = '0123456789';
+
 /** Text as it is searched, the mail and the query alike. */
 export const searchable = (text: string): string =>
   text
     .normalize('NFC')
     .replace(UNSEEN, '')
     .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201c\u201d]/g, '"');
+    .replace(/[\u201c\u201d]/g, '"')
+    // Sara am written as its two signs, a tone mark between them or not.
+    .replace(/\u0e4d([\u0e48-\u0e4b]?)\u0e32/g, '$1\u0e33')
+    .replace(/[๐-๙]/g, (digit) => DIGITS[THAI_DIGITS.indexOf(digit)] as string);
 
 /** A word, `name:value`, or either with quotes that may hold spaces and need not close. */
 const TOKEN = /([a-z]+):(?=\s|$)|(?:([a-z]+):)?(?:"([^"]*)"?|([^\s"]+))/giu;

@@ -7,31 +7,13 @@ import type { Deps } from '../../deps.ts';
 import { isSigned, pictureLink } from '../../mail/picture-links.ts';
 import { judgeMessage } from '../../mail/queries.ts';
 import { fetchPicture, NotPublicError, PictureError } from '../../net/picture.ts';
+import { inTurn } from '../../turns.ts';
 import type { Env } from '../env.ts';
 import { isId } from '../params.ts';
 
 /** How many pictures are fetched at once, and how many may wait: as many as one mail shows. */
 const AT_ONCE = 8;
 const MOST_WAITING = 500;
-
-function inTurn(most: number) {
-  let free = most;
-  const waiting: (() => void)[] = [];
-  /** A turn, given back by calling it; null when too many already wait. */
-  return async (): Promise<(() => void) | null> => {
-    if (free > 0) free--;
-    else if (waiting.length >= MOST_WAITING) return null;
-    else await new Promise<void>((turn) => waiting.push(turn));
-    let held = true;
-    return () => {
-      if (!held) return;
-      held = false;
-      const next = waiting.shift();
-      if (next) next();
-      else free++;
-    };
-  };
-}
 
 const SLICE = 64 * 1024;
 const LONGEST_HELD_MS = 60_000;
@@ -66,7 +48,7 @@ function handed(bytes: Buffer, done: () => void): ReadableStream<Uint8Array> {
 
 export function imageRoutes({ db, config, reader, clock, log, pictures }: Deps): Hono<Env> {
   const routes = new Hono<Env>();
-  const turn = inTurn(AT_ONCE);
+  const turn = inTurn(AT_ONCE, MOST_WAITING);
 
   /** Each address of the mail's pictures, to where the server serves it. */
   routes.get('/messages/:id/images', async (c) => {

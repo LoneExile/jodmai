@@ -145,6 +145,8 @@ export function authRoutes(deps: Deps): Hono<Env> {
     const token = getCookie(c, SESSION_COOKIE);
     if (token) await endSession(db, token);
     clearSessionCookie(c);
+    // Pictures fetched from elsewhere would otherwise stay in the browser's cache for a day.
+    c.header('Clear-Site-Data', '"cache"');
     return c.body(null, 204);
   });
 

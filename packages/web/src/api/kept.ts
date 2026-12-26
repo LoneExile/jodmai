@@ -16,6 +16,10 @@ export async function kept(path: string): Promise<unknown> {
 /** Nothing of his mail stays. Whoever is still writing into it writes into what is gone. */
 export async function wipe(): Promise<void> {
   globalThis.localStorage?.removeItem(SAVED_AT);
+  // Nor words typed under a conversation that no draft holds yet.
+  for (const key of Object.keys(globalThis.localStorage ?? {})) {
+    if (key.startsWith('jodmai.line.')) localStorage.removeItem(key);
+  }
   if ('caches' in globalThis) await caches.delete(STORE);
 }
 
