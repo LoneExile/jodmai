@@ -254,8 +254,12 @@ under Settings, Blocked senders.
   attached file, not in the text.
 - Notifications are sorted by fixed English and Thai word lists; what they miss stays unread in the
   list.
-- Receiving and sending have been tested against a simulation of Cloudflare, not yet with real
-  mail.
+- Proven with real mail through Cloudflare, on its Free plan: small and 18 MB mail arriving byte
+  for byte, attachments, Thai text and file names, replies staying in their thread, delivery
+  reports (delivered, refused, still being tried), and a mail that was put off coming again and
+  being recognised as the same one. Not proven: that mail written here reaches the inbox at the
+  big mail providers, and everyday use over weeks. Installing on a phone, notifications there, and
+  what Cloudflare does when it gives up on a mail have not been tried.
 - The compose file keeps messages on a disk volume. Keeping them in S3 is not wired in or tried yet.
 - A conversation holds 200 messages; later ones start a new one.
 - A reply that names no earlier message is joined by its subject. After a large import of old mail
