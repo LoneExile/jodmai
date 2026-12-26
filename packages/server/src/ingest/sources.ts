@@ -37,6 +37,9 @@ const SENT = new Set(['sent', 'sent items', 'sent mail', 'sent messages', 'à¸ªà¹
 /** Folders the app has as views of its own, which need no label. */
 const VIEWS = new Set([...SENT, '', 'archive', 'all mail']);
 
+/** Whether mail in a folder of this name is taken for mail the owner sent. */
+export const isSentFolder = (name: string) => SENT.has(basename(name).toLowerCase());
+
 /** The label a folder's mail gets, if any. */
 export function folderLabel(folder: string): Folder | null {
   const key = folder.toLowerCase();
@@ -149,7 +152,7 @@ export async function listMail(
 
   const note = (file: string, folder: string, mbox: boolean) => {
     const name = options.label ?? folder;
-    const sent = options.sent === true || SENT.has(basename(name).toLowerCase());
+    const sent = options.sent === true || isSentFolder(name);
     const label = folderLabel(name);
     const away =
       label !== null && 'system' in label && (label.system === 'junk' || label.system === 'trash');

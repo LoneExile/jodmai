@@ -54,6 +54,17 @@ folder called Sent holds mail you wrote. Importing is safe to repeat and to resu
 twice. At the end it says what became of every message it found. Files and folders whose names start
 with a dot are left out.
 
+Take all of it out again at any time, as mbox files that other mail programs read:
+
+```sh
+docker compose exec app jodmai export /data/export
+docker compose cp app:/data/export ./my-mail
+docker compose exec app rm -r /data/export
+```
+
+There is one file for each folder and label, and a message with several is in each. Mail still
+waiting to be sent is left out; stars, and what you have read, are not carried.
+
 The container reads your mail as user 1000. Files that only another user may read are reported as
 not readable (`EACCES`): copy the mail somewhere, run `chmod -R a+rX` on the copy and import that.
 

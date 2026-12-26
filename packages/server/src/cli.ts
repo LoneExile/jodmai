@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { AUTH_SERV_ID } from '@jodmai/providers/cloudflare/inbound';
 import { openBlobStore } from './blobs/open.ts';
 import { addressAdd } from './cli/address.ts';
+import { exportMail } from './cli/export.ts';
 import { importUntilInterrupted } from './cli/import.ts';
 import { passkeyList, passkeyRemove } from './cli/passkey.ts';
 import { recover } from './cli/recover.ts';
@@ -25,6 +26,7 @@ const USAGE = `usage:
   jodmai address add <address> [--external] add one of your addresses
   jodmai import <path> [--label <name>] [--sent]
                                             take in .eml and mbox files
+  jodmai export <directory>                 write all your mail as mbox files
   jodmai reindex [<message id>]             make anew what is read out of the stored mail
   jodmai resync                             bring back what the mail bucket still holds`;
 
@@ -66,6 +68,14 @@ const COMMANDS = new Map<string, Command>([
     },
   ],
   ['import', { args: 1, run: runImport }],
+  [
+    'export',
+    {
+      args: 1,
+      run: (db, owner, config, path) =>
+        exportMail({ db, blobs: openBlobStore(config.storage), log }, owner, path),
+    },
+  ],
   [
     'resync',
     {
