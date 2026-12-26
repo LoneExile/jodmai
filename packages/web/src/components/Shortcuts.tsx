@@ -2,6 +2,7 @@
  * What the keyboard reaches from anywhere in the mail: `?` lists the keys, Ctrl or Cmd with K
  * asks where to go or what to do.
  */
+import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useLayout } from '../layout.tsx';
 import { navigate } from '../navigate.ts';
@@ -82,7 +83,7 @@ function Help({ onClose }: { onClose: () => void }) {
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-title font-bold">Keyboard</h2>
         <Button variant="quiet" aria-label="Close" onClick={onClose}>
-          ✕
+          <X className="size-5" aria-hidden="true" />
         </Button>
       </div>
       <div className="grid gap-6 md:grid-cols-3">
