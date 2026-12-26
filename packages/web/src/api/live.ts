@@ -1,6 +1,7 @@
 /** Keeps what is on screen current: the server says what changed, and it is asked for again. */
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { keepSoon } from '../pwa/offline.ts';
 
 /** Asks again for what may have changed; of single messages, those named, or else all. */
 export function refresh(queries: QueryClient, messages?: string[]) {
@@ -25,13 +26,17 @@ export function useLive() {
     const open = () => {
       events = new EventSource('/api/events');
       // What happened while it was closed is not told otherwise, so each opening asks again.
-      events.onopen = () => refresh(queries);
+      events.onopen = () => {
+        refresh(queries);
+        keepSoon();
+      };
       events.addEventListener('change', (event: MessageEvent<string>) => {
         const changes = JSON.parse(event.data) as { ref: string }[];
         refresh(
           queries,
           changes.map((change) => change.ref),
         );
+        keepSoon();
       });
       events.addEventListener('reload', () => refresh(queries));
       // The browser gives up for good on any answer but the stream: an ended session, or a

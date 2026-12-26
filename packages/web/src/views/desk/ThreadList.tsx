@@ -1,12 +1,14 @@
 import type { Folder, Listed } from '@jodmai/core/api';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { CircleAlert, Paperclip, Star, TriangleAlert } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { explain } from '../../api/errors.ts';
+import { useOfflineSince } from '../../api/kept.ts';
 import { listThreads } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Avatar } from './Avatar.tsx';
-import { hasThai, shortTime } from './format.ts';
+import { clock, hasThai, shortTime } from './format.ts';
 import { NAMES } from './Rail.tsx';
 import { Address, besideName, NotTheirs, personName } from './Sender.tsx';
 
@@ -129,20 +131,29 @@ export function ThreadList({
   open,
   unread,
   onOpen,
+  notice,
 }: {
   folder: Folder;
   open: string | null;
   unread: number | undefined;
   onOpen: (thread: string) => void;
+  /** Said under the heading, about the whole list. */
+  notice?: ReactNode;
 }) {
   const list = useThreads(folder);
+  const since = useOfflineSince();
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <>
       <header className="flex items-baseline justify-between px-4 pt-4 pb-2">
         <h1 className="text-heading font-semibold">{NAMES[folder]}</h1>
-        {!!unread && <span className="text-caption text-text-muted">{unread} unread</span>}
+        {since ? (
+          <span className="text-caption text-text-muted">Saved {clock(since)}</span>
+        ) : (
+          !!unread && <span className="text-caption text-text-muted">{unread} unread</span>
+        )}
       </header>
+      {notice}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {list.isError && <Alert>{explain(list.error)}</Alert>}
         {list.isPending && <p className="p-3 text-text-muted">Loading…</p>}

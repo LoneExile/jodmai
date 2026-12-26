@@ -144,6 +144,13 @@ words together. Spam and Bin are left out, and you are told when they hold a mat
 
 Press `?` for the list of keys, or `Ctrl+K` (`Cmd+K` on a Mac) to type what you want to do.
 
+## Without a network
+
+The newest 200 messages are kept in the browser, so the app opens and they can be read with no
+network, in the layout you use. Attached files are not kept. Drafts stay; sending waits until you
+are online. Signing out removes the kept mail from the device. Browsers allow this only over HTTPS
+(or on `http://localhost`).
+
 ## Notifications
 
 Turn them on per device under Settings, Notifications. Browsers allow them only over HTTPS (or on
@@ -226,7 +233,7 @@ under Settings, Blocked senders.
 - Address suggestions come only from people you have written to or accepted. A picture goes as an
   attached file, not in the text.
 - Notifications are sorted by fixed English and Thai word lists; what they miss stays unread in the
-  list. There is no offline reading yet.
+  list.
 - Receiving and sending have been tested against a simulation of Cloudflare, not yet with real
   mail.
 - The compose file keeps messages on a disk volume. Keeping them in S3 is not wired in or tried yet.

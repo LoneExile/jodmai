@@ -1,4 +1,5 @@
 /** Requests to our own server, the only one the page talks to. */
+import { kept, setReachable, wipe } from './kept.ts';
 
 export class ApiError extends Error {
   override name = 'ApiError';
@@ -13,7 +14,20 @@ export class ApiError extends Error {
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, init);
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, init);
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') throw error;
+    setReachable(false);
+    // What only reads is answered by what was kept.
+    const held = init?.method ? undefined : await kept(path);
+    if (held !== undefined) return held as T;
+    throw error;
+  }
+  setReachable(true);
+  // Signed out, here or from elsewhere: his mail does not stay behind.
+  if (response.status === 401) await wipe();
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
     const words = body?.error ?? `the server answered ${response.status}`;

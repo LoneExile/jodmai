@@ -26,6 +26,7 @@ import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
 import { Wordmark } from '../../components/Logo.tsx';
 import { Marked } from '../../components/Marked.tsx';
+import { OfflineNotice } from '../../components/OfflineNotice.tsx';
 import { focusSearch, SearchField } from '../../components/SearchField.tsx';
 import { useDrafts } from '../../components/SendState.tsx';
 import { navigate } from '../../navigate.ts';
@@ -404,6 +405,7 @@ export function Desk({ me }: { me: Me }) {
             open={thread}
             unread={unread}
             onOpen={(id) => go({ folder, thread: id })}
+            notice={<OfflineNotice onDrafts={() => show('drafts')} />}
           />
         ) : (
           <DraftList />

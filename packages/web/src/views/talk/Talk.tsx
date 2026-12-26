@@ -27,6 +27,7 @@ import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
 import { LayoutButton } from '../../components/LayoutButton.tsx';
 import { Wordmark } from '../../components/Logo.tsx';
+import { OfflineNotice } from '../../components/OfflineNotice.tsx';
 import { focusSearch, SearchField } from '../../components/SearchField.tsx';
 import { useDrafts } from '../../components/SendState.tsx';
 import { navigate } from '../../navigate.ts';
@@ -161,6 +162,7 @@ export function Talk({ me }: { me: Me }) {
           </Button>
         </header>
         <SearchField label="Search people and mail" />
+        <OfflineNotice onDrafts={() => show('drafts')} />
         {q ? (
           <div className="flex min-h-0 flex-1 flex-col bg-bg">
             <SearchResults

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { type Me, signOut, signOutOtherDevices } from '../../api/auth.ts';
 import { explain } from '../../api/errors.ts';
+import { wipe } from '../../api/kept.ts';
 import { searchFor } from '../../api/search.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -106,7 +107,12 @@ export function Account({ me, inSettings = false }: { me: Me; inSettings?: boole
       const lost = 'Some of what you wrote is only in this browser and would be lost. Sign out?';
       const kept = only.some((draft) => draft.changed || !isBlank(draft.fields));
       if (kept && !window.confirm(lost)) return false;
-      await signOut();
+      try {
+        await signOut();
+      } finally {
+        // Also with no network: the mail kept here goes when he says so.
+        await wipe().catch(() => {});
+      }
       await localDrafts.clear().catch(() => {});
       searchFor('');
       return true;
