@@ -5,6 +5,7 @@ import { ApiError } from './api/client.ts';
 import { explain } from './api/errors.ts';
 import { Alert } from './components/Alert.tsx';
 import { ComposeProvider } from './components/ComposeProvider.tsx';
+import { Shortcuts } from './components/Shortcuts.tsx';
 import { LayoutProvider, useLayout } from './layout.tsx';
 import { navigate } from './navigate.ts';
 import { reregister } from './pwa/push.ts';
@@ -19,7 +20,10 @@ import { Talk } from './views/talk/Talk.tsx';
 function Mail({ me }: { me: Me }) {
   const { layout } = useLayout();
   return (
-    <ComposeProvider>{layout === 'talk' ? <Talk me={me} /> : <Desk me={me} />}</ComposeProvider>
+    <ComposeProvider>
+      {layout === 'talk' ? <Talk me={me} /> : <Desk me={me} />}
+      <Shortcuts />
+    </ComposeProvider>
   );
 }
 

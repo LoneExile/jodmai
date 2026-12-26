@@ -105,6 +105,8 @@ export function Talk({ me }: { me: Me }) {
   useKeys({
     j: () => step(1),
     k: () => step(-1),
+    // Opens what is chosen; with nothing chosen, the first.
+    Enter: () => step(0),
     'g i': () => show('people'),
     z: undo,
     c: () => compose.write(),

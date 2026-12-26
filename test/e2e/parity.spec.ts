@@ -361,3 +361,39 @@ test('a line left before its draft was made has it again on return', async ({ pa
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await discardDrafts(page);
 });
+
+for (const layout of ['desk', 'talk'] as const) {
+  test(`the keys, the help and the commands work in ${layout}, and none while typing`, async ({
+    page,
+  }) => {
+    await open(page);
+    await choose(page, layout);
+    await page.goto(layout === 'desk' ? '/inbox' : '/talk/people');
+    await expect(page.getByRole('searchbox')).toBeVisible();
+    // Typed in the search field, they are words.
+    await page.getByRole('searchbox').click();
+    await page.keyboard.type('?c');
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('searchbox').fill('');
+    await page.getByRole('searchbox').blur();
+
+    await page.keyboard.press('?');
+    const help = page.getByRole('dialog', { name: 'Keyboard' });
+    await expect(help.getByText('Reply to all')).toBeVisible();
+    // Behind it, nothing moves.
+    await page.keyboard.press('c');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(layout === 'desk' ? /\/inbox\/.+/ : /\/talk\/people\/.+/);
+
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('Control+k');
+    const commands = page.getByRole('dialog', { name: 'Commands' });
+    await commands.getByRole('combobox').fill('go arch');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(layout === 'desk' ? /\/archive/ : /\/talk\/archive/);
+  });
+}

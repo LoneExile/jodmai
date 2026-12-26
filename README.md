@@ -140,6 +140,10 @@ other words, so Thai is found without spaces. `from:`, `to:`, `subject:`, `label
 words together. Spam and Bin are left out, and you are told when they hold a match;
 `in:spam`, `in:bin` or `in:anywhere` looks there.
 
+## Keys
+
+Press `?` for the list of keys, or `Ctrl+K` (`Cmd+K` on a Mac) to type what you want to do.
+
 ## Notifications
 
 Turn them on per device under Settings, Notifications. Browsers allow them only over HTTPS (or on
