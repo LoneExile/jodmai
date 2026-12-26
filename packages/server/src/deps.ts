@@ -5,6 +5,7 @@ import type { PullStatus } from './ingest/puller.ts';
 import type { Log } from './log.ts';
 import type { MailReader } from './mail/reader.ts';
 import type { OneClick } from './mail/unsubscribe.ts';
+import type { Fetching } from './net/picture.ts';
 import type { Resolve } from './net/public-address.ts';
 import type { SendMarkers } from './outbox/markers.ts';
 import type { PushSend } from './push/send.ts';
@@ -30,6 +31,8 @@ export type Deps = {
   push?: { publicKey: string; send: PushSend; resolve: Resolve };
   /** How a mailing list is asked to stop; public addresses only, unless a test says. */
   oneClick?: OneClick;
+  /** How pictures from elsewhere are fetched, where a test says otherwise. */
+  pictures?: Fetching;
   /** How often open event streams look and speak; tests make both short. */
   events?: { lookMs: number; heartbeatMs: number };
 };

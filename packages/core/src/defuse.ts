@@ -187,3 +187,21 @@ export function forwarded(html: string, suspicious: boolean): string {
   body.nodeName = 'div';
   return `<div style="${OWN_BOX}">${serializeOuter(body)}</div>`;
 }
+
+const REMOTE_PICTURE = /^(https?:)?\/\//i;
+const MOST_PICTURES_ELSEWHERE = 500;
+const LONGEST_PICTURE_ADDRESS = 4096;
+
+/** The addresses elsewhere that the pictures of the HTML name, each once, as they are written. */
+export function remotePictures(html: string): string[] {
+  const found = new Set<string>();
+  for (const node of walk(parse(html, { scriptingEnabled: false }))) {
+    if (!isElement(node) || node.tagName !== 'img') continue;
+    const source = node.attrs.find((attribute) => attribute.name === 'src')?.value.trim();
+    if (source && source.length <= LONGEST_PICTURE_ADDRESS && REMOTE_PICTURE.test(source)) {
+      found.add(source);
+    }
+    if (found.size === MOST_PICTURES_ELSEWHERE) break;
+  }
+  return [...found];
+}

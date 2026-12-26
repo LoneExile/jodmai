@@ -12,7 +12,8 @@ export const SANDBOX = 'allow-same-origin allow-popups allow-popups-to-escape-sa
 const policy = (origin: string) =>
   [
     "default-src 'none'",
-    `img-src ${origin}/api/attachments/ data:`,
+    // Attachments of the mail, and pictures from elsewhere that the server fetches when asked.
+    `img-src ${origin}/api/attachments/ ${origin}/api/image data:`,
     "style-src 'unsafe-inline'",
     "font-src 'self'",
     "frame-src 'none'",

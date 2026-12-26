@@ -26,6 +26,7 @@ import type { Derived, ParticipantRole } from '../db/schema.ts';
 import { ownerAddresses } from '../ingest/derived.ts';
 import { sendStates } from '../outbox/state.ts';
 import { latestSeq } from './changes.ts';
+import { readSettings } from './settings.ts';
 
 /** Messages of a conversation given at once; the rest come when asked for. */
 const PAGE = 20;
@@ -602,7 +603,7 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
   const sender = await db
     .selectFrom('person_addresses as a')
     .innerJoin('people as p', 'p.id', 'a.person_id')
-    .select(['p.id', 'p.notify'])
+    .select(['p.id', 'p.notify', 'p.images_allowed'])
     .where('a.owner_id', '=', ownerId)
     .where('a.address_key', '=', row.from_key)
     .executeTakeFirst();
@@ -645,6 +646,11 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
         ? elsewhere(row.from_addr, replyTo)
         : null,
     unsubscribable: row.list_unsubscribe && !row.mine && !rest.marks.suspicious,
+    // His word on a sender holds only for mail that is that sender's.
+    picturesAllowed:
+      !rest.marks.suspicious &&
+      (!(await readSettings(db, ownerId)).blockImages ||
+        (row.verified && !row.mine && sender?.images_allowed === true)),
   };
   return {
     view,

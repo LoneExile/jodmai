@@ -231,6 +231,7 @@ describe('reading', () => {
       layout: 'desk',
       theme: 'system',
       signOnReplies: true,
+      blockImages: true,
     });
   });
 

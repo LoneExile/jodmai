@@ -1,5 +1,5 @@
 /** Who is who, and what the owner has chosen about them. */
-import type { Chosen } from '@jodmai/core/api';
+import type { Blocked, Chosen } from '@jodmai/core/api';
 import { type Context, Hono } from 'hono';
 import type { Db } from '../../db/client.ts';
 import type { Deps } from '../../deps.ts';
@@ -38,20 +38,44 @@ export function peopleRoutes({ db }: Deps): Hono<Env> {
 
   routes.get('/people/blocked', async (c) => c.json(await blockedPeople(db, c.var.user.id)));
 
+  /** Those whose pictures he has said may always be shown. */
+  routes.get('/people/pictures', async (c) => {
+    const rows = await db
+      .selectFrom('people as p')
+      .innerJoin('person_addresses as a', 'a.person_id', 'p.id')
+      .select(['p.id', 'p.name', 'a.address'])
+      .where('p.owner_id', '=', c.var.user.id)
+      .where('p.images_allowed', '=', true)
+      .orderBy('p.name')
+      .orderBy('a.address')
+      .execute();
+    const byPerson = Map.groupBy(rows, (row) => row.id);
+    return c.json(
+      [...byPerson.values()].map((mine) => ({
+        id: mine[0]?.id as string,
+        name: mine[0]?.name as string,
+        addresses: mine.map((row) => row.address),
+      })) satisfies Blocked[],
+    );
+  });
+
   routes.get('/people/suggest', async (c) =>
     c.json(await suggestPeople(db, c.var.user.id, c.req.query('q') ?? '')),
   );
 
   routes.patch('/people/:id', async (c) => {
     const id = c.req.param('id');
-    const { notify } = await jsonBody(c);
-    if (notify !== 'always' && notify !== 'never' && notify !== null) {
-      return c.json({ error: 'notify is always, never or null' }, 400);
+    const { notify, imagesAllowed } = await jsonBody(c);
+    const notified = notify === 'always' || notify === 'never' || notify === null;
+    const shown = typeof imagesAllowed === 'boolean';
+    if ((notify !== undefined && !notified) || (imagesAllowed !== undefined && !shown)) {
+      return c.json({ error: 'notify is always, never or null; imagesAllowed is yes or no' }, 400);
     }
+    if (!notified && !shown) return c.json({ error: 'nothing to change' }, 400);
     const changed = isId(id)
       ? await db
           .updateTable('people')
-          .set({ notify })
+          .set({ ...(notified && { notify }), ...(shown && { images_allowed: imagesAllowed }) })
           .where('owner_id', '=', c.var.user.id)
           .where('id', '=', id)
           .returning('id')

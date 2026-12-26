@@ -330,8 +330,17 @@ function keepShape(picture: Element): void {
   if (width > 0 && height > 0) (picture as HTMLElement).style.aspectRatio = `${width} / ${height}`;
 }
 
-/** Only pictures the message carries are shown; returns how many elsewhere were not. */
-function pictures(root: Element, cidUrl: (source: string) => string | null): number {
+type Sources = {
+  cidUrl: (source: string) => string | null;
+  /** Where the server serves a picture from elsewhere, once it is to be shown. */
+  remoteUrl?: ((source: string) => string | null) | undefined;
+};
+
+/**
+ * Only pictures the message carries are shown, and those from elsewhere that are asked for;
+ * returns how many elsewhere were not.
+ */
+function pictures(root: Element, { cidUrl, remoteUrl }: Sources): number {
   let blocked = 0;
   for (const picture of root.querySelectorAll('img, image')) {
     keepShape(picture);
@@ -342,8 +351,12 @@ function pictures(root: Element, cidUrl: (source: string) => string | null): num
       if (url) picture.setAttribute('src', url);
       else picture.removeAttribute('src');
     } else if (!PICTURE_DATA.test(source)) {
-      if (REMOTE.test(source)) blocked++;
-      picture.removeAttribute('src');
+      const served = REMOTE.test(source) ? remoteUrl?.(source.trim()) : null;
+      if (served) picture.setAttribute('src', served);
+      else {
+        if (REMOTE.test(source)) blocked++;
+        picture.removeAttribute('src');
+      }
     }
   }
   return blocked;
@@ -388,10 +401,7 @@ function breakRuns(body: Element): boolean {
   return squares <= MOST_SQUARES;
 }
 
-export function sanitizeMailHtml(
-  html: string,
-  { cidUrl }: { cidUrl: (source: string) => string | null },
-): Cleaned {
+export function sanitizeMailHtml(html: string, sources: Sources): Cleaned {
   // The browser's own parser reads it, so what is cleaned is what would have been shown.
   const root = DOMPurify.sanitize(html, {
     WHOLE_DOCUMENT: true,
@@ -406,7 +416,7 @@ export function sanitizeMailHtml(
   if (tooCostly) return { html: '', tooCostly, blockedRemote: 0, coloured: true, elsewhere: [] };
   const coloured = styled || root.querySelector(PAINTED) !== null;
   const other = links(root);
-  const blockedRemote = pictures(root, cidUrl) + blocked;
+  const blockedRemote = pictures(root, sources) + blocked;
   const body = root.querySelector('body');
   // A long word that does not fit its line is broken. Not `anywhere`, which would let a
   // table squeeze a column until its words come apart.

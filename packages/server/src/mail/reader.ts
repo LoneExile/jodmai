@@ -23,6 +23,8 @@ export type MailReader = {
   part(key: string, load: () => Promise<Uint8Array>, partId: string): Promise<MailPart | null>;
   /** The HTML with every link's target taken out, and where they went. */
   defuse(html: string): Promise<Defused>;
+  /** The addresses elsewhere that the pictures of the HTML name. */
+  pictures(html: string): Promise<string[]>;
   /** The HTML made fit to stand under his own words in a forward. */
   forward(html: string, suspicious: boolean): Promise<string>;
   close(): Promise<void>;
@@ -112,6 +114,7 @@ export function createMailReader({ deadlineMs = 10_000, memoryMb = 256 } = {}): 
     headers: (raw, trustedAuthServId) => next({ op: 'headers', raw, trustedAuthServId }),
     part,
     defuse: (html) => next({ op: 'defuse', html }),
+    pictures: (html) => next({ op: 'pictures', html }),
     forward: (html, suspicious) => next({ op: 'forward', html, suspicious }),
     async close() {
       await queue;

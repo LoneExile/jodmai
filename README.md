@@ -196,7 +196,9 @@ worker is older than the app expects, deploy it again (`pnpm run deploy` in `pac
 ## What it does with a mail
 
 The original is stored before anything reads it, and every attached file can be downloaded. Pictures
-from elsewhere are not loaded, so a sender cannot see you reading. A mail that looks like a trick
+from elsewhere are not loaded, so a sender cannot see you reading, until you press **Show images**
+(or say so for a sender, or for all mail under Settings, Remote images). Then your server fetches
+them, so the sender does not learn where you are, though it can tell that the mail was opened. A mail that looks like a trick
 keeps its words but its links are switched off and listed, so you can see where they led. So does a
 sender whose domain is made to be taken for yours or for one you write to.
 

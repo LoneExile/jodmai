@@ -9,13 +9,15 @@ export function settingsRoutes({ db }: Deps): Hono<Env> {
   const routes = new Hono<Env>();
   routes.get('/settings', async (c) => c.json(await readSettings(db, c.var.user.id)));
   routes.patch('/settings', async (c) => {
-    const { layout, signOnReplies, ...rest } = await jsonBody(c);
+    const { layout, signOnReplies, blockImages, ...rest } = await jsonBody(c);
     const change = {
       ...((layout === 'desk' || layout === 'talk') && { layout }),
       ...(typeof signOnReplies === 'boolean' && { signOnReplies }),
+      ...(typeof blockImages === 'boolean' && { blockImages }),
     };
     // Every setting sent must be one there is, with a value it can take.
-    const sent = [layout, signOnReplies].filter((value) => value !== undefined).length;
+    const given = [layout, signOnReplies, blockImages];
+    const sent = given.filter((value) => value !== undefined).length;
     if (sent === 0 || Object.keys(change).length !== sent || Object.keys(rest).length > 0) {
       return c.json({ error: 'bad request' }, 400);
     }

@@ -219,3 +219,31 @@ test('a signature is written for each address, and follows the From line', async
   await expect(body).toContainText('See you.');
   await discard(page);
 });
+
+test('pictures from elsewhere wait to be asked for, and come through the server', async ({
+  page,
+}) => {
+  await open(page);
+  await receive(
+    eml('Picture news', '<p>Look</p><img alt="far" src="https://pictures.seeds.example/a.png">', {
+      from: 'Seeds <news@seeds.example>',
+      type: 'text/html',
+    }),
+    'news@seeds.example',
+  );
+  const asked: string[] = [];
+  page.on('request', (request) => asked.push(request.url()));
+  await page.goto('/inbox');
+  await read(page, 'Picture news');
+  const picture = page.frameLocator('iframe').getByRole('img', { name: 'far' });
+  await expect(page.getByText('Remote images are blocked')).toBeVisible();
+  await expect(picture).not.toHaveAttribute('src');
+  await page.getByRole('button', { name: 'Show images' }).click();
+  // The name leads nowhere: the server says it cannot have it, and the page asks only the server.
+  await expect(picture).toHaveAttribute('src', /^\/api\/image\?u=https/);
+  await expect.poll(() => asked.some((url) => url.includes('/api/image?'))).toBe(true);
+  expect(asked.filter((url) => new URL(url).hostname !== 'localhost')).toEqual([]);
+  await page.getByRole('button', { name: 'Settings' }).first().click();
+  await page.getByRole('button', { name: 'Remote images' }).click();
+  await expect(page.getByRole('switch', { name: 'Block remote images' })).toBeChecked();
+});

@@ -299,6 +299,8 @@ export type MessageView = Omit<Summary, 'attachments'> & {
   repliesElsewhere: string | null;
   /** A list's mail that says how to leave the list, and is no trick. */
   unsubscribable: boolean;
+  /** Its pictures from elsewhere may be shown unasked: his word on all, or on this sender. */
+  picturesAllowed: boolean;
   /** Has HTML that is too much to lay out; the original can be downloaded. */
   tooComplex: boolean;
   attachments: Attachment[];
@@ -310,6 +312,8 @@ export type Settings = {
   theme: 'system' | 'light' | 'dark';
   /** The signature goes on replies too; else only on new and forwarded mail. */
   signOnReplies: boolean;
+  /** Pictures from elsewhere wait to be asked for. */
+  blockImages: boolean;
 };
 /** One of the owner's addresses, as Settings lists and changes it. */
 export type OwnAddress = {

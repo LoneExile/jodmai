@@ -167,7 +167,7 @@ test('a hostile page is shown without its tricks, and says where a link goes', a
     'rel',
     'noopener noreferrer',
   );
-  await expect(page.getByText('Pictures from elsewhere are not shown')).toBeVisible();
+  await expect(page.getByText('Remote images are blocked')).toBeVisible();
 });
 
 test('mail that fails the sender check says so', async ({ page }) => {

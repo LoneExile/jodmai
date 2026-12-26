@@ -2,12 +2,13 @@ import { type Attachment, type MessageView, pictureLookup, type Summary } from '
 import { htmlToText } from '@jodmai/core/html-text';
 import { BREAK, unspacedBreaker } from '@jodmai/core/line-breaks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, FileText, ImageIcon, TriangleAlert } from 'lucide-react';
+import { Download, EyeOff, FileText, ImageIcon, TriangleAlert } from 'lucide-react';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { acceptPerson } from '../../api/chats.ts';
 import { explain } from '../../api/errors.ts';
 import { refresh } from '../../api/live.ts';
 import { fetchMessage, unsubscribe } from '../../api/mail.ts';
+import { allowPictures, fetchPictureLinks } from '../../api/pictures.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
@@ -148,7 +149,10 @@ function Elsewhere({ links }: { links: Cleaned['elsewhere'] }) {
  * The HTML made fit to be shown, or null when the message has none that is shown: cleaned once
  * for the body and for the files beside it.
  */
-function useCleaned(message: MessageView): Cleaned | null {
+function useCleaned(
+  message: MessageView,
+  links: Record<string, string> | undefined,
+): Cleaned | null {
   const { attachments, picturesTooLarge, tooComplex } = message;
   const html = tooComplex || message.marks.attention ? null : message.html;
   return useMemo(() => {
@@ -159,18 +163,79 @@ function useCleaned(message: MessageView): Cleaned | null {
         const id = shown(source)?.id;
         return id ? `/api/attachments/${id}` : null;
       },
+      remoteUrl: links && ((source) => links[source] ?? null),
     });
-  }, [html, attachments, picturesTooLarge]);
+  }, [html, attachments, picturesTooLarge, links]);
+}
+
+/** The pictures from elsewhere: waiting to be asked for, unless he has said they may be shown. */
+function usePictures(message: MessageView) {
+  const [asked, setAsked] = useState(false);
+  const shown = (asked || message.picturesAllowed) && !message.marks.suspicious;
+  const found = useQuery({
+    queryKey: ['pictures', message.id],
+    queryFn: () => fetchPictureLinks(message.id),
+    enabled: shown,
+    // The links are good for a day.
+    staleTime: 3_600_000,
+  });
+  return {
+    links: shown ? found.data : undefined,
+    shown,
+    show: () => setAsked(true),
+    failed: found.error,
+  };
+}
+
+function PicturesBlocked({ message, onShow }: { message: MessageView; onShow: () => void }) {
+  const queries = useQueryClient();
+  const { sender, auth, marks } = message;
+  const always = useMutation({
+    mutationFn: (personId: string) => allowPictures(personId, true),
+    onSuccess: () => refresh(queries),
+  });
+  return (
+    <div className="mb-4 flex gap-3 rounded-md bg-bg-selected p-4 text-small">
+      <EyeOff className="size-5 shrink-0 text-accent" aria-hidden="true" />
+      <div>
+        <p className="font-semibold">Remote images are blocked</p>
+        <p className="text-text-muted">
+          {marks.suspicious
+            ? 'They stay blocked in a mail that may be a trick.'
+            : 'Loading them tells the sender that you opened this mail.'}
+        </p>
+        {!marks.suspicious && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={onShow}>
+              Show images
+            </Button>
+            {sender && auth.verified && (
+              <Button
+                variant="link"
+                disabled={always.isPending}
+                onClick={() => always.mutate(sender.personId)}
+              >
+                Always for this sender
+              </Button>
+            )}
+          </div>
+        )}
+        {always.isError && <Alert>{explain(always.error)}</Alert>}
+      </div>
+    </div>
+  );
 }
 
 function HtmlBody({
   message,
   cleaned,
   onShown,
+  pictures,
 }: {
   message: MessageView;
   cleaned: Cleaned;
   onShown: () => void;
+  pictures: ReturnType<typeof usePictures>;
 }) {
   const { picturesTooLarge } = message;
   const [light, setLight] = useState(false);
@@ -185,11 +250,10 @@ function HtmlBody({
           {light ? 'Dark background' : 'Light background'}
         </button>
       )}
-      {cleaned.blockedRemote > 0 && (
-        <p className="mb-2 text-small text-text-muted">
-          Pictures from elsewhere are not shown, so that the sender cannot see you reading.
-        </p>
+      {cleaned.blockedRemote > 0 && !pictures.shown && (
+        <PicturesBlocked message={message} onShow={pictures.show} />
       )}
+      {pictures.failed && <Alert>{explain(pictures.failed)}</Alert>}
       {picturesTooLarge && (
         <p className="mb-2 text-small text-text-muted">
           The pictures in this message are too large to show here.{' '}
@@ -357,10 +421,12 @@ function Body({
   message,
   cleaned,
   onShown,
+  pictures,
 }: {
   message: MessageView;
   cleaned: Cleaned | null;
   onShown: () => void;
+  pictures: ReturnType<typeof usePictures>;
 }) {
   if (message.marks.attention) {
     return (
@@ -378,7 +444,7 @@ function Body({
     );
   }
   return cleaned ? (
-    <HtmlBody message={message} cleaned={cleaned} onShown={onShown} />
+    <HtmlBody message={message} cleaned={cleaned} onShown={onShown} pictures={pictures} />
   ) : (
     <TextBody message={message} />
   );
@@ -435,7 +501,8 @@ function Content({ message }: { message: MessageView }) {
 }
 
 function Opened({ message, onShown }: { message: MessageView; onShown: () => void }) {
-  const cleaned = useCleaned(message);
+  const pictures = usePictures(message);
+  const cleaned = useCleaned(message, pictures.links);
   const framed = cleaned !== null && !cleaned.tooCostly;
   // Words alone are on the screen at once; a frame says for itself when it is.
   useEffect(() => {
@@ -443,7 +510,7 @@ function Opened({ message, onShown }: { message: MessageView; onShown: () => voi
   }, [framed, onShown]);
   return (
     <>
-      <Body message={message} cleaned={cleaned} onShown={onShown} />
+      <Body message={message} cleaned={cleaned} onShown={onShown} pictures={pictures} />
       <Files message={message} bodyShown={framed} />
     </>
   );
