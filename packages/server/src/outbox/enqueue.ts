@@ -192,6 +192,7 @@ export async function enqueueSend(
       raw: built.stored,
       blob: stored.sha256,
       answers: draft.mode === 'forward' ? null : draft.reply_to,
+      leaving: draft.leaving,
       at: now,
     }).catch((error) => {
       throw error instanceof UnreadableMail ? new SendError('too_complex') : error;

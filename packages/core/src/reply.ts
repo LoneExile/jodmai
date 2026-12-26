@@ -53,6 +53,13 @@ function holds(set: ReadonlySet<string>, address: string): boolean {
   return set.has(key) || set.has(untagged(key));
 }
 
+/** The first of the addresses a mail went to that he can send from: where he was written to. */
+export const heldAddress = (
+  candidates: (string | null | undefined)[],
+  sendable: ReadonlySet<string>,
+): string | undefined =>
+  candidates.find((address): address is string => !!address && holds(sendable, address));
+
 /** Where a list takes its posts; `NO` and anything but a mailbox is no such place. */
 export function postAddress(header: string): Addr | null {
   const address = /<\s*mailto:([^>?\s]{1,320})/i.exec(header)?.[1];
@@ -105,9 +112,7 @@ export function buildReply(input: ReplyInput): ReplyDraft {
   const candidates = own
     ? [target.from?.address]
     : [target.deliveredTo, ...[...target.to, ...target.cc].map((one) => one.address)];
-  const from =
-    candidates.find((address): address is string => !!address && holds(sendable, address)) ??
-    fallbackFrom;
+  const from = heldAddress(candidates, sendable) ?? fallbackFrom;
   if (mode === 'forward') {
     const subject = forwardSubject(target.subject);
     return { from, to: [], cc: [], bcc: [], subject, inReplyTo: null, references: [] };

@@ -54,6 +54,8 @@ export type ChatInput = {
   threadChat: ChatRef | null;
   /** He has written in this thread. */
   inThreadHeWrote: boolean;
+  /** On a mail of his that asks a list to be left: the list's address. */
+  leaving?: string | null;
 };
 
 export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
@@ -90,6 +92,12 @@ export function chatFor(input: ChatInput): ChatRef & { blindCopied: boolean } {
     if (sender === undefined || mail.listId !== null) return null;
     return people(shown).every((id) => id === sender) ? sender : null;
   };
+
+  // A request to leave a list is the list's business, not a conversation with anybody.
+  if (!incoming && input.leaving && shown.every((key) => key === input.leaving)) {
+    const [id] = people(shown);
+    if (id) return chat('update', `upd:${id}`, [id]);
+  }
 
   if (incoming) {
     // Who it is from is all a conversation goes by: a mail that names nobody is nobody's.

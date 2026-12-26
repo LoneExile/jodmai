@@ -6,12 +6,13 @@
 import { parseAddress } from '@jodmai/core/address';
 import type { Unsubscribed } from '@jodmai/core/api';
 import { listLeaving } from '@jodmai/core/mime';
+import { heldAddress } from '@jodmai/core/reply';
 import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
 import type { Log } from '../log.ts';
 import { type Request, sendPinned } from '../net/pinned-request.ts';
 import { NotPublicError, type Resolve, resolvePublic } from '../net/public-address.ts';
-import { createDraft, DraftError } from '../outbox/drafts.ts';
+import { createDraft, DraftError, ownAddresses } from '../outbox/drafts.ts';
 import { judgeMessage } from './queries.ts';
 
 /** The status the list's server answered. */
@@ -67,6 +68,28 @@ function letter(mailto: string) {
     : null;
 }
 
+/** The address of his the mail came to, chosen as for an answer to it. */
+async function writtenAt(db: Db, ownerId: string, messageId: string) {
+  const delivery = await db
+    .selectFrom('deliveries')
+    .select('envelope_to')
+    .where('message_ref', '=', messageId)
+    .where('envelope_to', 'is not', null)
+    .orderBy('claims', 'desc')
+    .executeTakeFirst();
+  const named = await db
+    .selectFrom('message_participants')
+    .select('address')
+    .where('owner_id', '=', ownerId)
+    .where('message_id', '=', messageId)
+    .where('role', 'in', ['to', 'cc'])
+    .orderBy('role', 'desc')
+    .orderBy('position')
+    .execute();
+  const { sendable } = await ownAddresses(db, ownerId);
+  return heldAddress([delivery?.envelope_to, ...named.map((one) => one.address)], sendable);
+}
+
 export type Leaving = { db: Db; blobs: BlobStore; log: Log; post: OneClick };
 
 /** `refused`: there is no way that may be taken. `failed`: the list did not take it. */
@@ -99,7 +122,15 @@ export async function unsubscribe(
   const mail = ways.mailto ? letter(ways.mailto) : null;
   if (mail) {
     try {
-      return { done: 'draft', draftId: await createDraft(db, ownerId, mail) };
+      // The list knows him by the address it writes to, not by his first one.
+      const from = await writtenAt(db, ownerId, messageId);
+      const draftId = await createDraft(
+        db,
+        ownerId,
+        { ...mail, ...(from && { from }) },
+        { leaving: mail.to[0]?.address },
+      );
+      return { done: 'draft', draftId };
     } catch (error) {
       if (error instanceof DraftError) return 'refused';
       throw error;

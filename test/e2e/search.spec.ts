@@ -1,6 +1,7 @@
 /** Search in both layouts: words inside Thai, what is opened, the filters, Spam said as such. */
 import { expect, type Page, test } from '@playwright/test';
 import { eml, jodmai, mailbox, read, receive, signIn } from './mail.ts';
+import { ORIGIN } from './settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -168,6 +169,20 @@ test('an address being typed is offered from those he has written to', async ({ 
   await expect(offered).toHaveCount(0);
   await expect(composer).toBeVisible();
   await to.fill('mar');
+  await expect(offered).toHaveCount(1);
+  // A list that still answers what stood there a moment ago gives Enter nothing.
+  await page.route('**/api/people/suggest**', async (route) => {
+    await new Promise((done) => setTimeout(done, 1_500));
+    await route.continue();
+  });
+  await to.fill('marx');
+  await to.press('Enter');
+  await expect(to).toHaveValue('marx');
+  await expect(composer.getByRole('button', { name: 'Remove theo@marr.example' })).toHaveCount(0);
+  await expect(offered).toHaveCount(0);
+  await page.unroute('**/api/people/suggest**');
+  await to.fill('mar');
+  await expect(offered).toHaveCount(1);
   await to.press('Enter');
   await expect(composer.getByRole('button', { name: 'Remove theo@marr.example' })).toBeVisible();
   await expect(to).toHaveValue('');
@@ -206,17 +221,48 @@ test('a signature is written for each address, and follows the From line', async
   const composer = page.getByRole('dialog');
   const body = composer.getByRole('textbox', { name: 'Message' });
   const from = composer.getByRole('combobox', { name: 'From' });
+  const format = async () => {
+    await composer.getByRole('button', { name: 'Formatting' }).click();
+    await composer.getByRole('button', { name: 'Use formatting' }).click();
+    await expect(composer.getByRole('button', { name: 'Plain text' })).toBeVisible();
+  };
   await from.selectOption('me@example.org');
   await expect(body).toHaveValue('\n\n-- \nArin');
   await body.fill('See you.\n\n-- \nArin');
   await from.selectOption('shop@example.org');
   await expect(body).toHaveValue('See you.\n\n-- \nThe Shop\nOpen daily');
   // And in formatted words.
-  await composer.getByRole('button', { name: 'Formatting' }).click();
+  await format();
   await from.selectOption('me@example.org');
   await expect(body).toContainText('Arin');
   await expect(body).not.toContainText('Open daily');
   await expect(body).toContainText('See you.');
+  await discard(page);
+
+  // A quote he answers under is part of his words: a signature that is new goes below both.
+  const sign = (signature: string) =>
+    page.request.patch(`/api/addresses/${encodeURIComponent('me@example.org')}`, {
+      data: { signature },
+      headers: { origin: ORIGIN },
+    });
+  expect((await sign('')).ok()).toBe(true);
+  await page.reload();
+  await page.getByRole('button', { name: 'Write' }).first().click();
+  await from.selectOption('me@example.org');
+  await format();
+  await body.click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('About your offer:');
+  await page.keyboard.press('Enter');
+  await composer.getByRole('button', { name: 'Quote' }).click();
+  await page.keyboard.type('the old price');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('I do not agree.');
+  await from.selectOption('shop@example.org');
+  await expect(body).toHaveText(/the old price.*I do not agree\..*The Shop/);
+  expect((await sign('Arin')).ok()).toBe(true);
   await discard(page);
 });
 

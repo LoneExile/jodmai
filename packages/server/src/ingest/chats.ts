@@ -111,6 +111,7 @@ export async function assignThread(
       'verified',
       'newcomer',
       'blind_copied',
+      'leaving',
       'from_addr',
       'received_at',
       'list_id',
@@ -131,7 +132,8 @@ export async function assignThread(
   const chats = await standing(trx, [
     ...new Set(rows.flatMap((row) => (row.chat_id ? [row.chat_id] : []))),
   ]);
-  const wrote = rows.some((row) => row.direction === 'out');
+  // Asking a list to be left is not taking part in anything.
+  const wrote = rows.some((row) => row.direction === 'out' && !row.leaving);
 
   type Message = (typeof rows)[number];
   // A mail that failed a check, or crashed in, does not speak for the thread.
@@ -168,6 +170,7 @@ export async function assignThread(
         personFor,
         threadChat: current,
         inThreadHeWrote: wrote,
+        leaving: row.leaving,
         mail: {
           from: row.from_addr ? { address: row.from_addr } : null,
           to: of('to'),

@@ -1,5 +1,6 @@
 /** The record of mail on its way out: it is shown in its conversation from the start. */
 import { randomUUID } from 'node:crypto';
+import { addressKey } from '@jodmai/core/address';
 import type { Db } from '../db/client.ts';
 import type { MailReader } from '../mail/reader.ts';
 import { placeForged } from './chats.ts';
@@ -16,7 +17,13 @@ export async function recordOutgoing(
   trx: Db,
   reader: MailReader,
   ownerId: string,
-  send: { raw: Uint8Array; blob: string; answers: string | null; at: Date },
+  send: {
+    raw: Uint8Array;
+    blob: string;
+    answers: string | null;
+    leaving: string | null;
+    at: Date;
+  },
 ): Promise<string> {
   const mine = await ownerAddresses(trx, ownerId);
   const mail = await reader.parse(send.raw, undefined);
@@ -38,6 +45,7 @@ export async function recordOutgoing(
       mine: true,
       verified: true,
       answers_id: send.answers,
+      leaving: send.leaving,
       seen: true,
       derived_error: null,
       failing_since: null,
@@ -51,6 +59,11 @@ export async function recordOutgoing(
 
 /** It has gone: those it was sent to are people he has written to. */
 export async function writtenTo(trx: Db, ownerId: string, messageId: string): Promise<void> {
+  const { leaving } = await trx
+    .selectFrom('messages')
+    .select('leaving')
+    .where('id', '=', messageId)
+    .executeTakeFirstOrThrow();
   const people = await trx
     .selectFrom('message_participants')
     .select(['address'])
@@ -58,7 +71,7 @@ export async function writtenTo(trx: Db, ownerId: string, messageId: string): Pr
     .where('role', 'in', ['to', 'cc', 'bcc'])
     .execute();
   const mine = await ownerAddresses(trx, ownerId);
-  const written = people.filter((one) => !mine(one.address));
+  const written = people.filter((one) => !mine(one.address) && addressKey(one.address) !== leaving);
   await ensurePeople(trx, ownerId, written, true);
   await placeForged(trx, ownerId, written);
 }

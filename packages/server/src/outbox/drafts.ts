@@ -123,7 +123,10 @@ export async function createDraft(
     apart = false,
     replaces,
     now = new Date(),
+    leaving,
   }: {
+    /** The list's address the mail asks to leave: see the column. */
+    leaving?: string;
     /** The signature is kept apart from his words, as for a line typed in a conversation. */
     apart?: boolean;
     replaces?: Replaced;
@@ -148,6 +151,7 @@ export async function createDraft(
         body_text: signed && !apart ? `\n\n${signed}` : '',
         quoted_text: signed && apart ? signed : null,
         ...columns(written),
+        leaving: leaving ? addressKey(leaving) : null,
       })
       .returning('id')
       .executeTakeFirstOrThrow();

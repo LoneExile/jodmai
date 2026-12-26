@@ -226,28 +226,30 @@ const drawn = (domain: string) =>
 const SHORTEST_IMITATED = 6;
 
 /**
- * The domain of `known` that an address's domain is made to be taken for: by letters that pass
- * for each other, or by standing inside a domain of somebody else. Null for his own domains,
- * what is under them, and the same name under a country's ending.
+ * Asked of an address, the domain of `known` that its domain is made to be taken for: by
+ * letters that pass for each other, or by standing inside a domain of somebody else. Null for
+ * his own domains, what is under them, and the same name under a country's ending. The known
+ * ones are drawn once, however many addresses are asked about.
  */
-export function imitatedDomain(address: string, known: Iterable<string>): string | null {
-  const domain = domainOf(address);
-  const theirs = Array.from(known);
+export function imitations(known: Iterable<string>): (address: string) => string | null {
+  const theirs = Array.from(known, (domain) => ({ domain, name: drawn(domain).join('') }));
   const under = (a: string, b: string) => a === b || a.endsWith(`.${b}`);
-  if (theirs.some((one) => under(domain, one) || under(one, domain))) return null;
-  const labels = drawn(domain);
-  // Every run of labels: `example.com` is read in `mail.example.com.evil.example` too.
-  const runs = new Set<string>();
-  for (let from = 0; from < labels.length; from++) {
-    for (let to = from + 1; to <= labels.length; to++) runs.add(labels.slice(from, to).join(''));
-  }
-  return (
-    theirs.find((one) => {
-      const name = drawn(one).join('');
-      if (name.length < SHORTEST_IMITATED || !runs.has(name)) return false;
-      return !(domain.startsWith(`${one}.`) && /^[a-z]{2}$/.test(domain.slice(one.length + 1)));
-    }) ?? null
-  );
+  return (address) => {
+    const domain = domainOf(address);
+    if (theirs.some((one) => under(domain, one.domain) || under(one.domain, domain))) return null;
+    const labels = drawn(domain);
+    // Every run of labels: `example.com` is read in `mail.example.com.evil.example` too.
+    const runs = new Set<string>();
+    for (let from = 0; from < labels.length; from++) {
+      for (let to = from + 1; to <= labels.length; to++) runs.add(labels.slice(from, to).join(''));
+    }
+    const taken = theirs.find((one) => {
+      if (one.name.length < SHORTEST_IMITATED || !runs.has(one.name)) return false;
+      const under = domain.slice(one.domain.length + 1);
+      return !(domain.startsWith(`${one.domain}.`) && /^[a-z]{2}$/.test(under));
+    });
+    return taken?.domain ?? null;
+  };
 }
 
 export function impersonationSigns(mail: Pick<ParsedMail, 'from'>): ImpersonationSign[] {

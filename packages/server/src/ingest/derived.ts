@@ -148,21 +148,25 @@ export async function writeParts(
   mine: (address: string) => boolean,
   attachmentIds = new Map<string, string>(),
   unsent = false,
+  leaving: string | null = null,
 ): Promise<void> {
   await ensurePeople(trx, ownerId, others(participants, mine, ['from', 'to', 'cc', 'bcc']), false);
-  // Who the owner wrote to is someone he knows; a mail still waiting to go may never go.
-  if (message.direction === 'out' && !unsent) {
-    await ensurePeople(trx, ownerId, others(participants, mine, ['to', 'cc', 'bcc']), true);
-  }
+  // Who the owner wrote to is someone he knows; a mail still waiting to go may never go, and
+  // the address a list gave to be left at is not one he chose.
+  const written =
+    message.direction === 'out' && !unsent
+      ? others(participants, mine, ['to', 'cc', 'bcc']).filter(
+          (one) => addressKey(one.address) !== leaving,
+        )
+      : [];
+  await ensurePeople(trx, ownerId, written, true);
   if (participants.length > 0) {
     await trx
       .insertInto('message_participants')
       .values(participants.map((p) => ({ ...p, message_id: messageId, owner_id: ownerId })))
       .execute();
   }
-  if (message.direction === 'out' && !unsent) {
-    await placeForged(trx, ownerId, others(participants, mine, ['to', 'cc', 'bcc']));
-  }
+  if (written.length > 0) await placeForged(trx, ownerId, written);
   if (attachments.length > 0) {
     await trx
       .insertInto('attachments')
@@ -198,6 +202,7 @@ type Message = {
   blob: string;
   fingerprint: string;
   received_at: Date;
+  leaving: string | null;
 };
 
 /** The deliveries of a message, the one it was made from first. */
@@ -272,6 +277,7 @@ async function rewrite(
     mine,
     new Map(kept.map((row) => [row.part_id, row.id])),
     sending === 'unsent',
+    message.leaving,
   );
   await placeMail(trx, ownerId, id);
 }
@@ -286,7 +292,7 @@ async function rewrite(
 export async function rebuild(deps: IndexDeps, messageId: string): Promise<Derived | null> {
   const message = await deps.db
     .selectFrom('messages')
-    .select(['id', 'owner_id', 'blob', 'fingerprint', 'received_at'])
+    .select(['id', 'owner_id', 'blob', 'fingerprint', 'received_at', 'leaving'])
     .where('id', '=', messageId)
     .executeTakeFirst();
   if (!message) return null;

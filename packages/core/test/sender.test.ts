@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { parseMail } from '@jodmai/core/mime';
 import {
   hasFailed,
-  imitatedDomain,
+  imitations,
   impersonationSigns,
   isAuthentic,
   listName,
@@ -374,7 +374,7 @@ describe('a domain that imitates one he knows', () => {
     'security@arin-example.verify-login.example',
     'billing@m\u0430rigold.example',
   ])('is told apart: %s', (address) => {
-    expect(imitatedDomain(address, known)).not.toBeNull();
+    expect(imitations(known)(address)).not.toBeNull();
   });
 
   // The same name under a country's ending, written so that it is no address in this file.
@@ -390,6 +390,6 @@ describe('a domain that imitates one he knows', () => {
     'ann@x-test.example',
     'ann@ทดสอบ.example',
   ])('is not seen where there is none: %s', (address) => {
-    expect(imitatedDomain(address, known)).toBeNull();
+    expect(imitations(known)(address)).toBeNull();
   });
 });

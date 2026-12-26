@@ -13,7 +13,7 @@ import type {
 } from '@jodmai/core/api';
 import {
   hasFailed,
-  imitatedDomain,
+  imitations,
   impersonationSigns,
   listName,
   nameKeys,
@@ -173,7 +173,7 @@ export async function acquaintances(db: Db, ownerId: string) {
     /** The address is one of the owner's. */
     mine: await ownerAddresses(db, ownerId),
     /** The domain of his or of somebody he knows that the address is made to be taken for. */
-    imitated: (address: string) => imitatedDomain(address, domains),
+    imitated: imitations(domains),
     /** He has written to it, said he knows it or named it. */
     knows: (key: string) => known.has(key),
     /** He has said he knows it. */
@@ -281,8 +281,12 @@ export function judge(row: Row, owner: Acquaintances): Judgement {
       : {
           name,
           address,
-          // Beside a list's rewrite its address always stands.
-          ...(row.verified && !listed && owner.knows(key) && { known: true as const }),
+          // Beside a list's rewrite its address always stands, and beside a name that shows
+          // another one, or his own, whatever he has said of the sender.
+          ...(row.verified &&
+            !listed &&
+            owner.knows(key) &&
+            addressee({ name, address }, owner).name !== null && { known: true as const }),
         };
   // An unusual address is only unusual, until the check fails as well.
   const passesOff = imitation || forged || (unusualAddress && !row.verified && !accepted);

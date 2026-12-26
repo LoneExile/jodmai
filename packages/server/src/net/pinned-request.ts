@@ -39,7 +39,8 @@ export function sendPinned(
         lookup: (_host, _options, found) => found(null, pinned.address, pinned.family),
       } as RequestOptions,
       (response) => {
-        response.resume();
+        // Nothing in the answer is read, and the other end may never stop sending it.
+        response.destroy();
         done(response.statusCode ?? 0);
       },
     );

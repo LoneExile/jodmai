@@ -100,6 +100,8 @@ export interface DB {
     thread_id: string;
     parent_id: Generated<string | null>;
     answers_id: Generated<string | null>;
+    /** On a mail of his that asks a list to be left: the list's address. */
+    leaving: Generated<string | null>;
     blob: string;
     direction: 'in' | 'out';
     fingerprint: string;
@@ -198,6 +200,8 @@ export interface DB {
     quoted_html: Generated<string | null>;
     in_reply_to: string | null;
     refs: Generated<string[]>;
+    /** The list's address this mail asks to leave, matched as addresses are. */
+    leaving: Generated<string | null>;
     created_at: Created;
     updated_at: Created;
   };

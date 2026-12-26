@@ -106,6 +106,8 @@ function useSuggestions(typed: string, chosen: Addr[]) {
   return {
     list,
     at,
+    /** The list answers what is typed now, and not what stood there a moment ago. */
+    current: asked === typed.trim() && !found.isPlaceholderData,
     move: (by: number) => setMarked((at + by + list.length) % list.length),
     close: () => setShut(typed),
     reset: () => setMarked(0),
@@ -148,7 +150,8 @@ export function Recipients({ label, value, typed, disabled, short, onChange, ref
         event.preventDefault();
         return suggested.close();
       }
-      if ((event.key === 'Enter' || event.key === 'Tab') && !readAddresses(typed).found.length) {
+      const takes = event.key === 'Enter' || event.key === 'Tab';
+      if (takes && suggested.current && !readAddresses(typed).found.length) {
         event.preventDefault();
         return pick(marked);
       }

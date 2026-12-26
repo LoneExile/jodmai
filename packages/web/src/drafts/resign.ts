@@ -35,8 +35,10 @@ export function resignHtml(html: string, old: string, next: string, add: boolean
     if (next) found[0]?.before(block);
     for (const one of found) one.remove();
   } else if (next && add) {
-    // Above what is quoted, and the line that introduces it.
-    const quote = body.querySelector(':scope > blockquote');
+    // Above what is quoted, and the line that introduces it. Only a quote that ends the mail
+    // is that: one with his words under it is part of them.
+    const last = blocks.findLast((one) => one.tagName === 'BLOCKQUOTE' || read(one).trim());
+    const quote = last?.tagName === 'BLOCKQUOTE' ? last : null;
     const before = quote?.previousElementSibling ?? quote;
     const gap = body.ownerDocument.createElement('p');
     if (before) before.before(gap, block);

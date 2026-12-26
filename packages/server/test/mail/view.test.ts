@@ -362,10 +362,10 @@ describe('a mail that passes itself off', () => {
     const known = await view(id);
     expect(known.marks.suspicious).toBe(false);
     expect(known.linksOff).toBeNull();
+    // Not `known`: beside a name that shows another address its own stays.
     expect(known.from).toEqual({
       name: 'support@login.example',
       address: 'help@login.example',
-      known: true,
     });
     await accept(false);
     expect((await view(id)).linksOff).not.toBeNull();
