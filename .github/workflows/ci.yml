@@ -105,6 +105,33 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
 
+  upgrade:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Find the release before this commit
+        id: previous
+        run: |
+          # The newest tag behind this one; a tag on this very commit is what is being released.
+          tag=$(git tag -l 'v*' --merged HEAD --no-contains HEAD --sort=-v:refname | head -1)
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          [ -n "$tag" ] || echo 'No earlier release to update from.'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.previous.outputs.version != ''
+        with:
+          node-version: 26.15.1
+      - name: Update the earlier release, with mail in it, to this commit
+        if: steps.previous.outputs.version != ''
+        env:
+          PREVIOUS: ghcr.io/loneexile/jodmai:${{ steps.previous.outputs.version }}
+        run: |
+          docker pull "$PREVIOUS"
+          docker build -t jodmai:candidate .
+          node test/e2e/upgrade.ts "$PREVIOUS" jodmai:candidate
+
   image:
     strategy:
       matrix:
