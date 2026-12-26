@@ -38,6 +38,16 @@ function kind(bytes: Buffer): string | null {
   return null;
 }
 
+/** `work`, given up when the signal says so: looking a name up takes no signal of its own. */
+function within<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((done, failed) => {
+    const late = () => failed(signal.reason);
+    signal.addEventListener('abort', late, { once: true });
+    work.then(done, failed).finally(() => signal.removeEventListener('abort', late));
+    if (signal.aborted) late();
+  });
+}
+
 /** @throws {NotPublicError} or {PictureError}; a failure of the network as its own error. */
 export async function fetchPicture(
   address: string,
@@ -51,7 +61,7 @@ export async function fetchPicture(
   const signal = AbortSignal.timeout(deadlineMs);
   let url = new URL(address);
   for (let hop = 0; hop <= MOST_REDIRECTS; hop++) {
-    const pinned = await resolve(url, ['http:', 'https:']);
+    const pinned = await within(resolve(url, ['http:', 'https:']), signal);
     const headers = { accept: 'image/*', 'user-agent': 'Mozilla/5.0' };
     const got = await getPinned(url, pinned, { headers, maxBytes, signal }, request);
     const next = got.headers.location;

@@ -613,6 +613,14 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
     .executeTakeFirst();
   // Those the HTML shows: the page loads them by itself. A file only attached is asked for.
   const pictures = attachments.filter((a) => a.placed);
+  // What is put away as spam or binned asks nothing of anybody until he says so.
+  const away = await db
+    .selectFrom('message_labels as ml')
+    .innerJoin('labels as l', 'l.id', 'ml.label_id')
+    .select('l.id')
+    .where('ml.message_id', '=', id)
+    .where('l.system', 'in', ['junk', 'trash'])
+    .executeTakeFirst();
   const view: Omit<MessageView, 'html' | 'linksOff' | 'tooComplex'> = {
     ...rest,
     threadId: row.thread_id,
@@ -653,6 +661,7 @@ export async function storedMessage(db: Db, ownerId: string, id: string) {
     // His word on a sender holds only for mail that is that sender's.
     picturesAllowed:
       !rest.marks.suspicious &&
+      !away &&
       (!(await readSettings(db, ownerId)).blockImages ||
         (row.verified && !row.mine && sender?.images_allowed === true)),
   };

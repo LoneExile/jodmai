@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { acceptInbound } from '../../src/ingest/accept.ts';
 import { indexDelivery } from '../../src/ingest/index-message.ts';
 import { isSigned, pictureLink } from '../../src/mail/picture-links.ts';
+import { fetchPicture } from '../../src/net/picture.ts';
 import { resolvePublic } from '../../src/net/public-address.ts';
 import { type Browser, type Harness, harness, jsonOf } from '../auth/app.ts';
 
@@ -150,6 +151,13 @@ describe('a picture from elsewhere', () => {
     }
   });
 
+  it('keeps to its time while a name is still being looked up', async () => {
+    const resolve = () => new Promise<never>(() => {});
+    await expect(
+      fetchPicture('http://pictures.example/a.png', { resolve, deadlineMs: 50 }),
+    ).rejects.toMatchObject({ name: 'TimeoutError' });
+  });
+
   it('is not offered for a mail that may be a trick', async () => {
     expect(await links(await arrive([at('/dot.png')], 'fail'))).toEqual({});
   });
@@ -176,5 +184,13 @@ describe('a picture from elsewhere', () => {
     await browser.request('/api/settings', { method: 'PATCH', json: { blockImages: false } });
     expect((await view()).picturesAllowed).toBe(true);
     expect((await view(forged)).picturesAllowed).toBe(false);
+    // What he put away as spam asks nothing of anybody until he says so.
+    const put = await browser.post('/api/actions', {
+      target: { messageIds: [id] },
+      action: 'junk',
+      upTo: 1_000_000_000,
+    });
+    expect(put.status).toBe(200);
+    expect((await view()).picturesAllowed).toBe(false);
   });
 });
