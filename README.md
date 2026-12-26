@@ -68,8 +68,10 @@ read it, and what was made of its sender. Importing the whole directory again, w
 or `--sent`, puts all of that back; a message that is already there stays as it is. Keep the file
 with the mbox files: without it the directory is read like any other program's. A message the file
 says nothing readable of comes in unread and marked unverified, and the report says how many.
-Mail still waiting to be sent, drafts, and what you said of people (blocked, known, notifications)
-are not carried.
+Drafts, with what was waiting to be sent or was refused among them, are in `jodmai-drafts.jsonl`,
+which only Jodmai reads; importing brings them back as drafts, and sends nothing. What you said of
+people (blocked, known, notifications), your settings, addresses, signatures and passkeys are not
+in the export, and the export says so when it is done.
 
 The container reads your mail as user 1000. Files that only another user may read are reported as
 not readable (`EACCES`): copy the mail somewhere, run `chmod -R a+rX` on the copy and import that.

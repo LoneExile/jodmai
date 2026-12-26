@@ -17,6 +17,7 @@ import { addAddress } from '../../src/mail/addresses.ts';
 import { acceptPerson } from '../../src/mail/people.ts';
 import { judgeMessage } from '../../src/mail/queries.ts';
 import { createMailReader } from '../../src/mail/reader.ts';
+import { addFile, createDraft } from '../../src/outbox/drafts.ts';
 import { testDatabase } from '../database.ts';
 
 let directory: string;
@@ -495,4 +496,95 @@ describe('a mailbox with every combination', () => {
       else expect(lies.length).toBeGreaterThan(0);
     }
   }, 120_000);
+});
+
+/** Every draft of an app, by the mail it answers and with its files. */
+async function written({ deps }: App) {
+  const drafts = await deps.db
+    .selectFrom('drafts')
+    .leftJoin('messages', 'messages.id', 'drafts.reply_to')
+    .selectAll('drafts')
+    .select('messages.subject as answers')
+    .orderBy('drafts.subject')
+    .execute();
+  return Promise.all(
+    drafts.map(async ({ id, owner_id: _, reply_to: __, version: ___, ...draft }) => {
+      const files = await deps.db
+        .selectFrom('draft_files')
+        .select(['filename', 'content_type', 'content_id', 'blob'])
+        .where('draft_id', '=', id)
+        .orderBy('filename')
+        .execute();
+      const bytes = await Promise.all(
+        files.map(async (file) => Buffer.from(await deps.blobs.get(file.blob)).toString()),
+      );
+      return { id, ...draft, files: files.map((file, i) => ({ ...file, bytes: bytes[i] })) };
+    }),
+  );
+}
+
+describe('drafts, and what an export leaves out', () => {
+  it('brings the drafts back with what they answer and their files, once', async () => {
+    const from = await app('drafting');
+    const answered = join(directory, 'answered.mbox');
+    await writeFile(answered, boxed(mail('a question')));
+    expect(await importMail(from.deps, from.owner, answered, {})).toBe(0);
+    const { id: question } = await from.deps.db
+      .selectFrom('messages')
+      .select('id')
+      .executeTakeFirstOrThrow();
+    const reply = await createDraft(
+      from.deps.db,
+      from.owner,
+      { to: [{ address: 'bo@example.com', name: 'Bo' }], subject: 'Re: a question', text: 'Yes.' },
+      {},
+    );
+    await from.deps.db
+      .updateTable('drafts')
+      .set({ reply_to: question, mode: 'sender', refs: ['a.question@example.com'] })
+      .where('id', '=', reply)
+      .execute();
+    for (const name of ['one.txt', 'two.txt']) {
+      await addFile(
+        from.deps,
+        from.owner,
+        reply,
+        { filename: name, contentType: 'text/plain', bytes: Buffer.from(`file ${name}`) },
+        1_000_000,
+        new Date(),
+      );
+    }
+    await createDraft(from.deps.db, from.owner, { subject: 'สวัสดี', text: 'ยังไม่ส่ง' }, {});
+
+    const out = join(directory, 'out-drafts');
+    from.logged.length = 0;
+    expect(await exportMail(from.deps, from.owner, out)).toBe(0);
+    expect((await readdir(out)).sort()).toContain('jodmai-drafts.jsonl');
+    const said = from.logged.join('\n');
+    expect(said).toContain('2 drafts');
+    expect(said).toContain('Not in the export: what you said of people (blocked, known');
+
+    const into = await app('drafting-target');
+    expect(await importMail(into.deps, into.owner, out, {})).toBe(0);
+    const before = await written(from);
+    expect(before.find((one) => one.answers === 'a question')?.files).toHaveLength(2);
+    expect(await written(into)).toEqual(before);
+    into.logged.length = 0;
+    expect(await importMail(into.deps, into.owner, out, {})).toBe(0);
+    expect(await written(into)).toEqual(before);
+    expect(into.logged.join('\n')).toContain('drafts: 0 brought back, 2 already there');
+  }, 60_000);
+
+  it('takes in drafts that can be read, and says how many cannot', async () => {
+    const from = await app('drafting-damaged');
+    await createDraft(from.deps.db, from.owner, { subject: 'kept', text: 'Here.' }, {});
+    const out = join(directory, 'out-drafts-damaged');
+    expect(await exportMail(from.deps, from.owner, out)).toBe(0);
+    const file = join(out, 'jodmai-drafts.jsonl');
+    await writeFile(file, `${await readFile(file, 'utf8')}{"id":"x"}\nnot json\n`);
+    const into = await app('drafting-damaged-target');
+    expect(await importMail(into.deps, into.owner, out, {})).toBe(1);
+    expect((await written(into)).map((one) => one.subject)).toEqual(['kept']);
+    expect(into.logged.join('\n')).toContain('2 lines of jodmai-drafts.jsonl cannot be read');
+  }, 60_000);
 });

@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { sql } from 'kysely';
 import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
+import { DRAFTS_FILE, writeDrafts } from '../ingest/kept-drafts.ts';
 import { folderLabel, isSentFolder, UNFINISHED } from '../ingest/sources.ts';
 import { type MailState, STATE_FILE, STATE_HEADER, stateLine } from '../ingest/state.ts';
 import type { Log } from '../log.ts';
@@ -15,6 +16,11 @@ import { acquaintances, columns, judge, type Row } from '../mail/queries.ts';
 
 /** How many messages are looked up at once; their mail is read one at a time. */
 const AT_ONCE = 500;
+
+/** Said wherever an export is made: what it does not hold. */
+export const NOT_CARRIED =
+  'Not in the export: what you said of people (blocked, known, notifications), your settings, ' +
+  'addresses, signatures and passkeys.';
 
 export type Export = { db: Db; blobs: BlobStore; log: Log };
 
@@ -70,7 +76,7 @@ function path(label: string, sent: boolean): string {
     return name.slice(0, 80).toWellFormed() || '_';
   });
   // The export's own two files stand where a label's first part would make a folder.
-  if (parts.length > 1 && /^(unfinished|jodmai-state\.jsonl)$/i.test(parts[0] as string)) {
+  if (parts.length > 1 && /^(unfinished|jodmai-(state|drafts)\.jsonl)$/i.test(parts[0] as string)) {
     parts[0] = `${parts[0]}_`;
   }
   // A label that reads as one of the app's own folders would be taken for it; so would one
@@ -201,8 +207,17 @@ export async function exportMail(
   } finally {
     for (const file of [states, ...files.values()]) await file.close();
   }
+  const drafts = await writeDrafts({ db, blobs, log }, ownerId, directory);
   await rm(join(directory, UNFINISHED));
   log.info(`${written} messages written to ${files.size} files in ${directory}`);
+  if (drafts.written > 0) {
+    log.info(
+      `${drafts.written} drafts, what was waiting to be sent or was refused among them, are in ` +
+        `${DRAFTS_FILE}, which only Jodmai reads`,
+    );
+  }
+  log.info(NOT_CARRIED);
   if (lost > 0) log.error(`${lost} could not be read and are not in the files`);
-  return lost > 0 ? 1 : 0;
+  if (drafts.lost > 0) log.error(`${drafts.lost} drafts could not be read and are not in it`);
+  return lost + drafts.lost > 0 ? 1 : 0;
 }

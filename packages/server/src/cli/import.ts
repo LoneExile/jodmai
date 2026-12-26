@@ -3,13 +3,15 @@
  * again, and it always says what became of every message it found. Interrupted and run
  * again, it ends as it would have uninterrupted.
  */
-import { basename, relative } from 'node:path';
+import { stat } from 'node:fs/promises';
+import { basename, dirname, join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { hashOf } from '../blobs/index.ts';
 import { acceptImport } from '../ingest/accept.ts';
 import { fault, ownerAddresses } from '../ingest/derived.ts';
 import { finishImport, identityOf, openImport } from '../ingest/imports.ts';
 import { type IndexDeps, indexDelivery } from '../ingest/index-message.ts';
+import { DRAFTS_FILE, takeDrafts } from '../ingest/kept-drafts.ts';
 import { type Found, listMail, type MailSource, readMail } from '../ingest/sources.ts';
 import { type ExportState, type Restored, readState, STATE_FILE } from '../ingest/state.ts';
 
@@ -21,6 +23,12 @@ export type ImportOptions = {
   /** How long to wait before trying again, one after the other. */
   pauses?: number[];
 };
+
+const isFile = (path: string) =>
+  stat(path).then(
+    (found) => found.isFile(),
+    () => false,
+  );
 
 const PAUSES = [500, 2000, 8000];
 /** This many messages in a row that cannot be taken in mean that something else is wrong. */
@@ -66,6 +74,8 @@ export async function importMail(
   let exported: ExportState | null = null;
   /** The mails of an export that nothing readable is said of. */
   const unstated = new Set<string>();
+  /** What became of the drafts of an export. */
+  let drafts: Awaited<ReturnType<typeof takeDrafts>> | undefined;
   const shown = (file: string) => relative(path, file) || basename(file);
 
   function report(item: Extract<Found, { kind: 'problem' }>) {
@@ -161,6 +171,11 @@ export async function importMail(
         }
       }
     }
+    // After the mail, so that a reply finds what it answers.
+    const draftsFile = stateFile && join(dirname(stateFile), DRAFTS_FILE);
+    if (draftsFile && !stopped && !signal?.aborted && (await isFile(draftsFile))) {
+      drafts = await persist(() => takeDrafts(deps, ownerId, draftsFile));
+    }
     if (!stopped && !signal?.aborted && held === 0 && unsaved === 0) {
       await persist(() => finishImport(deps.db, run.id));
     }
@@ -175,7 +190,13 @@ export async function importMail(
     for (const key of Object.keys(total) as (keyof Counts)[]) total[key] += count[key];
   }
   deps.log.info(counted('total', total));
-  if (total.found === 0 && problems.length === 0 && !stopped) {
+  if (drafts) {
+    deps.log.info(`drafts: ${drafts.brought} brought back, ${drafts.already} already there`);
+    if (drafts.unreadable > 0) {
+      problems.push(`${drafts.unreadable} lines of ${DRAFTS_FILE} cannot be read`);
+    }
+  }
+  if (total.found === 0 && !drafts?.brought && problems.length === 0 && !stopped) {
     problems.push(`no mail found under ${path}`);
   }
   if (exported) {

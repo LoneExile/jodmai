@@ -7,6 +7,7 @@ import { lstat, open, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { splitMbox } from '@jodmai/core/mbox';
 import type { SystemLabel } from '../db/schema.ts';
+import { DRAFTS_FILE } from './kept-drafts.ts';
 import { STATE_FILE } from './state.ts';
 
 export type MailSource = {
@@ -201,7 +202,9 @@ export async function listMail(
     const entries = await readdir(directory, { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const entry of entries) {
-      if (entry.name.startsWith('.') || (entry.name === STATE_FILE && names.length === 0)) continue;
+      // The files of an export that are about its mail are no mail.
+      const about = entry.name === STATE_FILE || entry.name === DRAFTS_FILE;
+      if (entry.name.startsWith('.') || (about && names.length === 0)) continue;
       const file = join(directory, entry.name);
       try {
         if (entry.isDirectory()) {

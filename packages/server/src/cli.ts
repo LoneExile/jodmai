@@ -26,7 +26,8 @@ const USAGE = `usage:
   jodmai address add <address> [--external] add one of your addresses
   jodmai import <path> [--label <name>] [--sent]
                                             take in .eml and mbox files
-  jodmai export <directory>                 write all your mail as mbox files
+  jodmai export <directory>                 write your mail and drafts; not what you said of
+                                            people, your settings or passkeys
   jodmai reindex [<message id>]             make anew what is read out of the stored mail
   jodmai resync                             bring back what the mail bucket still holds`;
 

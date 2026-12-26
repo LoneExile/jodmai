@@ -78,7 +78,7 @@ export function stateLine(state: MailState): string {
   return `${JSON.stringify(state).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029')}\n`;
 }
 
-async function* lines(file: string): AsyncGenerator<string> {
+export async function* lines(file: string): AsyncGenerator<string> {
   let rest = '';
   for await (const chunk of createReadStream(file, { encoding: 'utf8' })) {
     const parts = (rest + chunk).split('\n');
