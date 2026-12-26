@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
   cpSync,
@@ -451,7 +451,10 @@ describe('the hooks refuse a commit that breaks a rule', () => {
   });
 
   it('a private string inside an icon, but not random picture bytes', () => {
-    const noise = randomBytes(64 * 1024);
+    // Looks random and is the same every run: now and then random bytes do spell an address.
+    const noise = Buffer.concat(
+      Array.from({ length: 2048 }, (_, i) => createHash('sha256').update(`icon ${i}`).digest()),
+    );
     r.stage('packages/web/public/icons/app.png', noise);
     const clean = commit();
     assert.equal(clean.status, 0, clean.out);
