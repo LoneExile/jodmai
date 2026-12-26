@@ -4,3 +4,5 @@ biomejs.dev
 www.w3.org
 www.apache.org
 api.cloudflare.com
+dash.cloudflare.com
+developers.cloudflare.com

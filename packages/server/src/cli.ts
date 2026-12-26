@@ -17,6 +17,7 @@ import type { IndexDeps } from './ingest/index-message.ts';
 import { openMailSource } from './ingest/puller.ts';
 import { consoleLog as log } from './log.ts';
 import { createMailReader } from './mail/reader.ts';
+import { mailConnection } from './setup/mail.ts';
 
 const USAGE = `usage:
   jodmai recover                            a one-time sign-in link for the owner
@@ -81,11 +82,11 @@ const COMMANDS = new Map<string, Command>([
     'resync',
     {
       args: 0,
-      run: (db, owner, config) => {
-        const { mail } = config;
+      run: async (db, owner, config) => {
+        const mail = await mailConnection(db, config);
         if (!mail) {
           log.error('no mail bucket is set: there is nothing to bring back');
-          return Promise.resolve(1);
+          return 1;
         }
         return reading(db, config, (deps) =>
           resyncCommand({ ...deps, source: openMailSource(mail) }, owner),

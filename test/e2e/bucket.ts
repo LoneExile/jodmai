@@ -23,7 +23,12 @@ export type Sending = (
   authorization: string,
 ) => Promise<{ status: number; body: unknown }>;
 
-export function startBucket(port: number, sending?: Sending): Promise<void> {
+export function startBucket(
+  port: number,
+  sending?: Sending,
+  /** Answers the calls that set Cloudflare up. */
+  cloudflare?: (request: Request) => Promise<Response>,
+): Promise<void> {
   const objects = new Map<string, Stored>();
   const sent: Handed[] = [];
   let outcome = 'accept';
@@ -64,9 +69,25 @@ export function startBucket(port: number, sending?: Sending): Promise<void> {
       response.writeHead(answered.status, { 'content-type': 'application/json' });
       return response.end(JSON.stringify(answered.body));
     }
+    if (cloudflare && /^\/(zones|accounts)(\/|$)/.test(url.pathname)) {
+      const body = Buffer.concat(chunks);
+      const answered = await cloudflare(
+        new Request(url, {
+          method: request.method ?? 'GET',
+          headers: request.headers as Record<string, string>,
+          ...(body.length > 0 && { body }),
+        }),
+      );
+      response.writeHead(answered.status, { 'content-type': 'application/json' });
+      return response.end(await answered.text());
+    }
     if (url.pathname === '/outcome') {
       outcome = Buffer.concat(chunks).toString();
       return answer(response, 204);
+    }
+    // A key limited to one bucket may neither list buckets nor look into another.
+    if (url.pathname === '/' || url.pathname.startsWith('/jodmai-probe-')) {
+      return answer(response, 403, '<Error><Code>AccessDenied</Code></Error>');
     }
     if (url.pathname === '/sent') {
       response.writeHead(200, { 'content-type': 'application/json' });

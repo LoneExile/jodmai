@@ -16,6 +16,7 @@ import { eventRoutes } from './routes/events.ts';
 import { health } from './routes/health.ts';
 import { imageRoutes } from './routes/image-proxy.ts';
 import { labelRoutes } from './routes/labels.ts';
+import { mailSetupRoutes } from './routes/mail-setup.ts';
 import { messageRoutes } from './routes/messages.ts';
 import { outboxRoutes } from './routes/outbox.ts';
 import { peopleRoutes } from './routes/people.ts';
@@ -73,6 +74,7 @@ function api(deps: Deps): Hono<Env> {
   routes.route('/', chatRoutes(deps));
   routes.route('/', messageRoutes(deps));
   routes.route('/', settingsRoutes(deps));
+  routes.route('/', mailSetupRoutes(deps));
   routes.route('/', actionRoutes(deps));
   routes.route('/', labelRoutes(deps));
   routes.route('/', eventRoutes(deps));

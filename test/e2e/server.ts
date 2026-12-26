@@ -7,7 +7,17 @@ import { fileURLToPath } from 'node:url';
 import { testDatabase } from '../../packages/server/test/database.ts';
 import startPostgres from '../../packages/server/test/global-setup.ts';
 import { startBucket } from './bucket.ts';
-import { BUCKET_PORT, ENV_FILE, ORIGIN, POKE_SECRET, PORT, SETUP_CODE } from './settings.ts';
+import {
+  BUCKET_PORT,
+  ENV_FILE,
+  GUIDED_ORIGIN,
+  GUIDED_PORT,
+  GUIDED_STAND_IN,
+  ORIGIN,
+  POKE_SECRET,
+  PORT,
+  SETUP_CODE,
+} from './settings.ts';
 
 const stopPostgres = await startPostgres();
 const database = await testDatabase();
@@ -17,22 +27,42 @@ const command = {
   DATABASE_URL: database.url,
   DATA_DIR: mkdtempSync(join(tmpdir(), 'e2e-')),
 };
-writeFileSync(ENV_FILE, JSON.stringify(command), { mode: 0o600 });
-await startBucket(BUCKET_PORT);
-Object.assign(process.env, command, {
-  // Mail arrives as it does in use: left in a bucket, and fetched.
-  MAIL_BUCKET: 'mail',
-  MAIL_ENDPOINT: `http://127.0.0.1:${BUCKET_PORT}`,
-  MAIL_ACCESS_KEY_ID: 'e2e',
-  MAIL_SECRET_ACCESS_KEY: 'e2e-secret',
-  MAIL_SEND_TOKEN: 'e2e-send-token',
-  MAIL_ACCOUNT_ID: 'e2e',
-  MAIL_API_URL: `http://127.0.0.1:${BUCKET_PORT}`,
-  POKE_SECRET,
-  PORT: String(PORT),
-  SETUP_CODE,
+const shared = {
   WEB_DIR: fileURLToPath(new URL('../../packages/web/dist', import.meta.url)),
-});
+  SETUP_CODE,
+};
+if (process.env.GUIDED) {
+  // No mail set by the environment: it is set up from the app, against a stand-in.
+  const { fakeAccount } = await import('../../packages/providers/test/cloudflare-account.ts');
+  const account = fakeAccount('post.example');
+  await startBucket(GUIDED_PORT + 1, undefined, (request) => {
+    // What the owner does by hand in Cloudflare's dashboard.
+    if (new URL(request.url).pathname !== '/zones/by-hand') return account.fetch(request);
+    account.routingOn('post.example');
+    return Promise.resolve(Response.json({}));
+  });
+  Object.assign(process.env, command, shared, {
+    APP_URL: GUIDED_ORIGIN,
+    MAIL_ENDPOINT: GUIDED_STAND_IN,
+    MAIL_API_URL: GUIDED_STAND_IN,
+    PORT: String(GUIDED_PORT),
+  });
+} else {
+  writeFileSync(ENV_FILE, JSON.stringify(command), { mode: 0o600 });
+  await startBucket(BUCKET_PORT);
+  Object.assign(process.env, command, shared, {
+    // Mail arrives as it does in use: left in a bucket, and fetched.
+    MAIL_BUCKET: 'mail',
+    MAIL_ENDPOINT: `http://127.0.0.1:${BUCKET_PORT}`,
+    MAIL_ACCESS_KEY_ID: 'e2e',
+    MAIL_SECRET_ACCESS_KEY: 'e2e-secret',
+    MAIL_SEND_TOKEN: 'e2e-send-token',
+    MAIL_ACCOUNT_ID: 'e2e',
+    MAIL_API_URL: `http://127.0.0.1:${BUCKET_PORT}`,
+    POKE_SECRET,
+    PORT: String(PORT),
+  });
+}
 await import('../../packages/server/src/main.ts');
 
 process.once('SIGTERM', async () => {

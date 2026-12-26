@@ -19,6 +19,7 @@ import { runSender } from './outbox/sender.ts';
 import { vapidKeys } from './push/keys.ts';
 import { runNotifier } from './push/queue.ts';
 import { pushSender } from './push/send.ts';
+import { mailConnection } from './setup/mail.ts';
 
 try {
   const config = loadConfig(process.env);
@@ -35,38 +36,92 @@ try {
   const blobs = openBlobStore(config.storage);
   const reader = createMailReader();
   const clock = () => new Date();
-  const source = config.mail && openMailSource(config.mail);
-  const pull = source && createPullStatus(clock);
   const stop = new AbortController();
   const keys = await vapidKeys(db, config.appKey, log);
   const send = pushSender(keys, config.appUrl);
-  const sending = config.mail?.send && openSending(config.mail, config.mail.send);
-  const capabilities = sending && (await sending.provider.capabilities());
-  const outgoing =
-    sending && capabilities
-      ? {
-          markers: sending.markers,
-          limits: {
-            bytes: capabilities.maxOutboundBytes,
-            recipients: capabilities.maxRecipients,
+
+  /** What depends on where mail comes from and goes through: made anew when the keys change. */
+  async function connect() {
+    const mail = await mailConnection(db, config);
+    if (mail === null) {
+      log.error('the mail keys were sealed with another APP_KEY: set mail up again');
+    }
+    const own = new AbortController();
+    const signal = AbortSignal.any([stop.signal, own.signal]);
+    const source = mail ? openMailSource(mail) : undefined;
+    const pull = source && createPullStatus(clock);
+    const sending = mail?.send ? openSending(mail, mail.send) : undefined;
+    const capabilities = sending && (await sending.provider.capabilities());
+    const outgoing =
+      sending && capabilities
+        ? {
+            markers: sending.markers,
+            limits: {
+              bytes: capabilities.maxOutboundBytes,
+              recipients: capabilities.maxRecipients,
+            },
+          }
+        : undefined;
+    const app = createApp({
+      ...(outgoing && { send: outgoing }),
+      db,
+      config,
+      setupCode,
+      clock,
+      log,
+      blobs,
+      reader,
+      stop: stop.signal,
+      push: { publicKey: keys.publicKey, send, resolve: resolvePublic },
+      ...(pull && { pull }),
+      mailChanged: reconnect,
+    });
+    const loops = [
+      source && pull && runPuller({ db, blobs, reader, log, source, status: pull }, signal),
+      sending &&
+        runSender(
+          {
+            db,
+            blobs,
+            outbound: sending.provider.outbound,
+            markers: sending.markers,
+            log,
+            clock,
+            dailyLimit: config.sendDailyLimit,
           },
-        }
-      : undefined;
-  const app = createApp({
-    ...(outgoing && { send: outgoing }),
-    db,
-    config,
-    setupCode,
-    clock,
-    log,
-    blobs,
-    reader,
-    stop: stop.signal,
-    push: { publicKey: keys.publicKey, send, resolve: resolvePublic },
-    ...(pull && { pull }),
-  });
-  const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, ({ port }) =>
-    log.info(`listening on ${config.host}:${port}`),
+          signal,
+        ),
+      sending?.provider.events &&
+        runEvents({ db, log, clock, events: sending.provider.events }, signal),
+    ];
+    return {
+      app,
+      /** The message in hand is finished first. */
+      async close() {
+        own.abort();
+        await Promise.all(loops);
+      },
+    };
+  }
+
+  let changing = Promise.resolve();
+  /** The old loops end before the new ones start: two senders never run at once. */
+  function reconnect(): Promise<void> {
+    changing = changing.then(async () => {
+      await live.close();
+      live = await connect();
+    });
+    return changing;
+  }
+
+  let live = await connect();
+  const server = serve(
+    {
+      fetch: (request, env) => live.app.fetch(request, env),
+      hostname: config.host,
+      port: config.port,
+    },
+    ({ port }) => log.info(`listening on ${config.host}:${port}`),
   );
   const sweep = runSweep({ db, blobs, log, clock }, stop.signal);
   const indexer = runIndexer(
@@ -74,33 +129,13 @@ try {
     stop.signal,
   );
   const notifier = runNotifier({ db, log, clock, send }, stop.signal);
-  const puller =
-    source && pull && runPuller({ db, blobs, reader, log, source, status: pull }, stop.signal);
-  const sender =
-    sending &&
-    runSender(
-      {
-        db,
-        blobs,
-        outbound: sending.provider.outbound,
-        markers: sending.markers,
-        log,
-        clock,
-        dailyLimit: config.sendDailyLimit,
-      },
-      stop.signal,
-    );
-  const events =
-    sending?.provider.events &&
-    runEvents({ db, log, clock, events: sending.provider.events }, stop.signal);
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, () => {
       stop.abort();
       server.close(async () => {
         // The message in hand is finished; being killed first loses nothing either.
-        await puller;
-        await sender;
-        await events;
+        await changing;
+        await live.close();
         await indexer;
         await sweep;
         await notifier;

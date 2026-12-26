@@ -31,7 +31,7 @@ describe('a server nobody has claimed', () => {
     expect((await browser.post('/api/auth/passkey/options')).status).toBe(403);
     expect((await browser.post('/api/auth/recover', { token: 'x' })).status).toBe(403);
     const state = await browser.request('/api/setup/state');
-    expect(await state.json()).toEqual({ claimed: false });
+    expect(await state.json()).toEqual({ claimed: false, guided: true });
     expect((await browser.request('/healthz')).status).toBe(200);
   });
 
@@ -97,7 +97,10 @@ describe('claiming', () => {
     const browser = (await open()).browser();
     await browser.claim();
     const other = h.browser();
-    expect(await (await other.request('/api/setup/state')).json()).toEqual({ claimed: true });
+    expect(await (await other.request('/api/setup/state')).json()).toEqual({
+      claimed: true,
+      guided: true,
+    });
     expect((await other.post('/api/setup/register/options', { code: CODE })).status).toBe(403);
     expect((await other.claim('Eve')).response.status).toBe(403);
     expect(await h.db.selectFrom('users').select('name').execute()).toEqual([{ name: 'Ann' }]);

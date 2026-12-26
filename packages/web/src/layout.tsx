@@ -19,8 +19,8 @@ export type Layout = Settings['layout'];
 type Place = { path: string; at?: string };
 
 const layoutOf = (path: string): Layout => (path.split('/')[1] === 'talk' ? 'talk' : 'desk');
-/** Settings belong to neither layout. */
-const neither = (path: string) => path.startsWith('/settings');
+/** Settings and setup belong to neither layout. */
+const neither = (path: string) => path.startsWith('/settings') || path === '/setup';
 
 /** Where what a Desk address shows stands in Talk. */
 async function inTalk(path: string): Promise<Place> {

@@ -97,7 +97,10 @@ export function authRoutes(deps: Deps): Hono<Env> {
     return null;
   };
 
-  routes.get('/setup/state', async (c) => c.json({ claimed: await isClaimed(db) }));
+  // `guided`: mail is not set up by the environment, so the app goes on to set it up.
+  routes.get('/setup/state', async (c) =>
+    c.json({ claimed: await isClaimed(db), guided: !config.mail }),
+  );
 
   routes.post('/setup/register/options', async (c) => {
     const { code, name } = await jsonBody(c);

@@ -9,6 +9,7 @@ import type { Fetching } from './net/picture.ts';
 import type { Resolve } from './net/public-address.ts';
 import type { SendMarkers } from './outbox/markers.ts';
 import type { PushSend } from './push/send.ts';
+import type { SetupTools } from './setup/tools.ts';
 
 export type Deps = {
   db: Db;
@@ -23,6 +24,10 @@ export type Deps = {
   reader: MailReader;
   /** How fetching arrived mail is going, where there is a place to fetch it from. */
   pull?: PullStatus;
+  /** Connects to mail anew, after the keys kept for it changed. */
+  mailChanged?: () => Promise<void>;
+  /** What guided setup reaches out with; the real things unless a test says. */
+  setup?: SetupTools;
   /** The server is going down: what would stay open ends. */
   stop?: AbortSignal;
   /** Sending, where the server is set up for it: what it takes, and the bucket's notes. */

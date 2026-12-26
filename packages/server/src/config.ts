@@ -40,6 +40,9 @@ export type Config = {
     /** Sending through Email Sending; without it the app only receives. */
     send?: { accountId: string; sendToken: string; apiUrl?: string };
   };
+  /** For mail set up in the app: another address for the bucket or the API, as a stand-in. */
+  mailEndpoint?: string;
+  cloudflareApiUrl?: string;
   /** Recipients the server sends to in any 24 hours, at most. */
   sendDailyLimit: number;
   /** Signs the Worker's word that mail is waiting. */
@@ -204,6 +207,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     webDir: env.WEB_DIR || fileURLToPath(new URL('../../web/dist', import.meta.url)),
     ...(env.SETUP_CODE && { setupCode: env.SETUP_CODE }),
     ...(mail && { mail }),
+    ...(env.MAIL_ENDPOINT && { mailEndpoint: env.MAIL_ENDPOINT }),
+    ...(env.MAIL_API_URL && { cloudflareApiUrl: apiUrl(env.MAIL_API_URL, problems) }),
     sendDailyLimit,
     ...(env.POKE_SECRET && { pokeSecret: env.POKE_SECRET }),
   };

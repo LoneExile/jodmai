@@ -1,8 +1,10 @@
 /** The tables of the migrations, as Kysely sees them. */
+
 import type { ChatKind } from '@jodmai/core/chat';
 import type { OutboxState } from '@jodmai/core/outbox-state';
 import type { ReplyMode } from '@jodmai/core/reply';
 import type { Addr, Verdict } from '@jodmai/core/types';
+import type { Made } from '@jodmai/providers/cloudflare/setup';
 import type { RecipientState } from '@jodmai/providers/types';
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
 import type { Restored } from '../ingest/state.ts';
@@ -165,6 +167,17 @@ export interface DB {
     index_version: number;
     created_seq: number;
     severed: Generated<boolean>;
+  };
+  mail_setup: {
+    id: Generated<boolean>;
+    domain: string;
+    address: string;
+    account_id: string | null;
+    bucket: string | null;
+    made: JSONColumnType<Made[], string | undefined, string>;
+    keys: Buffer | null;
+    test_subject: string | null;
+    test_at: Date | null;
   };
   push_keys: {
     id: Generated<boolean>;

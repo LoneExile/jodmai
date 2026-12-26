@@ -138,7 +138,8 @@ export function Addresses() {
       <h1 className="text-title font-bold">Addresses</h1>
       <p className="mb-8 text-text-muted">
         Mail to any of these arrives in one inbox. Plus-addresses such as you+shop@ work without
-        setup.
+        setup. A new address at Cloudflare also needs a routing rule that sends it to the
+        jodmai-door Worker.
       </p>
       {own.isError && <Alert>{explain(own.error)}</Alert>}
       <ul aria-label="Your addresses">

@@ -11,6 +11,7 @@ import { LayoutProvider, useLayout } from './layout.tsx';
 import { navigate } from './navigate.ts';
 import { reregister } from './pwa/push.ts';
 import { Desk } from './views/desk/Desk.tsx';
+import { MailSetup } from './views/MailSetup.tsx';
 import { Recover } from './views/Recover.tsx';
 import { Setup } from './views/Setup.tsx';
 import { SignIn } from './views/SignIn.tsx';
@@ -48,7 +49,13 @@ function SignedIn({ me }: { me: Me }) {
   }, []);
   return (
     <LayoutProvider path={path}>
-      {path.startsWith('/settings') ? <Settings me={me} path={path} /> : <Mail me={me} />}
+      {path === '/setup' ? (
+        <MailSetup me={me} />
+      ) : path.startsWith('/settings') ? (
+        <Settings me={me} path={path} />
+      ) : (
+        <Mail me={me} />
+      )}
       <KeepChoice />
     </LayoutProvider>
   );
@@ -63,7 +70,7 @@ export function App() {
     enabled: setup.data?.claimed === true,
   });
 
-  if (setup.data?.claimed === false) return <Setup />;
+  if (setup.data?.claimed === false) return <Setup guided={setup.data.guided} />;
   if (recovering) return <Recover onDone={() => setRecovering(false)} />;
   if (me.error instanceof ApiError && me.error.status === 401) return <SignIn />;
   if (me.data) return <SignedIn me={me.data} />;

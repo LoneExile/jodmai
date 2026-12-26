@@ -31,7 +31,8 @@ to `.env` before starting, and open that address.
 1. Copy `.env.example` to `.env` and fill in `APP_KEY` and `POSTGRES_PASSWORD`; each line there says how.
 2. `docker compose up -d --build --wait`
 3. Open <http://localhost:3000>. The setup code is in `docker compose logs app`, unless you set
-   `SETUP_CODE`. Enter it, give your name and make a passkey.
+   `SETUP_CODE`. Enter it, give your name and make a passkey. Then the app goes on to set mail up
+   (below); leave it at any step and come back to `/setup`.
 
 Jodmai listens on this machine only. To reach it from elsewhere, put your own HTTPS proxy or tunnel
 in front and set `APP_URL` to the address you then open: passkeys work on `localhost` or HTTPS alone.
@@ -78,6 +79,41 @@ not readable (`EACCES`): copy the mail somewhere, run `chmod -R a+rX` on the cop
 
 `docker compose exec app jodmai` lists the other commands: a one-time link if you lose your passkey,
 signing out every device, and rebuilding what is read out of the stored mail.
+
+## Set mail up from the app
+
+With no `MAIL_*` variables set, the app sets mail up itself, for a domain on Cloudflare DNS. It is
+made for accounts where real mail already runs:
+
+- It shows what it will make and what stays untouched, and makes nothing before you say so.
+- It never changes or removes an existing MX, SPF, DKIM or DMARC record, routing rule, catch-all,
+  Worker or bucket. Where mail for the domain already goes elsewhere, it stops and says what you can
+  do instead. A domain or subdomain that receives no mail yet is the easiest.
+- Email Routing you switch on yourself in Cloudflare's dashboard: setup links the page, waits and
+  checks. The token needs no right over zone settings.
+
+1. Give the domain and your address.
+2. Paste a one-time API token. It is used for this and not stored; delete it at Cloudflare after.
+   It needs, on that zone alone, **Zone: Read**, **DNS: Read** and **Email Routing Rules: Edit**,
+   and on your account alone **Workers R2 Storage: Edit** and **Workers Scripts: Edit**; to send,
+   also **Email Sending: Edit** and **Queues: Edit**. A token that reaches further is turned down,
+   as far as setup can tell: it can only try to read what the token must not.
+3. **Receiving**: an R2 bucket, the Worker and a routing rule for your address. That is a finished
+   setup.
+4. **Sending**, if you want it: Email Sending for the domain, two queues and a subscription to
+   delivery reports. Where the domain has no DMARC record, Cloudflare adds one that tells others to
+   refuse unsigned mail from it; setup shows what else its records say sends as the domain, and
+   waits for your tick.
+5. Paste the keys the app keeps: an R2 token with Object Read and Write on that bucket alone, and to
+   send, an API token with Email Sending: Edit alone. Wider keys are turned down. They are stored
+   encrypted with `APP_KEY`: keep `APP_KEY` with your backups.
+6. The app checks DNS and the bucket, and tests mail out and back in.
+
+**Undo setup** removes what setup made, known by the ids Cloudflare gave, and nothing else; it says
+first what stays. A bucket holding mail stays, and so do the records of Email Routing, which only you
+switch off. A setup left in the middle says what is made already and goes on from there. Changing
+where mail goes takes a sign-in no older than ten minutes. Everything can also be done by hand, as
+the rest of this file says; where `MAIL_BUCKET` is set, `.env` decides.
 
 ## Receive mail through Cloudflare
 
@@ -263,6 +299,9 @@ under Settings, Blocked senders.
 
 ## Known limits
 
+- Setting mail up from the app is tested against a stand-in for Cloudflare, not yet against a real
+  account. Not tried either: that a subdomain can be added only where routing is on for its zone,
+  and what R2 answers to a key limited to one bucket.
 - One account.
 - Address suggestions come only from people you have written to or accepted. A picture goes as an
   attached file, not in the text.

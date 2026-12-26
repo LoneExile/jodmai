@@ -53,5 +53,6 @@ const sending =
     });
 
 export const post = sending('POST');
+export const put = sending('PUT');
 export const patch = sending('PATCH');
 export const del = sending('DELETE');

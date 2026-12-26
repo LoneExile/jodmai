@@ -3,6 +3,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListBucketsCommand,
   ListObjectsV2Command,
   NoSuchKey,
   NotFound,
@@ -120,4 +121,28 @@ export function s3ObjectStore(client: S3Client, bucket: string): ObjectStore {
     },
     delete: remove,
   };
+}
+
+/**
+ * Whether a key reaches further than its one bucket: it may list the buckets, or is not turned
+ * away from a bucket that is not there. Both only read. How R2 answers a key limited to one
+ * bucket is from its documentation, not tried.
+ */
+export async function reachesOtherBuckets(client: S3Client): Promise<boolean> {
+  const turnedAway = async (look: () => Promise<unknown>) => {
+    try {
+      await look();
+      return false;
+    } catch (error) {
+      const { $metadata } = error as { $metadata?: { httpStatusCode?: number } };
+      if ($metadata?.httpStatusCode === 403) return true;
+      if ($metadata?.httpStatusCode === 404) return false;
+      throw error;
+    }
+  };
+  const elsewhere = `jodmai-probe-${crypto.randomUUID()}`;
+  if (!(await turnedAway(() => client.send(new ListBucketsCommand({}))))) return true;
+  return !(await turnedAway(() =>
+    client.send(new ListObjectsV2Command({ Bucket: elsewhere, MaxKeys: 1 })),
+  ));
 }
