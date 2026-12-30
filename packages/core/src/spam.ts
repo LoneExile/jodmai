@@ -81,6 +81,9 @@ export function spamWords(mail: Worded, until = Number.POSITIVE_INFINITY): strin
   const text = `${mail.subject}\n${mail.text.slice(0, MAX_TEXT)}`
     .slice(0, MAX_TEXT)
     .normalize('NFKC')
+    // NFKC takes Thai sara am apart into two signs, and the dictionary that finds where words
+    // end only knows it whole.
+    .replaceAll('\u0e4d\u0e32', '\u0e33')
     .toLowerCase();
   for (let at = 0; at < text.length && words.size < MAX_WORDS; ) {
     if (Date.now() > until) throw new Error('the spam filter ran out of time');
