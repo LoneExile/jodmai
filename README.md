@@ -196,6 +196,34 @@ can be tried again. When the answer was lost on the way, it says that it may or 
 ask the other side, then send it again or mark it as arrived. Jodmai never sends that one again by
 itself.
 
+## Spam
+
+Cloudflare refuses the worst mail before Jodmai sees it. For the rest, Jodmai keeps a small score of
+its own in your database; nothing about your mail leaves your server.
+
+Under **Settings**, **Spam**, choose what it does: **Off**, **Mark only** (the default: the mail stays
+in the inbox and says why it looks like spam) or **File into Spam**. Nothing is ever deleted or
+refused. Mail from people you have written to, your own from your other addresses, and replies in
+conversations you wrote in are never marked. Nor is mail from people you accepted, until you call a
+mail of theirs spam. Imported mail is not scored.
+
+A mail counts as spam at three points:
+
+| Sign | Points |
+|---|---|
+| Words like those of mail you called spam (very like: 3) | 2 or 3 |
+| The sender's check failed (only a mismatched sending server: 1) | 2 |
+| The sender poses as somebody else | 2 |
+| Cloudflare scored it 3 or more out of 5 | 2 |
+| Its own server called it junk | 1 |
+
+No single fault in its headers files a mail on its own, and Jodmai believes only what Cloudflare
+itself wrote at the top of the mail.
+
+**Spam** and **Not spam** teach it, and **Undo** takes the lesson back. Words count once 30 mails of
+each kind are known; what you sent and kept, and an imported Spam folder, count towards that. In
+**Mark only**, the setting shows how it has done over the last four weeks.
+
 ## Search
 
 Type in **Search mail** (or press `/`). Every word must be found, anywhere in the mail and inside
@@ -332,6 +360,11 @@ under Settings, Blocked senders.
   account. Not tried either: that a subdomain can be added only where routing is on for its zone,
   and what R2 answers to a key limited to one bucket.
 - One account.
+- The spam filter is new, measured only on an old public set of English mail and on invented Thai
+  mail. It missed about one English spam in four, and caught no Thai spam by its words alone with some
+  150 mails taught: expect misses until it has learned much more.
+- The spam filter takes the From line's word for people you have written to or accepted: a forged mail
+  in their name is not marked, only warned about.
 - Address suggestions come only from people you have written to or accepted. A picture goes as an
   attached file, not in the text.
 - Notifications are sorted by fixed English and Thai word lists; what they miss stays unread in the

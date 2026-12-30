@@ -147,7 +147,8 @@ export function Conversation({
       if (after === undefined) return;
       onBack();
       if (after && done.changed.length > 0) {
-        const back = { action: after.back, target: { messageIds: done.changed }, upTo: done.seq };
+        const target = { messageIds: done.changed };
+        const back = { action: after.back, target, upTo: done.seq, undo: true as const };
         onDone({
           said: after.said,
           undo: () => act(back).then(() => refresh(queries)),
@@ -359,7 +360,10 @@ export function Desk({ me }: { me: Me }) {
     z: undo,
     c: () => compose.write(),
   });
-  const unread = folder === 'inbox' || folder === 'updates' ? counts.data?.[folder] : undefined;
+  const unread =
+    folder === 'inbox' || folder === 'updates' || folder === 'junk'
+      ? counts.data?.[folder]
+      : undefined;
   const numbers = { ...counts.data, drafts: drafts.data?.length };
   const write = (
     <Button className="w-full" onClick={compose.write}>

@@ -32,9 +32,15 @@ export const health = (deps: Deps) => async (c: Context) => {
     const late = due ? deps.clock().getTime() - due.getTime() : 0;
     const outboxSeconds = late > 0 ? Math.round(late / 1000) : null;
     const fetching = deps.pull ? await report(deps, deps.pull) : { ok: true, warnings: [] };
+    const failed = await sql<{ failed: boolean }>`
+      select exists (select 1 from messages
+        where received_at > ${new Date(deps.clock().getTime() - 86_400_000)}
+          and spam ->> 'failed' = 'true') as failed
+    `.execute(deps.db);
     const warnings = [
       ...fetching.warnings,
       ...(late > OVERDUE_MS ? ['mail is waiting to be sent'] : []),
+      ...(failed.rows[0]?.failed ? ['the spam filter did not finish on some mail of today'] : []),
     ];
     return c.json(
       { ...fetching, version, waiting, outboxSeconds, warnings },

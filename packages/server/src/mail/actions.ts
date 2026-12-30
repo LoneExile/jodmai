@@ -10,6 +10,7 @@ import { labelId as systemLabel } from '../ingest/records.ts';
 import { removeMail } from '../ingest/thread.ts';
 import { latestSeq } from './changes.ts';
 import { folders, shownOf } from './queries.ts';
+import { teach, unteach } from './spam.ts';
 
 type Chosen = { id: string; direction: string };
 type System = 'inbox' | 'junk' | 'trash';
@@ -263,8 +264,31 @@ export function act(db: Db, ownerId: string, request: ActionRequest) {
     const cancelled: string[] = [];
     let changed: string[] = [];
     if (chosen.length > 0) {
-      const applied = await apply(trx, ownerId, request, chosen, cancelled);
-      changed = [...new Set([...applied, ...(await archiveChats(trx, ownerId, request, chosen))])];
+      const incoming = chosen.filter((m) => m.direction === 'in').map((m) => m.id);
+      const spam = request.action === 'junk' || request.action === 'notJunk';
+      // Before the move: an undo must not move what the action before it had left in place.
+      const undone =
+        request.undo && (spam || request.action === 'unjunk')
+          ? await unteach(trx, ownerId, incoming, request.action === 'junk' ? 'good' : 'spam')
+          : null;
+      const moving =
+        undone && request.action === 'junk'
+          ? chosen.filter((m) => !undone.stayed.has(m.id))
+          : chosen;
+      const applied = await apply(trx, ownerId, request, moving, cancelled);
+      const remarked = undone
+        ? undone.marked
+        : spam
+          ? await teach(
+              trx,
+              ownerId,
+              incoming,
+              request.action === 'junk' ? 'spam' : 'good',
+              new Set(applied),
+            )
+          : [];
+      const archived = await archiveChats(trx, ownerId, request, chosen);
+      changed = [...new Set([...applied, ...remarked, ...archived])];
     }
     for (const id of changed) await change(trx, ownerId, id);
     return { changed, seq: await latestSeq(trx, ownerId), cancelled };

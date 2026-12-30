@@ -8,6 +8,7 @@ import type { Made } from '@jodmai/providers/cloudflare/setup';
 import type { RecipientState } from '@jodmai/providers/types';
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
 import type { Restored } from '../ingest/state.ts';
+import type { Prior, SpamState } from '../mail/spam.ts';
 
 /** Read as a Date; set by the database unless given. */
 type Created = ColumnType<Date, Date | undefined, Date>;
@@ -187,6 +188,25 @@ export interface DB {
     index_version: number;
     created_seq: number;
     severed: Generated<boolean>;
+    /** What the spam filter said when it arrived; null where it did not look. */
+    spam: ColumnType<SpamState | null, string | undefined, string | null>;
+    /** Its words, hashed, eight bytes each, for what the owner may teach with it. */
+    spam_words: ColumnType<Buffer | null, Buffer | undefined, Buffer | null>;
+  };
+  spam_lessons: {
+    message_id: string;
+    owner_id: string;
+    kind: 'spam' | 'good';
+    /** He said so himself; else it was taken from what he sent and kept. */
+    by_owner: boolean;
+    words: Buffer;
+    prior: ColumnType<Prior | null, string | null | undefined, string | null>;
+  };
+  spam_words: {
+    owner_id: string;
+    word: Buffer;
+    spam: Generated<number>;
+    good: Generated<number>;
   };
   mail_setup: {
     id: Generated<boolean>;

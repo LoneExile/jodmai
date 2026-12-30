@@ -111,7 +111,7 @@ describe('reading', () => {
       ],
       marks: { unverified: false, suspicious: false },
     });
-    expect(await get('/api/folders')).toEqual({ inbox: 2, updates: 1 });
+    expect(await get('/api/folders')).toEqual({ inbox: 2, updates: 1, junk: 0 });
   });
 
   it('pages through a folder without repeating or losing a conversation', async () => {
@@ -232,6 +232,7 @@ describe('reading', () => {
       theme: 'system',
       signOnReplies: true,
       blockImages: true,
+      spam: 'mark',
     });
   });
 

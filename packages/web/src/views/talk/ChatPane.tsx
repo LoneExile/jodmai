@@ -129,7 +129,8 @@ export function ChatPane({
       if (after === undefined) return;
       onBack();
       if (after && done.changed.length > 0) {
-        const back = { action: after.back, target: { messageIds: done.changed }, upTo: done.seq };
+        const target = { messageIds: done.changed };
+        const back = { action: after.back, target, upTo: done.seq, undo: true as const };
         onDone({ said: after.said, undo: () => act(back).then(() => refresh(queries)) });
       }
     } catch (error) {

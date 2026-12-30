@@ -13,6 +13,7 @@ import { chooseNotify } from '../../api/push.ts';
 import { NeedsServer } from '../../components/NeedsServer.tsx';
 import { NotifyChoice } from '../../components/NotifyChoice.tsx';
 import { SendLine } from '../../components/SendState.tsx';
+import { SpamNote } from '../../components/SpamNote.tsx';
 import { useDismiss } from '../../components/surfaces.ts';
 import { Avatar } from '../desk/Avatar.tsx';
 import { clock } from '../desk/format.ts';
@@ -224,6 +225,7 @@ export function Bubble({
           )}
           <p className="text-right text-caption text-text-muted">{clock(message.at)}</p>
         </div>
+        <SpamNote id={message.id} reasons={message.spam} />
         {files.length > 0 && (
           <ul aria-label="Files" className="flex max-w-full flex-wrap gap-2">
             {files.slice(0, SHOWN).map((file, i) => (

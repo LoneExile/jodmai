@@ -67,6 +67,8 @@ export type ActionRequest = {
   labelId?: string;
   /** The last change the page has seen: nothing that came after it is touched. */
   upTo: number;
+  /** It takes back what the action before did, lesson and all. */
+  undo?: true;
 };
 export type Done = { changed: string[]; seq: number };
 export type Label = { id: string; name: string; color: string | null };
@@ -234,6 +236,8 @@ export type Summary = {
   marks: Marks;
   /** For a mail sent from here: where its sending stands. */
   send?: SendState;
+  /** The spam filter takes it for spam: why, in plain words. Gone once he says it is not. */
+  spam?: string[];
 };
 
 export type ThreadView = {
@@ -318,6 +322,23 @@ export type Settings = {
   signOnReplies: boolean;
   /** Pictures from elsewhere wait to be asked for. */
   blockImages: boolean;
+  /** What the spam filter does with a mail it takes for spam: nothing, say so, or file it. */
+  spam: 'off' | 'mark' | 'file';
+};
+
+/** What the filter said of the mail of the last `days`, and what the owner made of it. */
+export type SpamTally = {
+  days: number;
+  /** Arriving mails it looked at. */
+  looked: number;
+  marked: number;
+  /** Marked ones he called spam too, or said are not. */
+  agreed: number;
+  disagreed: number;
+  /** Marked ones he read and left where they were. */
+  kept: number;
+  /** Mail he called spam that it had not marked. */
+  missed: number;
 };
 /** One of the owner's addresses, as Settings lists and changes it. */
 export type OwnAddress = {

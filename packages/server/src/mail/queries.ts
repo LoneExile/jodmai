@@ -27,6 +27,7 @@ import { ownerAddresses } from '../ingest/derived.ts';
 import { sendStates } from '../outbox/state.ts';
 import { latestSeq } from './changes.ts';
 import { readSettings } from './settings.ts';
+import type { SpamState } from './spam.ts';
 
 /** Messages of a conversation given at once; the rest come when asked for. */
 const PAGE = 20;
@@ -98,6 +99,7 @@ export type Row = {
   dmarc: Verdict;
   spf_domain: string | null;
   dkim_domains: string[];
+  spam: SpamState | null;
   attachments: number;
   in_folder: boolean;
   away: boolean;
@@ -117,7 +119,7 @@ const FILES = sql`(select count(*)::int from attachments a where a.message_id = 
 
 export const columns = sql`m.id, m.thread_id, m.from_addr, m.from_name, m.from_key, m.mine,
   m.verified, m.suspect, m.newcomer, m.list_id, m.derived, m.subject, m.preview, m.received_at, m.seen, m.starred,
-  m.imported, m.spf, m.dkim, m.dmarc, m.spf_domain, m.dkim_domains,
+  m.imported, m.spf, m.dkim, m.dmarc, m.spf_domain, m.dkim_domains, m.spam,
   ${FILES} as attachments`;
 
 /** What the app calls the owner and itself: nobody else is shown by these. */
@@ -411,7 +413,11 @@ export async function unreadCounts(db: Db, ownerId: string) {
     `.execute(db);
     return rows[0]?.count ?? 0;
   };
-  return { inbox: await count('inbox'), updates: await count('updates') };
+  return {
+    inbox: await count('inbox'),
+    updates: await count('updates'),
+    junk: await count('junk'),
+  };
 }
 
 /** Who each message went to: so many of them named, the rest counted. */
@@ -464,8 +470,10 @@ export function summary(
   send?: SendState,
 ): Summary {
   const { from, marks } = judge(row, owner);
+  const spam = row.spam?.marked && !row.spam.dismissed ? (row.spam.reasons ?? []) : null;
   return {
     ...(send && { send }),
+    ...(spam && { spam }),
     id: row.id,
     from,
     marks,

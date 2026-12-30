@@ -4,6 +4,7 @@
  */
 import type { Folder } from '@jodmai/core/api';
 import type { Lane } from '@jodmai/core/chat';
+import { useQuery } from '@tanstack/react-query';
 import {
   Archive,
   ArrowLeft,
@@ -22,6 +23,7 @@ import { useCallback, useState } from 'react';
 import type { Me } from '../../api/auth.ts';
 import { explain } from '../../api/errors.ts';
 import { useLive } from '../../api/live.ts';
+import { fetchUnread } from '../../api/mail.ts';
 import { searchFor, useSearch } from '../../api/search.ts';
 import { Button } from '../../components/Button.tsx';
 import { useCompose } from '../../components/ComposeProvider.tsx';
@@ -77,6 +79,7 @@ export function Talk({ me }: { me: Me }) {
   };
   useLive();
   const drafts = useDrafts();
+  const spam = useQuery({ queryKey: ['unread'], queryFn: fetchUnread }).data?.junk;
   const chats = useChats(lane ?? 'people');
   const unread = chats.data?.pages[0]?.unread;
   /** The folder of mail on screen; none in a tab, or among the drafts. */
@@ -212,6 +215,7 @@ export function Talk({ me }: { me: Me }) {
               <Icon className="size-4" aria-hidden="true" />
               {name}
               {to === 'drafts' && drafted ? ` ${drafted}` : ''}
+              {to === 'junk' && spam ? ` ${spam}` : ''}
             </button>
           ))}
         </nav>
@@ -225,6 +229,9 @@ export function Talk({ me }: { me: Me }) {
               <Button key={to} variant="quiet" className="justify-start" onClick={() => show(to)}>
                 <Icon className="size-4" aria-hidden="true" />
                 {name}
+                {to === 'junk' && spam ? (
+                  <span className="ml-auto text-caption">{spam}</span>
+                ) : null}
               </Button>
             ))}
           </nav>

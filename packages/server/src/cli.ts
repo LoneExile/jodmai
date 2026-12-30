@@ -1,6 +1,6 @@
 /** Commands run on the server, next to the app: `jodmai <command>`. */
 import { parseArgs } from 'node:util';
-import { AUTH_SERV_ID } from '@jodmai/providers/cloudflare/inbound';
+import { AUTH_SERV_ID, cloudflareChecks } from '@jodmai/providers/cloudflare/inbound';
 import { openBlobStore } from './blobs/open.ts';
 import { addressAdd } from './cli/address.ts';
 import { exportMail } from './cli/export.ts';
@@ -46,7 +46,8 @@ async function reading(db: Db, config: Config, work: (deps: IndexDeps) => Promis
   const reader = createMailReader();
   try {
     const blobs = openBlobStore(config.storage);
-    return await work({ db, blobs, reader, log, trustedAuthServId: AUTH_SERV_ID });
+    const trusted = { trustedAuthServId: AUTH_SERV_ID, receivingChecks: cloudflareChecks };
+    return await work({ db, blobs, reader, log, ...trusted });
   } finally {
     await reader.close();
   }
