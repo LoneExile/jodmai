@@ -1,422 +1,134 @@
-# Jodmai
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/images/logo-dark.svg">
+    <img alt="Jodmai" src=".github/images/logo-light.svg" height="64">
+  </picture>
+</p>
 
-A mail app you host yourself, for your own mail. Import the mail you have, receive and send through
-Cloudflare, and read and write on a computer or a phone, in Thai as well as English. AWS SES comes
-next.
+<p align="center">A mail app you run on your own server, for your own mail, in Thai as well as English.</p>
 
-You need Docker with Compose, and a browser that supports passkeys.
+![Jodmai on a computer. Folders on the left, the inbox in the middle, and on the right a conversation about a New Year trip with three attached files.](.github/images/desk.webp)
 
-## Try it with made-up mail
+Your mail stays on a server that is yours. You read and write it in a web browser, on a computer or
+a phone. Mail comes and goes through Cloudflare, so your server does not have to take mail from the
+internet itself.
 
-In a clone of this repository:
+**Jodmai is not released yet.** There is no version 1.0. Try it with a spare address before you
+rely on it.
 
-```sh
-code=$(openssl rand -hex 6); printf 'APP_KEY=%s\nPOSTGRES_PASSWORD=%s\nSETUP_CODE=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" "$code" > .env; echo "setup code: $code"
-docker compose up -d --build --wait
-```
+## What you can do with it
 
-Open <http://localhost:3000>, enter the setup code and make a passkey. Then:
+**See your mail two ways.** *Desk* puts folders, the list and the mail side by side. *Talk* shows
+each person as a conversation, like a chat. Switch whenever you like: it is the same mail.
 
-```sh
-docker compose run --rm -v "$PWD/test/corpus/demo:/demo:ro" app sh -c 'jodmai address add arin@arin.example && jodmai import /demo'
-```
+![The Talk layout in dark mode. A conversation with Noi and Theo as chat bubbles, and a line to write back.](.github/images/talk.webp)
 
-Reload the page. To throw it all away: `docker compose down --volumes && rm .env`.
+**Find it again, in Thai too.** Type any part of a word. Thai needs no spaces.
 
-If port 3000 is taken on your machine, add `JODMAI_PORT=3399` and `APP_URL=http://localhost:3399`
-to `.env` before starting, and open that address.
+![A search for the Thai word for mango. One conversation is found and open, a mail in Thai from the reader's dad and the answer to it.](.github/images/search.webp)
 
-## Install
+And also:
 
-1. Copy `.env.example` to `.env` and fill in `APP_KEY` and `POSTGRES_PASSWORD`; each line there says how.
-2. `docker compose up -d --build --wait`
-3. Open <http://localhost:3000>. The setup code is in `docker compose logs app`, unless you set
-   `SETUP_CODE`. Enter it, give your name and make a passkey. Then the app goes on to set mail up
-   (below); leave it at any step and come back to `/setup`.
+- **Undo send.** After you press Send you have a few seconds to take it back.
+- **Read without a network.** If you allow it on a device, your newest mail stays there.
+- **Sign in with a passkey.** No password to remember.
+- **Bring your mail, and take it out again.** Import `.eml` and mbox files. Take your mail out at
+  any time, as mbox files that other mail programs read.
+- **Less spam.** Jodmai learns on your server from what you mark as spam. At first it only marks
+  mail that looks like spam; choose **File into Spam** in Settings to have it moved there. It never
+  deletes or refuses a mail. It is new, so expect some to slip through.
+- **Hear about what matters.** Notifications for people and sign-in codes, not for newsletters.
+- **Care with strangers.** Pictures from elsewhere stay unloaded until you ask, and a mail that
+  looks like a trick has its links switched off.
 
-Jodmai listens on this machine only. To reach it from elsewhere, put your own HTTPS proxy or tunnel
-in front and set `APP_URL` to the address you then open: passkeys work on `localhost` or HTTPS alone.
-Behind a proxy, set `TRUSTED_PROXY` and `TRUSTED_PROXY_HEADER` too. A proxy on the same machine
-does not arrive from `127.0.0.1` but from the compose network's gateway: `.env.example` has the
-command that names it.
+## On your phone
 
-## Your mail
+<img src="packages/web/public/icons/jodmai-app.svg" alt="The Jodmai app icon: a folded letter J, white on blue." width="72" align="left">
 
-Tell Jodmai which addresses are yours, then import `.eml` files and mbox files:
+The same app fits a phone's screen and can be added to the home screen. Installing it on a real
+phone, and notifications there, have not been tried yet.
 
-```sh
-docker compose exec app jodmai address add you@example.org
-docker compose exec app jodmai address add old@example.com --external
-docker compose run --rm -v /path/to/your/mail:/mail:ro app jodmai import /mail
-```
+<br clear="left">
 
-`--external` is for an address whose mail you only import. Folders keep their names as labels, and a
-folder called Sent holds mail you wrote. Importing is safe to repeat and to resume: nothing is taken
-twice. At the end it says what became of every message it found. Files and folders whose names start
-with a dot are left out.
+<p align="center">
+  <img src=".github/images/phone.webp" alt="The inbox on a phone, with tabs for Inbox, Updates, Search, Write and More along the bottom." width="270">
+  <img src=".github/images/phone-thai.webp" alt="A conversation in Thai on a phone in dark mode: a mail from dad about the mango tree, and the reply." width="270">
+</p>
 
-Lists date a mail by when it arrived: its `Received` line, or the date on its mbox `From ` line. A
-file with neither, often a saved copy of mail you wrote, is listed at the time of the import, not by
-its `Date` line.
+## What you need
 
-Take all of it out again at any time, as mbox files that other mail programs read:
+- A domain whose DNS is at Cloudflare.
+- A small server with Docker and Compose. The steps below also use git and openssl.
+- A browser that supports passkeys. So far Jodmai has only been tried in Chromium.
+- To write to anyone, Cloudflare's paid Workers plan. On the free plan your mail only reaches
+  addresses you have verified with Cloudflare.
 
-```sh
-docker compose exec app jodmai export /data/export
-docker compose cp app:/data/export ./my-mail
-docker compose exec app rm -r /data/export
-```
+## Get started
 
-There is one file for each folder and label, and a message with several is in each. Beside them,
-`jodmai-state.jsonl` says of each message where it lies, its labels, its star, whether you have
-read it, and what was made of its sender. Importing the whole directory again, with no `--label`
-or `--sent`, puts all of that back; a message that is already there stays as it is. Keep the file
-with the mbox files: without it the directory is read like any other program's. A message the file
-says nothing readable of comes in unread and marked unverified, and the report says how many.
-Drafts, with what was waiting to be sent or was refused among them, are in `jodmai-drafts.jsonl`,
-which only Jodmai reads; importing brings them back as drafts, and sends nothing. What you said of
-people (blocked, known, notifications), your settings, addresses, signatures and passkeys are not
-in the export, and the export says so when it is done.
+Try it on your own computer first, with made-up mail. You need no domain for this.
 
-The container reads your mail as user 1000. Files that only another user may read are reported as
-not readable (`EACCES`): copy the mail somewhere, run `chmod -R a+rX` on the copy and import that.
-
-`docker compose exec app jodmai` lists the other commands: a one-time link if you lose your passkey,
-signing out every device, and rebuilding what is read out of the stored mail.
-
-## Set mail up from the app
-
-With no `MAIL_*` variables set, the app sets mail up itself, for a domain on Cloudflare DNS. It is
-made for accounts where real mail already runs:
-
-- It shows what it will make and what stays untouched, and makes nothing before you say so.
-- It never changes or removes an existing MX, SPF, DKIM or DMARC record, routing rule, catch-all,
-  Worker or bucket. Where mail for the domain already goes elsewhere, it stops and says what you can
-  do instead. A domain or subdomain that receives no mail yet is the easiest.
-- Email Routing you switch on yourself in Cloudflare's dashboard: setup links the page, waits and
-  checks. The token needs no right over zone settings.
-
-1. Give the domain and your address.
-2. Paste a one-time API token. It is used for this and not stored; delete it at Cloudflare after.
-   It needs, on that zone alone, **Zone: Read**, **DNS: Read** and **Email Routing Rules: Edit**,
-   and on your account alone **Workers R2 Storage: Edit** and **Workers Scripts: Edit**; to send,
-   also on the account **Queues: Edit** and **Email Sending: Edit**, which Cloudflare cannot limit
-   to one domain. A token that reaches further is turned down, as far as setup can tell: it can only
-   try to read what the token must not.
-3. **Receiving**: an R2 bucket, the Worker and a routing rule for your address. That is a finished
-   setup. The bucket drops the copy of a mail 30 days after it was read, and the note of one sent
-   after 90.
-4. **Sending**, if you want it: Email Sending for the domain, two queues and a subscription to
-   delivery reports. Where the domain has no DMARC record, Cloudflare adds one that tells others to
-   refuse unsigned mail from it; setup shows what else its records say sends as the domain, and
-   waits for your tick.
-5. Paste the keys the app keeps: an R2 token with Object Read and Write on that bucket alone, and to
-   send, an API token with Email Sending: Edit alone (it can send as any domain of your account).
-   Wider keys are turned down, and so is a storage key that cannot write. They are stored encrypted
-   with `APP_KEY`: keep `APP_KEY` with your backups.
-6. The app checks DNS and the bucket, and tests mail out and back in. On the Workers Free plan
-   Cloudflare sends only to verified addresses, so add your new address under Email Routing,
-   Destination addresses; the mail with the link to confirm it arrives in the app.
-
-**Undo setup** removes what setup made, known by the ids Cloudflare gave, and nothing else; it says
-first what stays. A bucket holding mail stays, and so do the records of Email Routing, which only you
-switch off. A setup left in the middle says what is made already and goes on from there. Changing
-where mail goes takes a sign-in no older than ten minutes. Everything can also be done by hand, as
-the rest of this file says; where `MAIL_BUCKET` is set, `.env` decides.
-
-## Receive mail through Cloudflare
-
-Your domain's DNS has to be at Cloudflare. **Turning on Email Routing points the domain's mail at
-Cloudflare: whatever handles it now stops getting it.** Try it on a domain or subdomain you can spare.
-
-Cloudflare hands each arriving mail to a small Worker, which puts it in a bucket of yours. Jodmai
-fetches it from there, so nothing has to reach your server from outside and no mail is lost while it
-is down.
-
-1. In the dashboard, make an R2 bucket named `jodmai-mail`. Add two lifecycle rules that delete
-   objects under `done/` after 30 days and under `outbox/` after 90. Nothing may ever delete from
-   `inbound/`.
-2. Make an R2 API token with Object Read & Write for that bucket alone.
-3. Deploy the Worker from a clone of this repository (Node 26.13 or newer, and pnpm):
+1. Get the code:
 
    ```sh
-   pnpm install
-   cd packages/worker
-   pnpm exec wrangler login
-   pnpm run deploy
+   git clone https://github.com/LoneExile/jodmai.git
+   cd jodmai
    ```
 
-4. Turn on Email Routing for your domain and, for each of your addresses, add a rule that sends it
-   to the Worker `jodmai-door`.
-5. Set `MAIL_BUCKET`, `MAIL_ENDPOINT` (the S3 address the dashboard shows for your account),
-   `MAIL_ACCESS_KEY_ID` and `MAIL_SECRET_ACCESS_KEY` in `.env`, then `docker compose up -d --wait`.
+2. Make your settings, then start Jodmai:
 
-Jodmai looks for mail every half minute, and `/healthz` answers 503 if it has not managed to for
-ten minutes. Two extras, both off until you set them up in `packages/worker/wrangler.jsonc`:
+   ```sh
+   sh scripts/new-env.sh
+   docker compose up -d --build --wait
+   ```
 
-- **At once instead of within half a minute.** Put one secret in `.env` as `POKE_SECRET` and in the
-  Worker (`pnpm exec wrangler secret put POKE_SECRET`), and give the Worker your app's address. The
-  app then has to be reachable from the internet at `/api/poke`; a login wall in front of it must
-  let that path through.
-- **A mail to you when your server is down.** If something has waited half an hour, the Worker
-  writes to an address you have verified in Email Routing.
+   The first line puts new passwords into a file called `.env` and prints your setup code; keep the
+   code for the next step. The second builds Jodmai and starts it. The first time it downloads a few
+   hundred megabytes, so give it a few minutes.
 
-## Send mail through Cloudflare
+3. Open <http://localhost:3000>, enter the setup code, give your name and make a passkey. Jodmai
+   then asks about your mail domain: leave that for now.
+4. Add the made-up mail, then open <http://localhost:3000> again:
 
-Sending needs the mail bucket of the section above: each send is noted there before it goes, so that
-nothing is sent twice, even after a restore. To write to anyone, your Cloudflare account needs the
-Workers Paid plan; on the free one Cloudflare delivers only to addresses you have verified.
+   ```sh
+   docker compose run --rm -v "$PWD/test/corpus/demo:/demo:ro" app sh -c 'jodmai address add arin@arin.example && jodmai import /demo'
+   ```
 
-1. In the dashboard, under Email, turn on Email Sending for your domain and let it add its DNS
-   records.
-2. Make an API token with the permission **Email Sending: Edit** for your account.
-3. Set `MAIL_SEND_TOKEN` and `MAIL_ACCOUNT_ID` in `.env`, then `docker compose up -d --wait`.
-   `SEND_DAILY_LIMIT` caps how many recipients the server writes to in 24 hours.
+To throw it all away again: `docker compose down --volumes && rm .env`. The image Docker built stays
+until you remove it. If port 3000 is taken, [choose another](CONTRIBUTING.md#try-it-with-made-up-mail)
+before you start Jodmai.
 
-Sending and receiving use two keys, and neither can do the other's work: the R2 key reaches the one
-bucket, the sending token has the Email Sending permission and nothing else. Both stay in `.env` on
-your server.
+Ready for your own mail?
 
-To be told what became of each mail (delivered, bounced), make a queue named `jodmai-events` in the
-dashboard, subscribe it to your sending domain's Email Sending events, uncomment the `queues` line
-in `packages/worker/wrangler.jsonc` and deploy the Worker again. Without it a mail counts as sent
-once Cloudflare has accepted it.
+1. [Install it](CONTRIBUTING.md#install) on your server, [behind HTTPS](CONTRIBUTING.md#behind-a-proxy-or-tunnel).
+   Choose your address before you make a passkey: the passkey only works at that address.
+2. [Set mail up from the app](CONTRIBUTING.md#set-mail-up-from-the-app).
+   **Turning on Cloudflare's Email Routing for a domain that already receives mail stops that mail
+   where it goes now.** Start with a domain or subdomain that receives none.
+3. [Bring your old mail](CONTRIBUTING.md#your-mail).
+4. [Back it up](CONTRIBUTING.md#back-up-and-restore).
 
-## Writing and sending
+## What it does not do yet
 
-**Write**, **Reply**, **Reply all** and **Forward** open a draft, which is saved as you type: in the
-browser at once, and on the server when you pause. If another device changed it meanwhile, you are
-asked which words stay.
+- There is no 1.0 release.
+- One server holds one person's mail.
+- Other mail programs cannot connect to it. You use it in the browser.
+- Cloudflare is the only way to send and receive so far. AWS SES is planned next.
+- Setting mail up from the app has been tested against a stand-in for Cloudflare, not yet against a
+  real account.
+- It is not yet shown that mail written here reaches the inbox at the big mail providers, or how it
+  holds up over weeks of daily use.
 
-Your addresses are under Settings, Addresses, and each one that sends can have its own signature
-under Settings, Signature. It changes with the From line.
+The full list is under [Known limits](CONTRIBUTING.md#known-limits).
 
-After **Send** you have a few seconds to undo. A mail that did not go says why, stays in Drafts and
-can be tried again. When the answer was lost on the way, it says that it may or may not have gone:
-ask the other side, then send it again or mark it as arrived. Jodmai never sends that one again by
-itself.
+## Where to ask
 
-## Spam
+- A question or a problem: [open an issue](https://github.com/LoneExile/jodmai/issues).
+- A security problem: [report it privately](https://github.com/LoneExile/jodmai/security/advisories/new),
+  not in a public issue.
 
-Cloudflare refuses the worst mail before Jodmai sees it. For the rest, Jodmai keeps a small score of
-its own in your database; nothing about your mail leaves your server.
-
-Under **Settings**, **Spam**, choose what it does: **Off**, **Mark only** (the default: the mail stays
-in the inbox and says why it looks like spam) or **File into Spam**. Nothing is ever deleted or
-refused. Mail from people you have written to, your own from your other addresses, and replies in
-conversations you wrote in are never marked. Nor is mail from people you accepted, until you call a
-mail of theirs spam. Imported mail is not scored.
-
-A mail counts as spam at three points:
-
-| Sign | Points |
-|---|---|
-| Words like those of mail you called spam (very like: 3) | 2 or 3 |
-| The sender's check failed (only a mismatched sending server: 1) | 2 |
-| The sender poses as somebody else | 2 |
-| Cloudflare scored it 3 or more out of 5 | 2 |
-| Its own server called it junk | 1 |
-
-No single fault in its headers files a mail on its own, and Jodmai believes only what Cloudflare
-itself wrote at the top of the mail.
-
-**Spam** and **Not spam** teach it, and **Undo** takes the lesson back. Words count once 30 mails of
-each kind are known; what you sent and kept, and an imported Spam folder, count towards that. In
-**Mark only**, the setting shows how it has done over the last four weeks.
-
-## Search
-
-Type in **Search mail** (or press `/`). Every word must be found, anywhere in the mail and inside
-other words, so Thai is found without spaces. `from:`, `to:`, `subject:`, `label:`,
-`has:attachment`, `is:unread`, `before:2026-12-31` and `after:2026-12-01` narrow it; quotes keep
-words together. Spam and Bin are left out, and you are told when they hold a match;
-`in:spam`, `in:bin` or `in:anywhere` looks there.
-
-## Keys
-
-Press `?` for the list of keys, or `Ctrl+K` (`Cmd+K` on a Mac) to type what you want to do. While
-a mail is being written, or a menu or window is open, the keys of the mail are off and only what
-is open takes keys; so they are while a line in Talk holds words.
-
-## Without a network
-
-On each device you are asked once whether mail stays on it. Say yes, and the newest 200 messages
-are kept in the browser, so the app opens and they can be read with no network, in the layout you
-use. Attached files are not kept. You can write, and your drafts stay. What needs the server
-(sending, replying, archiving, deleting and the rest) is greyed out until it answers again, and
-nothing is queued to happen later. Browsers allow this only over HTTPS (or on `http://localhost`).
-
-The kept mail goes when you sign out, when you say no under Settings, Devices, and when the app is
-opened after 14 days without having reached the server.
-
-## Devices
-
-Settings, Devices lists what is signed in, and signs one or all of the others out. A device that is
-offline keeps its copy of your mail until it next reaches the server. Then it removes the copy,
-with whatever was written on it and never reached the server, and the list says "mail removed";
-until then it says when the device was last seen. Drafts saved on the server stay, and mail already
-on its way still goes. A sign-in that had run out by itself, after 30 days unused, is not
-listed, and what was written on that device and not sent stays on it. None of this helps against somebody who takes the disk apart; the
-device's own encryption does.
-
-## Single sign-on
-
-Jodmai can also sign you in through an OpenID Connect provider you run or trust. Register it there
-as a confidential client with the redirect address `<APP_URL>/api/auth/oidc/callback`, and set
-`OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `.env`. `OIDC_REQUIRED_CLAIMS` can ask
-for more of the account, such as `{"groups": "mail"}`. Then, signed in with your passkey, link your
-account under Settings, Devices.
-
-Only a linked account gets in. A matching e-mail address counts for nothing, and no user is ever
-created. Such a sign-in reads and writes your mail, but cannot add a passkey, link another account
-or change where mail goes. It signs out only devices that used single sign-on themselves; for the
-others it asks for your passkey first. Unlinking it, or removing the settings and restarting, signs out what it
-let in; your passkey works as before. After you sign a device out, or use a recovery link, the
-provider has to ask who you are again before it can let anything back in; it must say when it did
-(`auth_time` in the ID token). The provider is asked only at sign-in: closing the account there
-does not end what it signed in here. Under Settings, Devices, **Unlink** beside the account does. Taking the settings away, or
-writing the issuer another way, signs those devices out at the next start, and what was written on
-them and not sent is removed with the mail they kept.
-
-## Notifications
-
-Turn them on per device under Settings, Notifications. Browsers allow them only over HTTPS (or on
-`http://localhost`), and a phone first wants Jodmai added to its home screen. The server sends them
-through the browser maker's push service, so it must be able to reach the internet over HTTPS; what
-it sends is encrypted for your device.
-
-People, replies where you wrote, new senders and mail that cannot wait (sign-in codes, security
-notices, deadlines) notify; newsletters and other automatic mail do not. Set any sender to always or
-never from a conversation's menu. Each device can show sender and subject or only "New mail", and
-shows a sign-in code only if you let it. The key pushes are signed with is kept in the database,
-sealed with `APP_KEY`; with another `APP_KEY` every device has to turn them on again.
-
-## Back up and restore
-
-Both volumes hold your mail: the database, and the original messages. Keep `.env` with the two
-files this writes:
-
-```sh
-docker compose exec -T db pg_dump -U jodmai jodmai > jodmai.sql
-docker compose exec -T app tar -C /data -cf - . > jodmai-data.tar
-```
-
-To restore, with the same `.env` and empty volumes:
-
-```sh
-docker compose up -d --wait db
-docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U jodmai jodmai < jodmai.sql
-docker compose run --rm -T --no-deps app tar -C /data -xf - < jodmai-data.tar
-docker compose up -d --wait
-```
-
-If you receive through Cloudflare, mail that arrived after the backup comes back by itself when the
-app starts, from the copies the bucket keeps for 30 days. `docker compose exec app jodmai resync`
-does the same at any time.
-
-A mail that was waiting to be sent when the backup was taken, and went after it, is not sent again:
-it shows as one that may or may not have gone. Mail you wrote and sent after the backup is not in
-Sent after a restore, and one that was still a draft then is a draft again: look whether it went
-before you send it.
-
-## Update
-
-Back up first (above), then:
-
-```sh
-git pull
-docker compose up -d --build --wait
-```
-
-The database is brought up to date when the app starts. If `/healthz` or the log says that the mail
-worker is older than the app expects, deploy it again (`pnpm run deploy` in `packages/worker`).
-
-## What it does with a mail
-
-The original is stored before anything reads it, and every attached file can be downloaded. Pictures
-from elsewhere are not loaded, so a sender cannot see you reading, until you press **Show images**
-(or say so for a sender, or for all mail under Settings, Remote images; Spam and Bin still wait to
-be asked). Then your server fetches them, so the sender does not learn where you are, though it can
-tell that the mail was opened. A mail that looks like a trick
-keeps its words but its links are switched off and listed, so you can see where they led. So does a
-sender whose domain is made to be taken for yours or for one you write to.
-
-A newsletter that says how to leave it has an **Unsubscribe** button: it asks the list, or writes
-the mail the list wants for you to send, from the address the list wrote to, or shows its page.
-Nothing happens until you press it.
-
-A mail that would hold up the page, being very long or very elaborately built, is shown as its text,
-and styles that would do the same are ignored.
-
-On a dark screen a mail that sets no colour of its own is dark too, with a button to read it on
-white. One that sets any colour is shown on white, as sent.
-
-Mail from a sender you block is still taken in and kept, in Spam. You can undo it at once, or later
-under Settings, Blocked senders.
-
-## Known limits
-
-- Setting mail up from the app is tested against a stand-in for Cloudflare, not yet against a real
-  account. Not tried either: that a subdomain can be added only where routing is on for its zone,
-  and what R2 answers to a key limited to one bucket.
-- One account.
-- The spam filter is new, measured only on an old public set of English mail and on invented Thai
-  mail. It missed about one English spam in four, and caught no Thai spam by its words alone with some
-  150 mails taught: expect misses until it has learned much more.
-- The spam filter takes the From line's word for people you have written to or accepted: a forged mail
-  in their name is not marked, only warned about.
-- Address suggestions come only from people you have written to or accepted. A picture goes as an
-  attached file, not in the text.
-- Notifications are sorted by fixed English and Thai word lists; what they miss stays unread in the
-  list.
-- Proven with real mail through Cloudflare, on its Free plan: small and 18 MB mail arriving byte
-  for byte, attachments, Thai text and file names, replies staying in their thread, delivery
-  reports (delivered, refused, still being tried), and a mail that was put off coming again and
-  being recognised as the same one. Not proven: that mail written here reaches the inbox at the
-  big mail providers, and everyday use over weeks. Installing on a phone, notifications there, and
-  what Cloudflare does when it gives up on a mail have not been tried.
-- The compose file keeps messages on a disk volume. Keeping them in S3 is not wired in or tried yet.
-- A conversation holds 200 messages; later ones start a new one.
-- A reply that names no earlier message is joined by its subject. After a large import of old mail
-  such a reply can stay in a conversation of its own, and yours to somebody new may not join theirs.
-- Where a mail you never received is cited, a stranger's mail can claim to be it. Replies then hang
-  under that mail, which is marked as new.
-- A link to a conversation can stop working after older mail is imported; open it from the list.
-- Not every look-alike letter is recognised. The address always stands beside a name you do not know.
-- A mail laid out wider than the screen has its widths loosened, and a wide table may then be
-  drawn smaller. Very long words are broken where they do not fit. A very large mail is left as
-  it is and can scroll sideways.
-- A mail that asks too much of a browser is shown as its words, with a note and the original to
-  download. A mail crafted for it can still freeze or crash the tab it is opened in. Only that
-  conversation is affected: reload, and that mail is shown as its words. Nothing in it runs.
-- Tried in Chromium only. A browser may refuse to keep the sign-in cookie on plain
-  `http://localhost`; reach Jodmai over HTTPS with such a browser.
-- A mailing list that puts a sender's address into the name is shown by the name before the `@`, "via"
-  the list, when the list identifies itself and passes the sender check. Anyone can run such a list;
-  its own address stands beside the name.
-- A damaged stored message is reported; importing it again does not repair it. A server killed while
-  storing can leave a `.tmp` file in the data folder, which is safe to delete.
-- `/healthz` tells whoever can reach it the version, how many messages wait to be read, how long a
-  mail has been waiting to be sent and, when mail is received, when it was last fetched. There is no
-  daily test mail to yourself yet: a monitor sees that the server runs and fetches, not that mail
-  still reaches the bucket.
-- The container image is built on Alpine Linux, whose tools keep their own licences, GPL-2.0 among them.
-
-## Security
-
-Please report a security problem privately at
-<https://github.com/LoneExile/jodmai/security/advisories/new>, not in a public issue.
-
-## Development
-
-Node 26.13 or newer and pnpm. `pnpm install`, then `pnpm check` for lint, types and licences,
-`pnpm test` (it starts PostgreSQL in Docker, and the growth and load tests take a while), and
-`pnpm e2e` for the browser tests (`pnpm exec playwright install chromium` once).
-
-`pnpm loop` sends real mail round a domain you can spare: another address writes, Jodmai
-fetches and answers on screen, and what was sent is compared with what arrived. Its settings
-are environment variables, listed in `test/e2e/loop/settings.ts`; with `LOOP_STAND_IN=1` it
-runs against a stand-in for the provider and needs none.
+Everything technical is in [CONTRIBUTING.md](CONTRIBUTING.md):
+[running Jodmai in detail](CONTRIBUTING.md#running-jodmai-in-detail) and
+[working on the code](CONTRIBUTING.md#working-on-the-code).
 
 ## Licence
 

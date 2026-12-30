@@ -22,6 +22,7 @@ export function tooOld(version) {
 
 const FILES = new Set([
   'README.md',
+  'CONTRIBUTING.md',
   'LICENSE',
   '.gitignore',
   '.gitattributes',
@@ -49,14 +50,18 @@ const FILES = new Set([
   'NOTICE',
   'scripts/licences.mjs',
   'scripts/licences.test.mjs',
+  'scripts/new-env.sh',
 ]);
 
 const ICON = /^packages\/web\/public\/icons\/[^/]+\.(png|svg|ico|webp)$/;
-/** Icons whose bytes are not text: only the readable runs in them are checked. */
+/** What the README shows: the logo and screenshots of the app. */
+const README_PICTURE = /^\.github\/images\/[^/]+\.(svg|webp)$/;
+/** Pictures whose bytes are not text: only the readable runs in them are checked. */
 const PICTURE = /\.(png|ico|webp)$/;
 const PLACES = [
   /^packages\/(core|providers|worker|server|web)\/(.+\/)?[^/]+\.(ts|tsx|js|mjs|json|jsonc|css|html|sql|webmanifest)$/,
   ICON,
+  README_PICTURE,
   /^test\/corpus\/(.+\/)?[^/]+\.(eml|json|ts)$/,
   /^test\/e2e\/(.+\/)?[^/]+\.(ts|json)$/,
 ];
@@ -216,7 +221,7 @@ const isUtf8 = (bytes) => {
 };
 
 function checkContent(path, bytes, patterns) {
-  if (ICON.test(path) && PICTURE.test(path)) {
+  if ((ICON.test(path) || README_PICTURE.test(path)) && PICTURE.test(path)) {
     // Random picture bytes look like anything; words in them come in runs.
     const readable = bytes.toString('latin1').match(/[\x20-\x7e]{8,}/g) ?? [];
     return checkText(path, readable.join('\n'), patterns);
