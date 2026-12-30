@@ -110,12 +110,13 @@ export type Row = {
  * which the open message lists apart. When the body is not shown, or has too many pictures to
  * show them, none is apart. The page groups by the same rule.
  */
-const FILES = sql`(select count(*)::int from attachments a where a.message_id = m.id
-  and not (a.placed and m.has_html and m.derived = 'done' and not m.too_complex
-    and not m.unreadable and (
-      select count(*) <= ${sql.lit(MOST_PICTURES)}
-          and coalesce(sum(p.size), 0) <= ${sql.lit(MOST_PICTURE_BYTES)}
-        from attachments p where p.message_id = a.message_id and p.placed)))`;
+// One pass over the mail's files: a stranger may attach hundreds, and every list counts them.
+const FILES = sql`(select (count(*) - case
+    when m.has_html and m.derived = 'done' and not m.too_complex and not m.unreadable
+      and count(*) filter (where a.placed) <= ${sql.lit(MOST_PICTURES)}
+      and coalesce(sum(a.size) filter (where a.placed), 0) <= ${sql.lit(MOST_PICTURE_BYTES)}
+    then count(*) filter (where a.placed) else 0 end)::int
+  from attachments a where a.message_id = m.id)`;
 
 export const columns = sql`m.id, m.thread_id, m.from_addr, m.from_name, m.from_key, m.mine,
   m.verified, m.suspect, m.newcomer, m.list_id, m.derived, m.subject, m.preview, m.received_at, m.seen, m.starred,

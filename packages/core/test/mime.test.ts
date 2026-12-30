@@ -319,7 +319,6 @@ describe('hostile input', () => {
 
   it.each([
     ['forty levels of nesting', deeplyNested(40)],
-    ['a large attachment', bigAttachment(20 * 1024 * 1024)],
     ['HTML nested twenty thousand deep', deepHtml(20_000)],
     ['a broken boundary', read('broken-boundary.eml')],
   ])('reads %s in time', async (_what, raw) => {
@@ -327,6 +326,21 @@ describe('hostile input', () => {
     const mail = await parseMail(raw);
     expect(performance.now() - started).toBeLessThan(2000);
     expect(mail.text.length + mail.parts.length).toBeGreaterThan(0);
+  });
+
+  it('reads a large attachment in time that grows only with its size', async () => {
+    const took = async (bytes: number) => {
+      const raw = bigAttachment(bytes);
+      const started = performance.now();
+      const mail = await parseMail(raw);
+      const time = performance.now() - started;
+      expect(mail.parts.length).toBeGreaterThan(0);
+      return time;
+    };
+    // Eight times the size: about eight times as long on a machine of any speed, sixty-four
+    // times if the work grew with the square of it.
+    const eighth = await took(2.5 * 1024 * 1024);
+    expect(await took(20 * 1024 * 1024)).toBeLessThan(Math.max(2000, 24 * eighth));
   });
 });
 
