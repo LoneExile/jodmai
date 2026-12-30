@@ -57,6 +57,21 @@ export type Made = {
   print?: string;
 };
 
+/** A piece setup made, as a person would call it. */
+export function madeName({ step, domain }: Made): string {
+  const names: Record<StepId, string> = {
+    bucket: `R2 bucket ${NAMES.bucket}`,
+    worker: `Worker ${NAMES.worker}`,
+    route: `Routing rule on ${domain}`,
+    sending: `Email Sending on ${domain}`,
+    'dead-queue': `Queue ${NAMES.deadQueue}`,
+    queue: `Queue ${NAMES.queue}`,
+    consumer: 'The Worker’s reading of the queue',
+    events: `Delivery reports for ${domain}`,
+  };
+  return names[step];
+}
+
 export type Step = { id: StepId; title: string; action: 'create' | 'update' | 'keep' };
 /** Why a part cannot be set up as things are, and what the owner can do instead. */
 export type Stop = { id: string; title: string; choices: string[] };

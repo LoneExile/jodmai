@@ -29,10 +29,25 @@ function Mail({ me }: { me: Me }) {
   );
 }
 
-function SignedIn({ me }: { me: Me }) {
+/**
+ * `firstRun`: the server was claimed just now, and mail setup is shown where he is, on the start
+ * address: a reload there shows the mail, as any move does.
+ */
+function SignedIn({
+  me,
+  firstRun,
+  setFirstRun,
+}: {
+  me: Me;
+  firstRun: boolean;
+  setFirstRun(first: boolean): void;
+}) {
   const [path, setPath] = useState(() => window.location.pathname);
   useEffect(() => {
-    const moved = () => setPath(window.location.pathname);
+    const moved = () => {
+      setFirstRun(false);
+      setPath(window.location.pathname);
+    };
     // A click on a notification opens its mail in the window already there.
     const clicked = (event: MessageEvent) => {
       if (typeof event.data?.open === 'string') navigate(event.data.open);
@@ -46,10 +61,10 @@ function SignedIn({ me }: { me: Me }) {
       window.removeEventListener('popstate', moved);
       navigator.serviceWorker?.removeEventListener('message', clicked);
     };
-  }, []);
+  }, [setFirstRun]);
   return (
     <LayoutProvider path={path}>
-      {path === '/setup' ? (
+      {path === '/setup' || firstRun ? (
         <MailSetup me={me} />
       ) : path.startsWith('/settings') ? (
         <Settings me={me} path={path} />
@@ -63,6 +78,7 @@ function SignedIn({ me }: { me: Me }) {
 
 export function App() {
   const [recovering, setRecovering] = useState(() => window.location.pathname === '/recover');
+  const [firstRun, setFirstRun] = useState(false);
   const setup = useQuery({ queryKey: ['setup'], queryFn: fetchSetupState });
   const me = useQuery({
     queryKey: ['me'],
@@ -70,10 +86,12 @@ export function App() {
     enabled: setup.data?.claimed === true,
   });
 
-  if (setup.data?.claimed === false) return <Setup guided={setup.data.guided} />;
+  if (setup.data?.claimed === false) {
+    return <Setup guided={setup.data.guided} onClaimed={() => setFirstRun(true)} />;
+  }
   if (recovering) return <Recover onDone={() => setRecovering(false)} />;
   if (me.error instanceof ApiError && me.error.status === 401) return <SignIn />;
-  if (me.data) return <SignedIn me={me.data} />;
+  if (me.data) return <SignedIn me={me.data} firstRun={firstRun} setFirstRun={setFirstRun} />;
   const failed = setup.error ?? me.error;
   return (
     <main className="flex min-h-full items-center justify-center p-4">

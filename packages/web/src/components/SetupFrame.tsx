@@ -19,14 +19,16 @@ export function SetupFrame({
   step,
   note,
   onLeave,
+  leave = 'Back to your mail',
   children,
 }: {
   steps?: string[];
   /** Counted from 0. */
   step: number;
   note: string;
-  /** Offered where mail is set up already, so that a look at it can be left again. */
+  /** The way out to the mail, once there is an account to have any. */
   onLeave?: () => void;
+  leave?: string;
   children: ReactNode;
 }) {
   return (
@@ -40,9 +42,9 @@ export function SetupFrame({
             <button
               type="button"
               onClick={onLeave}
-              className="mt-2 text-small font-semibold text-accent underline"
+              className="mt-2 text-small font-semibold text-accent underline pointer-coarse:min-h-11"
             >
-              Back to your mail
+              {leave}
             </button>
           )}
         </div>

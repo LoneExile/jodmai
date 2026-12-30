@@ -7,6 +7,7 @@ import { useOfflineSince } from '../../api/kept.ts';
 import { listThreads } from '../../api/mail.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
+import { SetupPending } from '../../components/SetupPending.tsx';
 import { Avatar } from './Avatar.tsx';
 import { clock, hasThai, shortTime } from './format.ts';
 import { NAMES } from './Rail.tsx';
@@ -158,7 +159,10 @@ export function ThreadList({
         {list.isError && <Alert>{explain(list.error)}</Alert>}
         {list.isPending && <p className="p-3 text-text-muted">Loading…</p>}
         {list.isSuccess && items.length === 0 && (
-          <p className="p-3 text-text-muted">{EMPTY[folder]}</p>
+          <>
+            <p className="p-3 text-text-muted">{EMPTY[folder]}</p>
+            {folder === 'inbox' && <SetupPending className="mx-1" />}
+          </>
         )}
         <ul aria-label="Conversations" className="flex flex-col gap-0.5">
           {items.map((item) => (

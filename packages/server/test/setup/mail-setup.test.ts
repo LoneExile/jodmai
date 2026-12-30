@@ -85,7 +85,10 @@ describe('guided setup over the API', () => {
     const addresses = await h.db.selectFrom('addresses').select('address').execute();
     expect(addresses.map((one) => one.address)).toEqual(['me@example.org']);
     const state = await jsonOf<object>(await browser.request('/api/mail-setup/state'));
-    expect(state).toMatchObject({ by: null, made: ['bucket', 'worker', 'route'] });
+    expect(state).toMatchObject({
+      by: null,
+      made: ['R2 bucket jodmai-mail', 'Worker jodmai-door', 'Routing rule on example.org'],
+    });
   });
 
   it('does one thing at a time: a second tab is told to wait', async () => {

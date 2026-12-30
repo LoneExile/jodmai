@@ -6,6 +6,7 @@ import { listChats } from '../../api/chats.ts';
 import { explain } from '../../api/errors.ts';
 import { Alert } from '../../components/Alert.tsx';
 import { Button } from '../../components/Button.tsx';
+import { SetupPending } from '../../components/SetupPending.tsx';
 import { hasThai, shortTime } from '../desk/format.ts';
 import { Address, besideName } from '../desk/Sender.tsx';
 import { ChatAvatar } from './ChatAvatar.tsx';
@@ -105,7 +106,12 @@ export function ChatList({
     <div className="min-h-0 flex-1 overflow-y-auto px-2">
       {list.isError && <Alert>{explain(list.error)}</Alert>}
       {list.isPending && <p className="p-3 text-text-muted">Loading…</p>}
-      {list.data && chats.length === 0 && <p className="p-3 text-text-muted">{EMPTY[lane]}</p>}
+      {list.data && chats.length === 0 && (
+        <>
+          <p className="p-3 text-text-muted">{EMPTY[lane]}</p>
+          {lane === 'people' && <SetupPending className="mx-1" />}
+        </>
+      )}
       <ul aria-label="Conversations" className="flex flex-col gap-0.5">
         {chats.map((chat) => (
           <li key={chat.id}>

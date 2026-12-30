@@ -9,6 +9,7 @@ import { Alert } from '../components/Alert.tsx';
 import { Button } from '../components/Button.tsx';
 import { Licences } from '../components/Licences.tsx';
 import { Wordmark } from '../components/Logo.tsx';
+import { forgetSecrets } from './setup/progress.ts';
 
 /** Why single sign-on sent the browser back here without letting it in. */
 const SENT_BACK: Record<string, [title: string, says: string]> = {
@@ -30,7 +31,10 @@ const SENT_BACK: Record<string, [title: string, says: string]> = {
 export function SignIn() {
   const queryClient = useQueryClient();
   // Once more, after the views that were open have gone: one of them keeps words as it goes.
-  useEffect(() => void wipe(), []);
+  useEffect(() => {
+    forgetSecrets();
+    void wipe();
+  }, []);
   const setup = useQuery({ queryKey: ['setup'], queryFn: fetchSetupState });
   const [back, setBack] = useState(
     () => SENT_BACK[new URLSearchParams(window.location.search).get('sso') ?? ''],

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { fetchSetupState, type Me } from '../../api/auth.ts';
 import { NeedsServer } from '../../components/NeedsServer.tsx';
+import { SetupPending } from '../../components/SetupPending.tsx';
 import { useLayout } from '../../layout.tsx';
 import { navigate } from '../../navigate.ts';
 import { Account } from '../desk/Rail.tsx';
@@ -91,6 +92,7 @@ export function Settings({ me, path }: { me: Me; path: string }) {
         </div>
       </nav>
       <main className="min-h-0 flex-1 overflow-y-auto">
+        <SetupPending className="mx-4 mt-4 md:mx-10" />
         {'alone' in shown ? (
           // The page itself says what of it needs the server.
           <shown.Page />

@@ -1,6 +1,7 @@
 /** What this device has kept of the server's answers, and whether the server answers now. */
 import { useSyncExternalStore } from 'react';
 import { localDrafts } from '../drafts/store.ts';
+import { forgetSetup } from '../views/setup/progress.ts';
 import { noteRemoval } from './removed.ts';
 
 const STORE = 'jodmai-mail';
@@ -60,6 +61,7 @@ export async function leaveBehind(ended: boolean): Promise<void> {
   const failed = done.find((one) => one.status === 'rejected');
   if (failed) throw failed.reason;
   if (!ended) return;
+  forgetSetup();
   // Signing in on it again, it asks again.
   localStorage.removeItem(KEEP);
   globalThis.sessionStorage?.clear();

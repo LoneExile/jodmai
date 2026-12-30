@@ -11,6 +11,7 @@ import {
   applySetup,
   beyondSending,
   knownToken,
+  madeName,
   NAMES,
   type Part,
   planSetup,
@@ -162,7 +163,7 @@ export function mailSetupRoutes(deps: Deps): Hono<Env> {
       bucket: NAMES.bucket,
       sending: !!mail?.send,
       /** What setup has made so far, so that a setup left in the middle is said to be. */
-      made: [...new Set(setup?.made.map((one) => one.step) ?? [])],
+      made: [...new Set(setup?.made.map(madeName) ?? [])],
     });
   });
 

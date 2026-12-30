@@ -19,6 +19,7 @@ import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { asksSignIn, SignInAgain } from '../../components/SignInAgain.tsx';
 import { Actions, Head, Outside, said } from './Parts.tsx';
+import { useTold } from './progress.ts';
 import { NewSignIn, WHY } from './SignIn.tsx';
 
 function Rights({ domain }: { domain: string }) {
@@ -333,7 +334,7 @@ export function CloudflareStep({
   place,
   token,
   onToken,
-  unfinished,
+  made,
   onDone,
   onHand,
   onBack,
@@ -342,13 +343,13 @@ export function CloudflareStep({
   /** Kept here and in this page's memory only. */
   token: string;
   onToken(token: string): void;
-  /** Whether setup has made something already. */
-  unfinished: boolean;
+  /** What setup has made already, by name. */
+  made: string[];
   onDone(accountId: string, sending: boolean): void;
   onHand(): void;
   onBack(): void;
 }) {
-  const [receiving, setReceiving] = useState<string | null>(null);
+  const [receiving, setReceiving] = useTold('receiving', null);
   const [undo, setUndo] = useState(false);
   const submit = (event: FormEvent) => event.preventDefault();
   return (
@@ -357,9 +358,10 @@ export function CloudflareStep({
         Paste a one-time token. It is used for this and not kept. Nothing is made until you have
         seen the list.
       </Head>
-      {unfinished && receiving === null && (
+      {made.length > 0 && receiving === null && (
         <p className="rounded-lg bg-warn-soft p-3 text-small">
-          Setup has made part of this already. Paste the token to see what and go on, or undo it.
+          Setup has made part of this already: {made.join(', ')}. Paste the token to go on, or undo
+          it.
         </p>
       )}
       <Rights domain={place.domain} />

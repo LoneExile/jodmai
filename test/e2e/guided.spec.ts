@@ -9,6 +9,7 @@ import { virtualAuthenticator } from './passkey.ts';
 import { GUIDED_ENV_FILE, GUIDED_STAND_IN, SETUP_CODE } from './settings.ts';
 
 const TOKEN = 'one-time-token';
+const NOT_NOW = 'Not now, go to my mail';
 
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
 
@@ -24,6 +25,9 @@ async function recover(page: Page) {
   await press(page, 'Sign in with this link');
   await press(page, 'Create passkey');
 }
+
+const stored = (page: Page) =>
+  page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
 
 /** Time passes: the sign-in is now older than a change of where mail goes allows. */
 async function ageSignIn() {
@@ -67,6 +71,29 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   await expect(page.getByRole('heading', { name: 'Which domain is your mail on?' })).toBeVisible();
   // The question about keeping mail on this device comes first on a new one.
   await press(page, 'Do not keep it');
+
+  // Somebody who tries the app first is not held: the first run stays on the start address, so a
+  // reload there shows the mail, which says where setup goes on.
+  const inbox = page.getByRole('heading', { level: 1, name: 'Inbox' });
+  const pending = page.getByRole('region', { name: 'Mail setup' });
+  const goOn = () => press(page, 'Continue setup');
+  await page.reload();
+  await expect(inbox).toBeVisible();
+  await expect(pending).toContainText('Mail setup is not finished.');
+  await goOn();
+  // Every step can be left, on a phone and by keyboard too, and what was typed stays.
+  const wide = page.viewportSize() as { width: number; height: number };
+  await page.setViewportSize({ width: 390, height: 844 });
+  const domain = page.getByLabel('Domain', { exact: true });
+  await domain.fill('post.example');
+  await domain.press('Shift+Tab');
+  await expect(page.getByRole('button', { name: NOT_NOW })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(pending).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  await pending.getByRole('button', { name: 'Continue setup' }).press('Enter');
+  await expect(domain).toHaveValue('post.example');
+  await page.setViewportSize(wide);
   await ageSignIn();
   await page.getByLabel('Domain', { exact: true }).fill('post.example');
   await press(page, 'Continue');
@@ -83,6 +110,10 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   await press(page, 'Show what it will do');
   await press(page, 'Use your passkey');
   await expect(page.getByLabel('API token')).toHaveValue(TOKEN);
+  await press(page, NOT_NOW);
+  await goOn();
+  await expect(page.getByLabel('API token')).toHaveValue(TOKEN);
+  await press(page, 'Show what it will do');
   // Routing is the owner's to switch on; until then nothing can be made.
   const byHand = page.getByRole('region', { name: 'To do by hand' });
   await expect(byHand).toContainText('Switch Email Routing on for post.example');
@@ -96,10 +127,7 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   await press(page, 'Make these');
   await expect(page.getByRole('region', { name: 'Made already' })).toContainText('Routing rule');
 
-  const held = await page.evaluate(() =>
-    JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
-  );
-  expect(held).not.toContain(TOKEN);
+  expect(await stored(page)).not.toContain(TOKEN);
 
   await press(page, 'Undo setup');
   await press(page, 'Show what undo removes');
@@ -107,6 +135,14 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   await expect(undo.getByRole('region', { name: 'Stays' })).toContainText('Email Routing');
   await undo.getByRole('button', { name: 'Close' }).click();
 
+  // What is made at Cloudflare already is listed wherever setup is said to be unfinished.
+  await press(page, NOT_NOW);
+  await press(page, 'Settings');
+  await expect(pending).toContainText('R2 bucket jodmai-mail');
+  await expect(pending).toContainText('Routing rule on post.example');
+  await goOn();
+  await expect(page.getByText('made part of this already: R2 bucket')).toBeVisible();
+  await press(page, 'Show what it will do');
   await press(page, 'Continue');
   await expect(page.getByRole('heading', { name: 'Sending' })).toBeVisible();
   await press(page, 'Show what it will do');
@@ -127,9 +163,29 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
 
   await expect(page.getByRole('heading', { name: 'Checking your domain' })).toBeVisible();
   await expect(page.getByText('Can read and write')).toBeVisible();
-  // Left and come back to: it goes on from here.
+  for (const secret of ['send-only-token', 'access-key', 'secret-key']) {
+    expect(await stored(page)).not.toContain(secret);
+  }
+  // A reload of setup goes on from here; the start address shows the mail even so.
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Checking your domain' })).toBeVisible();
+  await page.goto('/');
+  await expect(inbox).toBeVisible();
+  await goOn();
+  await expect(page.getByRole('heading', { name: 'Checking your domain' })).toBeVisible();
+  await press(page, 'Continue');
+  await press(page, 'Back to your mail');
+  await goOn();
+  await expect(page.getByRole('heading', { name: 'Test it both ways' })).toBeVisible();
+  // Finished on another device, this one cannot tell: once mail arrives the note can be put away.
+  await press(page, 'Back to your mail');
+  await pending.getByRole('button', { name: 'Hide' }).click();
+  await expect(pending).toHaveCount(0);
+  await page.reload();
+  await page.waitForLoadState('networkidle');
+  await expect(pending).toHaveCount(0);
+  await press(page, 'Settings');
+  await press(page, 'Mail setup');
   await press(page, 'Continue');
 
   // On the free plan Cloudflare refuses an address nobody has verified: the step says what to do.
@@ -163,8 +219,10 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   await press(page, 'Open your mail');
   await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
 
-  // Setup can be found again, to look at it or undo it, and left again.
+  // Setup can be found again, to look at it or undo it, and left again; nothing is left to say.
   await page.goto('/settings');
+  await page.waitForLoadState('networkidle');
+  await expect(pending).toHaveCount(0);
   await press(page, 'Mail setup');
   await expect(page.getByRole('heading', { name: 'Checking your domain' })).toBeVisible();
   await press(page, 'Back');

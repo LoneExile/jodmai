@@ -90,6 +90,8 @@ test.use({ colorScheme: 'dark' });
 test('a mail with no colour of its own follows a dark screen, one with any stays on white', async ({
   page,
 }) => {
+  // Every test mail is opened in both themes: twenty seconds alone, more on a loaded machine.
+  test.setTimeout(60_000);
   await signIn(page);
   jodmai(
     'import',
