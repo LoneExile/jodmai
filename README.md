@@ -85,9 +85,9 @@ Try it on your own computer first, with made-up mail. You need no domain for thi
    code for the next step. The second builds Jodmai and starts it. The first time it downloads a few
    hundred megabytes, so give it a few minutes.
 
-3. Open <http://localhost:3000>, enter the setup code, give your name and make a passkey. Jodmai
-   then asks about your mail domain: leave that for now.
-4. Add the made-up mail, then open <http://localhost:3000> again:
+3. Open <http://localhost:3000>, enter the setup code, give your name and make a passkey. When
+   Jodmai asks about your mail domain, choose **Not now, go to my mail**.
+4. Add the made-up mail, then reload the page:
 
    ```sh
    docker compose run --rm -v "$PWD/test/corpus/demo:/demo:ro" app sh -c 'jodmai address add arin@arin.example && jodmai import /demo'

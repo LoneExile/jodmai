@@ -24,13 +24,13 @@ bytes), `POSTGRES_PASSWORD` and `SETUP_CODE`. Only you can read the file. It nee
 leaves an `.env` that is already there as it is.
 
 Open <http://localhost:3000>, enter the setup code, give your name and make a passkey. The app goes
-on to mail setup; leave that. Then:
+on to mail setup; choose **Not now, go to my mail**. Then:
 
 ```sh
 docker compose run --rm -v "$PWD/test/corpus/demo:/demo:ro" app sh -c 'jodmai address add arin@arin.example && jodmai import /demo'
 ```
 
-Open <http://localhost:3000> again to see the mail. To throw it all away:
+Reload the page to see the mail. To throw it all away:
 `docker compose down --volumes && rm .env`. The image stays until you remove it with
 `docker image rm ghcr.io/loneexile/jodmai`.
 
@@ -51,8 +51,8 @@ to `.env` before `docker compose up`, and open that address.
 4. `docker compose up -d --build --wait`
 5. Open your address (<http://localhost:3000> if you left `APP_URL` as it was). The setup code is in
    `docker compose logs app`, unless you set `SETUP_CODE`. Enter it, give your name and make a
-   passkey. Then the app goes on to [set mail up](#set-mail-up-from-the-app); leave it at any step
-   and come back to `/setup`.
+   passkey. Then the app goes on to [set mail up](#set-mail-up-from-the-app). You can leave it at any
+   step: Settings and the empty inbox say where to go on.
 
 ### Behind a proxy or tunnel
 
