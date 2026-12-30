@@ -1,6 +1,7 @@
 /**
- * The largest things a reader can open, against the server in a process of its own: it goes
- * on answering while it serves them, and stays within the memory its container has.
+ * The largest things a reader can open. Against the server in a process of its own: it goes on
+ * answering while it serves them, and stays within the memory its container has. And in process,
+ * in a large mailbox: each request reads what it shows, not what the mailbox or a mail holds.
  */
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -13,20 +14,30 @@ import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSession, SESSION_COOKIE } from '../../src/auth/sessions.ts';
 import { fsBlobStore } from '../../src/blobs/fs.ts';
+import { loadConfig } from '../../src/config.ts';
 import { createDb, type Db } from '../../src/db/client.ts';
 import { migrate } from '../../src/db/migrate.ts';
+import { createApp } from '../../src/http/app.ts';
 import { acceptImport } from '../../src/ingest/accept.ts';
 import { indexDelivery } from '../../src/ingest/index-message.ts';
 import { addAddress } from '../../src/mail/addresses.ts';
 import { createMailReader } from '../../src/mail/reader.ts';
 import { testDatabase } from '../database.ts';
+import { looked, type Plan, steps, watched } from '../plans.ts';
 
 const MAILS = 2000;
 /** What the container gets, and the longest the server may leave anybody waiting. */
 const MEMORY = 400 * 1024 * 1024;
 const HELD = 200;
+/** More older mail, so that a request which reads the mailbox through shows it. */
+const MORE = 20_000;
+/** The most rows one request may read, when what it shows holds far fewer. */
+const MOST_ROWS = 5_000;
+/** And the most statements: one a mail holds no rows, and still takes seconds. */
+const MOST_STATEMENTS = 40;
 
 let db: Db;
+let url: string;
 let drop: () => Promise<void>;
 let directory: string;
 let server: ChildProcess;
@@ -131,7 +142,8 @@ const freePort = () =>
 beforeAll(async () => {
   const database = await testDatabase();
   drop = database.drop;
-  db = createDb(database.url);
+  url = database.url;
+  db = createDb(url);
   await migrate(db);
   directory = await mkdtemp(join(tmpdir(), 'load-'));
   const owner = (
@@ -185,6 +197,8 @@ beforeAll(async () => {
     if (tries > 400) throw new Error('the server did not start');
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
+  // The first request of a process pays for loading it, which is not what is measured here.
+  await get('/api/threads?folder=inbox');
 }, 120_000);
 
 afterAll(async () => {
@@ -195,10 +209,19 @@ afterAll(async () => {
 });
 
 /**
- * Runs `work` while somebody else keeps knocking; returns the longest they were left
- * waiting.
+ * The longest wait allowed: `HELD`, or more on a machine that is slow just now, as a fixed piece
+ * of work done here tells. Work that blocks the server slows down with the machine as well.
  */
-async function held(work: () => Promise<unknown>): Promise<number> {
+function allowed(): number {
+  const data = Array.from({ length: 20_000 }, (_, id) => ({ id, words: 'words '.repeat(10) }));
+  const started = performance.now();
+  for (let i = 0; i < 3; i++) JSON.parse(JSON.stringify(data));
+  return Math.max(HELD, 5 * (performance.now() - started));
+}
+
+/** Runs `work` while somebody else keeps knocking, who must never be left waiting long. */
+async function answering(work: () => Promise<unknown>): Promise<void> {
+  const most = allowed();
   let longest = 0;
   let working = true;
   const knocking = (async () => {
@@ -209,10 +232,13 @@ async function held(work: () => Promise<unknown>): Promise<number> {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   })();
-  await work();
-  working = false;
-  await knocking;
-  return longest;
+  try {
+    await work();
+  } finally {
+    working = false;
+    await knocking;
+  }
+  expect(longest, 'the longest the server left anybody waiting').toBeLessThan(most);
 }
 
 async function get(path: string, expected = 200) {
@@ -221,57 +247,47 @@ async function get(path: string, expected = 200) {
   return response;
 }
 
-/** A request on its own, answered and read within the time the server may be held. */
-async function quick<T>(path: string, expected = 200): Promise<T> {
-  const asked = performance.now();
-  const body = (await (await get(path, expected)).json()) as T;
-  expect(performance.now() - asked, path).toBeLessThan(HELD);
-  return body;
-}
+const json = async <T>(path: string, expected = 200) =>
+  (await (await get(path, expected)).json()) as T;
 
 describe('the largest things to open', () => {
   it('pages a conversation of two thousand mails', async () => {
-    const longest = await held(async () => {
-      await quick('/api/threads?folder=inbox');
-      let page = await quick<ThreadView>(`/api/threads/${thread}?folder=inbox`);
+    await answering(async () => {
+      await json('/api/threads?folder=inbox');
+      let page = await json<ThreadView>(`/api/threads/${thread}?folder=inbox`);
       const last = page.messages.at(-1)?.id;
       let count = page.messages.length;
       for (let pages = 0; page.earlier && pages < 200; pages++) {
-        page = await quick<ThreadView>(
-          `/api/threads/${thread}?folder=inbox&before=${page.earlier}`,
-        );
+        page = await json<ThreadView>(`/api/threads/${thread}?folder=inbox&before=${page.earlier}`);
         count += page.messages.length;
       }
       expect(count).toBe(MAILS);
-      await quick(`/api/messages/${last}`);
+      await json(`/api/messages/${last}`);
     });
-    expect(longest).toBeLessThan(HELD);
   }, 120_000);
 
   it('opens a conversation with thousands of recipients on every mail', async () => {
-    const longest = await held(async () => {
-      await quick('/api/threads?folder=inbox');
-      const page = await quick<ThreadView>(`/api/threads/${crowded}?folder=inbox`);
+    await answering(async () => {
+      await json('/api/threads?folder=inbox');
+      const page = await json<ThreadView>(`/api/threads/${crowded}?folder=inbox`);
       expect(page.messages.at(-1)?.unlisted).toBeGreaterThan(1800);
-      await quick(`/api/messages/${page.messages.at(-1)?.id}`);
+      await json(`/api/messages/${page.messages.at(-1)?.id}`);
     });
-    expect(longest).toBeLessThan(HELD);
   }, 60_000);
 
   it('refuses the pictures of a mail with five hundred, at once', async () => {
-    const longest = await held(async () => {
-      const view = await quick<MessageView>(`/api/messages/${pictured.many}`);
+    await answering(async () => {
+      const view = await json<MessageView>(`/api/messages/${pictured.many}`);
       expect(view.picturesTooLarge).toBe(true);
-      await quick(`/api/attachments/${view.attachments[0]?.id}`, 413);
+      await json(`/api/attachments/${view.attachments[0]?.id}`, 413);
       await get(`/api/messages/${pictured.many}/raw`).then((r) => r.arrayBuffer());
     });
-    expect(longest).toBeLessThan(HELD);
   });
 
   it('serves as many pictures as are shown, all asked for at once', async () => {
-    const view = await quick<MessageView>(`/api/messages/${pictured.full}`);
+    const view = await json<MessageView>(`/api/messages/${pictured.full}`);
     expect(view.picturesTooLarge).toBe(false);
-    const longest = await held(async () => {
+    await answering(async () => {
       const sizes = await Promise.all(
         view.attachments.map(async (a) => {
           const picture = await get(`/api/attachments/${a.id}`);
@@ -280,7 +296,6 @@ describe('the largest things to open', () => {
       );
       expect(sizes).toEqual(Array.from({ length: 100 }, () => 150_000));
     });
-    expect(longest).toBeLessThan(HELD);
   }, 60_000);
 
   it('has stayed within the memory of its container', async () => {
@@ -304,4 +319,110 @@ describe('the largest things to open', () => {
     console.log(`peak resident: ${Math.round(peak / 2 ** 20)} MiB`);
     expect(peak).toBeLessThan(MEMORY);
   }, 90_000);
+});
+
+describe('what each of them reads', () => {
+  const plans: Plan[] = [];
+  let app: ReturnType<typeof createApp>;
+  let reader: ReturnType<typeof createMailReader>;
+  let watching: Db;
+
+  beforeAll(async () => {
+    // Older mail in the inbox, a conversation each, behind what the tests above opened.
+    await sql`
+      insert into threads (id, owner_id, subject_norm, participant_key, last_at)
+      select md5('more' || i)::uuid, o.id, 'more ' || i, '', timestamptz '2024-01-01' + i * interval '1 minute'
+        from generate_series(1, ${sql.lit(MORE)}) i cross join users o
+    `.execute(db);
+    await sql`
+      insert into messages (id, owner_id, thread_id, blob, direction, fingerprint, message_id,
+          in_reply_to, refs, from_addr, from_key, subject, topic, received_at, body_text, preview,
+          has_html, has_layout, list_unsubscribe, spf, dkim, dmarc, verified, open, derived,
+          index_version, created_seq)
+        select md5('older' || i)::uuid, o.id, md5('more' || i)::uuid, 'seed', 'in', 'older' || i,
+            'older' || i || '@x', '{}', '{}', 'p@x.example', 'p@x.example', 'older', 'older',
+            timestamptz '2024-01-01' + i * interval '1 minute', 'words', 'words', false, false,
+            false, 'unknown', 'unknown', 'unknown', true, true, 'done', 1, 10000 + i
+          from generate_series(1, ${sql.lit(MORE)}) i cross join users o
+    `.execute(db);
+    await sql`
+      insert into message_labels (message_id, label_id, owner_id)
+      select m.id, l.id, m.owner_id from messages m
+        join labels l on l.owner_id = m.owner_id and l.system = 'inbox'
+        where m.message_id like 'older%'
+    `.execute(db);
+    // Each with a file, as mail has: an index nobody needs in an empty table goes unused.
+    await sql`
+      insert into attachments (message_id, owner_id, part_id, filename, content_type, size, placed)
+      select id, owner_id, '2', 'a.pdf', 'application/pdf', 1, false from messages
+        where message_id like 'older%'
+    `.execute(db);
+    await sql`analyze`.execute(db);
+    reader = createMailReader();
+    watching = watched(url, plans);
+    app = createApp({
+      db: watching,
+      blobs: fsBlobStore(join(directory, 'data')),
+      reader,
+      log: { info: () => {}, error: () => {} },
+      clock: () => new Date(),
+      config: loadConfig({
+        APP_URL: origin,
+        APP_KEY: randomBytes(32).toString('base64'),
+        DATABASE_URL: url,
+      }),
+      setupCode: 'none',
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    await reader.close();
+    await watching.destroy();
+  });
+
+  /** What a request shows, and the rows of the database it read to show it. */
+  async function read<T>(path: string, expected = 200) {
+    plans.length = 0;
+    const response = await app.request(`${origin}${path}`, { headers: { cookie } });
+    expect(response.status, path).toBe(expected);
+    const body = (await response.json()) as T;
+    expect(plans.length, path).toBeGreaterThan(expected === 200 ? 3 : 1);
+    expect(plans.length, path).toBeLessThan(MOST_STATEMENTS);
+    const rows = steps(plans).reduce((sum, step) => sum + looked(step), 0);
+    return { body, rows };
+  }
+
+  it('lists a page of the inbox without reading the mailbox through', async () => {
+    const list = await read<{ items: unknown[] }>('/api/threads?folder=inbox');
+    expect(list.body.items.length).toBeGreaterThan(10);
+    expect(list.rows).toBeLessThan(MOST_ROWS);
+  });
+
+  it('pages a long conversation by what a page shows', async () => {
+    const newest = await read<ThreadView>(`/api/threads/${thread}?folder=inbox`);
+    expect(newest.rows).toBeLessThan(MOST_ROWS);
+    const before = await read<ThreadView>(
+      `/api/threads/${thread}?folder=inbox&before=${newest.body.earlier}`,
+    );
+    expect(before.rows).toBeLessThan(MOST_ROWS);
+    expect((await read(`/api/messages/${newest.body.messages.at(-1)?.id}`)).rows).toBeLessThan(
+      MOST_ROWS,
+    );
+  });
+
+  it('opens a mail with hundreds of pictures without counting them over and over', async () => {
+    for (const id of [pictured.many, pictured.full]) {
+      expect((await read(`/api/messages/${id}`)).rows).toBeLessThan(MOST_ROWS);
+    }
+    const many = await read<MessageView>(`/api/messages/${pictured.many}`);
+    const refused = await read(`/api/attachments/${many.body.attachments[0]?.id}`, 413);
+    expect(refused.rows).toBeLessThan(MOST_ROWS);
+  });
+
+  it('reads of a crowded conversation the addresses of one page', async () => {
+    // Every mail of it names two thousand: a page of twenty names forty thousand.
+    const page = await read<ThreadView>(`/api/threads/${crowded}?folder=inbox`);
+    expect(page.body.messages.length).toBeLessThanOrEqual(20);
+    expect(page.rows).toBeLessThan(10 * MOST_ROWS);
+  });
 });

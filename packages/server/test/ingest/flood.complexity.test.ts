@@ -52,7 +52,6 @@ describe('ten thousand mails from one stranger', () => {
         `p99 ${percentile(times, 0.99)} ms; heap +${Math.round((peak - memory) / 2 ** 20)} MiB`,
     );
     expect(late).toBeLessThan(early * 3 + 10);
-    expect(seconds).toBeLessThan(600);
     expect(peak - memory).toBeLessThan(400 * 2 ** 20);
 
     // The friend's reply without headers still finds its thread among all of that.

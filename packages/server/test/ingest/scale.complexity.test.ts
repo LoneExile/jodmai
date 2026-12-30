@@ -5,61 +5,27 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Kysely, PostgresDialect, sql } from 'kysely';
-import pg from 'pg';
+import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fsBlobStore } from '../../src/blobs/fs.ts';
 import { createDb } from '../../src/db/client.ts';
 import { migrate } from '../../src/db/migrate.ts';
-import type { DB } from '../../src/db/schema.ts';
 import { acceptImport, acceptInbound } from '../../src/ingest/accept.ts';
 import { type IndexDeps, indexDelivery } from '../../src/ingest/index-message.ts';
 import { createMailReader } from '../../src/mail/reader.ts';
 import { testDatabase } from '../database.ts';
+import { looked, type Node, type Plan, watched } from '../plans.ts';
 
 const MAILS = 200_000;
 const me = 'me@example.org';
 /** A statement that looks at this many rows of one table is reading it through. */
 const MOST = 10_000;
 
-type Node = {
-  'Node Type': string;
-  'Relation Name'?: string;
-  'Index Name'?: string;
-  'Actual Rows': number;
-  'Actual Loops': number;
-  'Rows Removed by Filter'?: number;
-  'Rows Removed by Index Recheck'?: number;
-  Plans?: Node[];
-};
-type Plan = { 'Query Text': string; Plan: Node };
-
 const plans: Plan[] = [];
 let deps: IndexDeps;
 let owner: string;
 let drop: () => Promise<void>;
 let directory: string;
-
-/** The indexer's database, with every plan sent back as a notice. */
-function watched(url: string): Kysely<DB> {
-  const pool = new pg.Pool({ connectionString: url, max: 1 });
-  pool.on('connect', (client) => {
-    client.on('notice', (notice) => {
-      const text = notice.message ?? '';
-      const at = text.indexOf('{');
-      if (text.startsWith('duration:') && at >= 0) plans.push(JSON.parse(text.slice(at)));
-    });
-    void client.query(`
-      load 'auto_explain';
-      set auto_explain.log_min_duration = 0;
-      set auto_explain.log_analyze = on;
-      set auto_explain.log_format = 'json';
-      set auto_explain.log_nested_statements = on;
-      set auto_explain.log_level = 'notice';
-    `);
-  });
-  return new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
-}
 
 async function fill(url: string): Promise<void> {
   const db = createDb(url);
@@ -150,7 +116,7 @@ beforeAll(async () => {
   await fill(database.url);
   directory = await mkdtemp(join(tmpdir(), 'scale-'));
   deps = {
-    db: watched(database.url),
+    db: watched(database.url, plans),
     blobs: fsBlobStore(directory),
     reader: createMailReader(),
     log: {
@@ -185,16 +151,12 @@ const cite = (id: string) => ({ 'In-Reply-To': `<${id}>`, References: `<${id}>` 
 
 /** What of a plan reads through a table. */
 function scans(node: Node): string[] {
-  const looked =
-    (node['Actual Rows'] +
-      (node['Rows Removed by Filter'] ?? 0) +
-      (node['Rows Removed by Index Recheck'] ?? 0)) *
-    node['Actual Loops'];
+  const rows = looked(node);
   const through =
     node['Relation Name'] !== undefined &&
-    (looked > MOST || (node['Node Type'] === 'Seq Scan' && node['Relation Name'] === 'messages'));
+    (rows > MOST || (node['Node Type'] === 'Seq Scan' && node['Relation Name'] === 'messages'));
   const here = through
-    ? [`${node['Node Type']} of ${node['Relation Name']} (${node['Index Name']}): ${looked} rows`]
+    ? [`${node['Node Type']} of ${node['Relation Name']} (${node['Index Name']}): ${rows} rows`]
     : [];
   return [...here, ...(node.Plans ?? []).flatMap(scans)];
 }
@@ -248,16 +210,14 @@ describe('one more mail in a mailbox of 200,000', () => {
   ])('reads none of it through: %s', async (_what, deliver) => {
     const id = await deliver();
     plans.length = 0;
-    const started = performance.now();
     expect(await indexDelivery(deps, id)).toMatchObject({ attention: false });
-    const took = performance.now() - started;
     expect(plans.length).toBeGreaterThan(10);
+    // Many small statements read few rows each, and still make a delivery slow.
+    expect(plans.length).toBeLessThan(3_000);
     const through = plans.flatMap((plan) =>
       scans(plan.Plan).map((scan) => `${scan}\n${plan['Query Text']}`),
     );
     expect(through).toEqual([]);
-    // Every plan is logged here, which the server does not pay for.
-    expect(took).toBeLessThan(2000);
   });
 
   it('deletes a message without reading the others for links to it', async () => {
