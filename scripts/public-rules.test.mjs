@@ -53,6 +53,10 @@ describe('checkTree', () => {
       'extra.yml',
       '.github/notes.yml',
       'docs/a.ts',
+      'CHANGELOG.md',
+      '.github/images/notes.md',
+      '.github/images/screen.png',
+      '.github/images/old/screen.webp',
     ];
     assert.deepEqual(
       checkTree(paths).map((f) => [f.path, f.rule]),
@@ -75,11 +79,15 @@ describe('checkTree', () => {
       '.github/workflows/ci.yml',
       'scripts/public-rules.mjs',
       'scripts/allowed-hosts.txt',
+      'scripts/new-env.sh',
       'packages/core/src/mime.ts',
       'packages/server/package.json',
       'packages/web/index.html',
       'packages/web/src/views/SignIn.tsx',
       'packages/web/public/icons/app.png',
+      'CONTRIBUTING.md',
+      '.github/images/logo.svg',
+      '.github/images/screen.webp',
       'test/corpus/a.eml',
       'test/corpus/expected.json',
       'test/corpus/large.ts',
@@ -464,6 +472,19 @@ describe('the hooks refuse a commit that breaks a rule', () => {
       Buffer.concat([noise, Buffer.from(`\0tEXt ${privateWord}\0`)]),
     );
     refused(commit(), /app\.png:\d+ private/);
+  });
+
+  it('a private string inside a picture of the README', () => {
+    const picture = Buffer.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0]);
+    r.stage('.github/images/screen.webp', picture);
+    const clean = commit();
+    assert.equal(clean.status, 0, clean.out);
+    r.reset();
+    r.stage(
+      '.github/images/screen.webp',
+      Buffer.concat([picture, Buffer.from(`\0XMP  ${privateWord}\0`)]),
+    );
+    refused(commit(), /screen\.webp:\d+ private/);
   });
 
   it('any commit while the private list holds no pattern', () => {
