@@ -19,6 +19,10 @@ describe('words', () => {
     expect(words).toEqual(expect.arrayContaining(['รางวัล', 'เงิน', 'ยินดี']));
   });
 
+  it('keeps whole the Thai words that are written with sara am', () => {
+    expect(spamWords(mail('สำหรับสมาชิกจำนวนจำกัด'))).toEqual(['สำหรับ', 'สมาชิก', 'จำนวน', 'จำกัด']);
+  });
+
   it('takes each once, leaves numbers out, and adds where it is from', () => {
     const words = spamWords({
       subject: 'Win WIN',
