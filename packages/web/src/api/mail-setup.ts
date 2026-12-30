@@ -7,7 +7,7 @@ export type MailState = {
   address: string | null;
   bucket: string;
   sending: boolean;
-  /** The steps setup has made so far. */
+  /** What setup has made at Cloudflare so far, by name. */
   made: string[];
 };
 export type Domain = { mx: string[]; elsewhere: boolean };

@@ -1,6 +1,6 @@
 /**
  * The steps of setup after the passkey: the domain, what is made at Cloudflare, the keys the app
- * keeps, checks, test mail and the layout. It can be left and come back to.
+ * keeps, checks, test mail and the layout. It can be left at any step and gone on with.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Globe } from 'lucide-react';
@@ -27,9 +27,12 @@ import { navigate } from '../navigate.ts';
 import { clock } from './desk/format.ts';
 import { CloudflareStep } from './setup/Cloudflare.tsx';
 import { Actions, DeleteToken, Head, Lines, Outside, ROUTING_PAGE, said } from './setup/Parts.tsx';
+import { fit, forgetSetup, useTold } from './setup/progress.ts';
 import { NewSignIn, WHY } from './setup/SignIn.tsx';
 
 const NOTE = 'About ten minutes. You can stop and come back.';
+const NOT_NOW = 'Not now, go to my mail';
+const toMail = () => navigate('/');
 
 function DomainStep({
   place,
@@ -40,8 +43,11 @@ function DomainStep({
   local: string;
   onDone(place: Place): void;
 }) {
-  const [domain, setDomain] = useState(place.domain);
-  const [name, setName] = useState(place.address.split('@')[0] || local);
+  const [typed, setTyped] = useTold('typed', {
+    domain: place.domain,
+    name: place.address.split('@')[0] || local,
+  });
+  const { domain, name } = typed;
   const lookup = useMutation({ mutationFn: fetchDomain });
   const elsewhere = lookup.data?.elsewhere;
   const next = () => {
@@ -67,7 +73,7 @@ function DomainStep({
         hint="Such as example.com, or a subdomain of yours."
         value={domain}
         onChange={(event) => {
-          setDomain(event.target.value);
+          setTyped({ ...typed, domain: event.target.value });
           lookup.reset();
         }}
         autoCapitalize="none"
@@ -78,7 +84,7 @@ function DomainStep({
         label="Name before the @"
         hint={`Your address: ${name || 'name'}@${domain || 'your domain'}`}
         value={name}
-        onChange={(event) => setName(event.target.value)}
+        onChange={(event) => setTyped({ ...typed, name: event.target.value })}
         autoCapitalize="none"
         spellCheck={false}
         required
@@ -127,26 +133,33 @@ function KeysStep({
   onDone(sends: boolean): void;
   onBack(): void;
 }) {
-  const [keys, setKeys] = useState({
-    accountId,
-    bucket,
+  const [keys, setKeys] = useTold('keys', {
     sendToken: '',
     accessKeyId: '',
     secretAccessKey: '',
   });
+  // By hand, the account and the bucket are his to say.
+  const [own, setOwn] = useTold('own', { accountId: '', bucket });
   const save = useMutation({
     mutationFn: saveKeys,
-    onSuccess: () => onDone(keys.sendToken !== ''),
+    onSuccess: () => {
+      // The server has them now, sealed.
+      setKeys({ sendToken: '', accessKeyId: '', secretAccessKey: '' });
+      onDone(keys.sendToken !== '');
+    },
     gcTime: 0,
   });
   const set = (name: keyof typeof keys) => (event: { target: { value: string } }) =>
     setKeys({ ...keys, [name]: event.target.value.trim() });
+  const say = (name: keyof typeof own) => (event: { target: { value: string } }) =>
+    setOwn({ ...own, [name]: event.target.value.trim() });
+  const where = accountId ? { accountId, bucket } : own;
   const secret = { type: 'password', autoComplete: 'off', spellCheck: false, required: true };
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        save.mutate({ ...place, ...keys });
+        save.mutate({ ...place, ...keys, ...where });
       }}
       className="flex flex-col gap-4"
     >
@@ -176,16 +189,16 @@ function KeysStep({
           <Field
             label="Account ID"
             hint="Shown on the overview page of your Cloudflare account."
-            value={keys.accountId}
-            onChange={set('accountId')}
+            value={own.accountId}
+            onChange={say('accountId')}
             spellCheck={false}
             required
           />
           <Field
             label="Bucket"
             hint="Where the Worker keeps arriving mail."
-            value={keys.bucket}
-            onChange={set('bucket')}
+            value={own.bucket}
+            onChange={say('bucket')}
             spellCheck={false}
             required
           />
@@ -216,7 +229,7 @@ function KeysStep({
           />
           <Field
             label="Storage secret"
-            hint={`R2 token with Object Read and Write on the ${keys.bucket} bucket.`}
+            hint={`R2 token with Object Read and Write on the ${where.bucket} bucket.`}
             value={keys.secretAccessKey}
             onChange={set('secretAccessKey')}
             {...secret}
@@ -371,11 +384,12 @@ function TestStep({
 
 function LayoutStep({ onBack }: { onBack(): void }) {
   const queries = useQueryClient();
-  const [layout, setLayout] = useState<keyof typeof LAYOUTS>('desk');
+  const [layout, setLayout] = useTold('layout', 'desk');
   const save = useMutation({
     mutationFn: saveLayout,
     onSuccess: async () => {
       await queries.invalidateQueries({ queryKey: ['settings'] });
+      forgetSetup();
       navigate('/', { replace: true });
     },
   });
@@ -416,22 +430,23 @@ function LayoutStep({ onBack }: { onBack(): void }) {
 
 function Steps({ me, state }: { me: Me; state: MailState }) {
   const managed = state.by === 'environment';
-  const [step, setStep] = useState(state.by ? 5 : state.made.length > 0 ? 3 : 2);
-  const [place, setPlace] = useState<Place>({
+  useState(() => fit(state));
+  const [step, setStep] = useTold('step', state.by ? 5 : state.made.length > 0 ? 3 : 2);
+  const [place, setPlace] = useTold('place', {
     domain: state.domain ?? '',
     address: state.address ?? '',
   });
-  const [token, setToken] = useState('');
-  const [accountId, setAccountId] = useState('');
-  const [byHand, setByHand] = useState(false);
-  const [sending, setSending] = useState(state.sending);
+  const [token, setToken] = useTold('token', '');
+  const [accountId, setAccountId] = useTold('accountId', '');
+  const [byHand, setByHand] = useTold('byHand', false);
+  const [sending, setSending] = useTold('sending', state.sending);
   const local =
     me.name
       .split(/\s+/)[0]
       ?.toLowerCase()
       .replace(/[^a-z\d._-]/g, '') || 'me';
   return (
-    <SetupFrame step={step} note={NOTE} {...(state.by && { onLeave: () => navigate('/') })}>
+    <SetupFrame step={step} note={NOTE} onLeave={toMail} {...(!state.by && { leave: NOT_NOW })}>
       {step === 2 && (
         <DomainStep
           place={place}
@@ -447,7 +462,7 @@ function Steps({ me, state }: { me: Me; state: MailState }) {
           place={place}
           token={token}
           onToken={setToken}
-          unfinished={state.made.length > 0}
+          made={state.made}
           onDone={(account, sends) => {
             setAccountId(account);
             setSending(sends);
@@ -501,12 +516,15 @@ export function MailSetup({ me }: { me: Me }) {
   });
   if (state.data) return <Steps me={me} state={state.data} />;
   return (
-    <main className="flex min-h-full items-center justify-center p-4">
+    <main className="flex min-h-full flex-col items-center justify-center gap-3 p-4">
       {state.isError ? (
         <Alert>{said(state.error)}</Alert>
       ) : (
         <p className="text-text-muted">Loading…</p>
       )}
+      <Button variant="link" onClick={toMail}>
+        {NOT_NOW}
+      </Button>
     </main>
   );
 }

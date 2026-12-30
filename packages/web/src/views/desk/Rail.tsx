@@ -26,6 +26,7 @@ import { isBlank, syncDrafts } from '../../drafts/open.ts';
 import { localDrafts } from '../../drafts/store.ts';
 import { navigate } from '../../navigate.ts';
 import { forgetDevice } from '../../pwa/push.ts';
+import { forgetSetup } from '../setup/progress.ts';
 import type { View } from './route.ts';
 
 export const NAMES: Record<View, string> = {
@@ -115,6 +116,7 @@ export function Account({ me, inSettings = false }: { me: Me; inSettings?: boole
       } finally {
         // Also with no network: the mail kept here goes when he says so.
         await wipe().catch(() => {});
+        forgetSetup();
       }
       await localDrafts.clear().catch(() => {});
       searchFor('');

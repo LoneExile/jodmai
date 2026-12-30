@@ -7,10 +7,9 @@ import { Alert } from '../components/Alert.tsx';
 import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
 import { SetupFrame, STEPS } from '../components/SetupFrame.tsx';
-import { navigate } from '../navigate.ts';
 
 /** `guided`: once claimed, setup goes on to the mail itself. */
-export function Setup({ guided }: { guided: boolean }) {
+export function Setup({ guided, onClaimed }: { guided: boolean; onClaimed(): void }) {
   const queryClient = useQueryClient();
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -18,7 +17,7 @@ export function Setup({ guided }: { guided: boolean }) {
   const claim = useMutation({
     mutationFn: () => claimServer(code, name),
     onSuccess: () => {
-      if (guided) navigate('/setup', { replace: true });
+      if (guided) onClaimed();
       return queryClient.invalidateQueries();
     },
   });
