@@ -179,7 +179,9 @@ describe('the command and the server at once', () => {
       }
       // Otherwise nothing was tested.
       expect(serverTook).toBeGreaterThan(ROUNDS * 10);
-      if (faults.FAIL_LABELS_EVERY) expect(retried).toBeGreaterThan(ROUNDS / 2);
+      // Only the rounds that hold the command back give the server enough to be sure of a retry:
+      // half of them. In the others it may take too few mails for one.
+      if (faults.FAIL_LABELS_EVERY) expect(retried).toBeGreaterThanOrEqual(ROUNDS / 2);
     },
     ROUNDS * 180_000,
   );
