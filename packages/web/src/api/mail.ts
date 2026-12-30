@@ -15,4 +15,4 @@ export const fetchThread = (id: string, folder: Folder, before: string | null) =
 export const messagePath = (id: string) => `/messages/${id}`;
 export const fetchMessage = (id: string) => get<MessageView>(messagePath(id));
 export const unsubscribe = (id: string) => post<Unsubscribed>(`/messages/${id}/unsubscribe`);
-export const fetchUnread = () => get<{ inbox: number; updates: number }>('/folders');
+export const fetchUnread = () => get<{ inbox: number; updates: number; junk: number }>('/folders');

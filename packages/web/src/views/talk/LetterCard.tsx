@@ -1,6 +1,7 @@
 import type { ChatMessage } from '@jodmai/core/api';
 import { BookOpen } from 'lucide-react';
 import { Button } from '../../components/Button.tsx';
+import { SpamNote } from '../../components/SpamNote.tsx';
 import { Avatar } from '../desk/Avatar.tsx';
 import { fullTime, hasThai } from '../desk/format.ts';
 import { personName } from '../desk/Sender.tsx';
@@ -72,6 +73,7 @@ export function LetterCard({
           <BookOpen className="size-4" aria-hidden="true" />
           Read letter
         </Button>
+        <SpamNote id={message.id} reasons={message.spam} />
       </div>
     </article>
   );

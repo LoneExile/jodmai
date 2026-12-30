@@ -12,7 +12,7 @@ const domainOf = (address: string): string => {
 };
 
 /** A pass of SPF or DKIM counts when it is for the From domain or one below it. */
-function alignedPass(auth: AuthVerdicts, fromAddress: string): boolean {
+export function alignedPass(auth: AuthVerdicts, fromAddress: string): boolean {
   const from = domainOf(fromAddress);
   const aligned = (domain: string) => {
     const key = domainOf(`x@${domain}`);

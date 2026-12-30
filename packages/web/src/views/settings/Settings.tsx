@@ -8,6 +8,7 @@ import {
   MonitorSmartphone,
   PanelLeft,
   Signature as Pen,
+  ShieldAlert,
   ShieldBan,
 } from 'lucide-react';
 import { fetchSetupState, type Me } from '../../api/auth.ts';
@@ -22,12 +23,14 @@ import { Layout } from './Layout.tsx';
 import { Notifications } from './Notifications.tsx';
 import { RemoteImages } from './RemoteImages.tsx';
 import { Signature } from './Signature.tsx';
+import { Spam } from './Spam.tsx';
 
 const PAGES = [
   { path: '/settings/addresses', name: 'Addresses', Icon: AtSign, Page: Addresses },
   { path: '/settings/signature', name: 'Signature', Icon: Pen, Page: Signature },
   { path: '/settings/notifications', name: 'Notifications', Icon: Bell, Page: Notifications },
   { path: '/settings/images', name: 'Remote images', Icon: EyeOff, Page: RemoteImages },
+  { path: '/settings/spam', name: 'Spam', Icon: ShieldAlert, Page: Spam },
   { path: '/settings/blocked', name: 'Blocked senders', Icon: ShieldBan, Page: Blocked },
   {
     path: '/settings/devices',

@@ -81,6 +81,9 @@ async function ask(trx: Db, messageId: string) {
           and m.received_at <= ${row.received_at}) as answered,
       exists (select 1 from deliveries d
           where d.message_ref = ${messageId} and d.spam = 'fail')
+        -- This one was filed as spam as it arrived.
+        or exists (select 1 from message_labels ml join labels l on l.id = ml.label_id
+          where ml.message_id = ${messageId} and l.system = 'junk')
         -- From the junk folder outwards: it is small, and senders have no index of their own.
         -- Only mail that passed the check says anything of its sender: a forgery does not.
         or exists (select 1 from labels l

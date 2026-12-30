@@ -16,6 +16,7 @@ import { Fallible } from '../../components/Fallible.tsx';
 import { MessageFrame } from '../../components/MessageFrame.tsx';
 import { NeedsServer, ServerLink } from '../../components/NeedsServer.tsx';
 import { SendLine } from '../../components/SendState.tsx';
+import { SpamNote } from '../../components/SpamNote.tsx';
 import { type Cleaned, sanitizeMailHtml } from '../../components/sanitize.ts';
 import { Avatar } from './Avatar.tsx';
 import { fileSize, fullTime, hasThai, shortTime } from './format.ts';
@@ -679,6 +680,12 @@ export function Message({
           <NeedsServer>
             <Warnings message={message.data} onSpam={onSpam} />
           </NeedsServer>
+          <SpamNote
+            id={summary.id}
+            reasons={message.data.spam}
+            // The warning above offers the move already for a mail that may be a trick.
+            onSpam={message.data.marks.suspicious ? undefined : onSpam}
+          />
           <Notes message={message.data} />
           <LinksOff linksOff={message.data.linksOff} />
           <Content message={message.data} />

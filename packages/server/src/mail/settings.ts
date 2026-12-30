@@ -7,6 +7,7 @@ const DEFAULTS: Settings = {
   theme: 'system',
   signOnReplies: true,
   blockImages: true,
+  spam: 'mark',
 };
 
 export async function readSettings(db: Db, ownerId: string): Promise<Settings> {

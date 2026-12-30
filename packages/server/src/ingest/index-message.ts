@@ -5,12 +5,14 @@
  */
 import { randomUUID } from 'node:crypto';
 import { addressKey, parseAddress, untagged } from '@jodmai/core/address';
+import type { HeaderField } from '@jodmai/core/spam';
 import type { ParsedMail } from '@jodmai/core/types';
 import { sql } from 'kysely';
 import type { BlobStore } from '../blobs/index.ts';
 import type { Db } from '../db/client.ts';
 import type { Log } from '../log.ts';
 import type { MailReader } from '../mail/reader.ts';
+import { judgeArrival } from '../mail/spam.ts';
 import { queueNotification } from '../push/queue.ts';
 import { placeForged } from './chats.ts';
 import {
@@ -41,8 +43,18 @@ export type IndexDeps = {
   log: Log;
   /** The receiving server whose `Authentication-Results` count. */
   trustedAuthServId?: string;
+  /** What that server's own headers say of a mail, for the spam filter; null when unsure. */
+  receivingChecks?: (fields: HeaderField[]) => { score: number | null } | null;
   clock?: () => Date;
 };
+
+/** Asks the spam filter about a mail that has just arrived; `file` moves it to Spam. */
+type Judge = (
+  trx: Db,
+  ownerId: string,
+  messageId: string,
+  file: () => Promise<unknown>,
+) => Promise<void>;
 
 /** Mail delivered to an address that is not on the list is the owner's too: a catch-all. */
 async function noteDeliveredTo(trx: Db, ownerId: string, envelopeTo: string): Promise<void> {
@@ -248,6 +260,7 @@ async function insert(
   prepared: Prepared,
   mine: (address: string) => boolean,
   reason: string | null,
+  judge: Judge | null,
 ): Promise<string> {
   const id = randomUUID();
   const state = kept(delivery.restored);
@@ -277,6 +290,11 @@ async function insert(
   await junkIfBlocked(trx, ownerId, id);
   await placeMail(trx, ownerId, id);
   if (delivery.import_id) await leaveAs(trx, delivery.id, id);
+  // Only mail that arrives is judged, after it has its thread: never one brought in.
+  const { direction, derived } = prepared.message;
+  if (judge && delivery.folder === null && direction === 'in' && derived === 'done') {
+    await judge(trx, ownerId, id, () => addLabel(trx, ownerId, id, { system: 'junk' }));
+  }
   return id;
 }
 
@@ -289,6 +307,7 @@ async function store(
   delivery: Delivery,
   mail: ParsedMail,
   reason: string | null,
+  judge: Judge | null,
 ): Promise<string | null> {
   const ownerId = delivery.owner_id;
   if (delivery.envelope_to) await noteDeliveredTo(trx, ownerId, delivery.envelope_to);
@@ -303,7 +322,7 @@ async function store(
   if (claim && claim.id !== delivery.id) {
     // Not applied yet: it goes first, and this one is then added to what it made.
     if (claim.state !== 'indexed') {
-      const made = await apply(trx, claim, mail, reason);
+      const made = await apply(trx, claim, mail, reason, judge);
       // It was read from this copy's bytes: its own are read before it counts as done.
       if (made && claim.blob !== delivery.blob) {
         await trx
@@ -313,19 +332,25 @@ async function store(
           .where('derived', '=', 'done')
           .execute();
       }
-      await store(trx, delivery, mail, reason);
+      await store(trx, delivery, mail, reason, judge);
       return made;
     }
     // Its message was made and is gone: the owner removed it, and a copy from an import
     // does not bring it back. Mail that arrives is never dropped.
     if (delivery.folder !== null) return null;
   }
-  return insert(trx, ownerId, delivery, prepared, mine, reason);
+  return insert(trx, ownerId, delivery, prepared, mine, reason, judge);
 }
 
 /** Applies a delivery that the caller holds, and marks it applied. */
-async function apply(trx: Db, delivery: Delivery, mail: ParsedMail, reason: string | null) {
-  const messageId = await store(trx, delivery, mail, reason);
+async function apply(
+  trx: Db,
+  delivery: Delivery,
+  mail: ParsedMail,
+  reason: string | null,
+  judge: Judge | null,
+) {
+  const messageId = await store(trx, delivery, mail, reason, judge);
   await setState(trx, delivery.id, 'indexed', null, messageId);
   return messageId;
 }
@@ -530,14 +555,19 @@ export async function indexDelivery(deps: IndexDeps, deliveryId: string): Promis
     if (delivery.state === 'indexed') messageId = delivery.message_ref;
     else {
       // Read before the transaction: it may take seconds.
-      const { mail, reason } = await read(deps, await deps.blobs.get(delivery.blob));
+      const raw = await deps.blobs.get(delivery.blob);
+      const { mail, reason } = await read(deps, raw);
+      const judge: Judge = (trx, ownerId, messageId, file) => {
+        const arrived = { mail, raw, receivingChecks: deps.receivingChecks };
+        return judgeArrival(trx, ownerId, messageId, arrived, file, deps.log);
+      };
       headers = mail;
       // Not again in the same breath; but a copy read whole may finish what another could not.
       again = reason === null;
       messageId = await deps.db.transaction().execute(async (trx) => {
         const current = await held(trx, deliveryId);
         if (!current || current.state === 'indexed') return current?.message_ref ?? null;
-        const made = await apply(trx, current, mail, reason);
+        const made = await apply(trx, current, mail, reason, judge);
         // In the same transaction: a mail that arrived is never left untold.
         if (made && current.folder === null) {
           await queueNotification(trx, made, current.received_at, deps.clock?.() ?? new Date());

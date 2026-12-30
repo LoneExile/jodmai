@@ -51,7 +51,13 @@ export function actionRoutes({ db, send, log, clock }: Deps): Hono<Env> {
     if (typeof upTo !== 'number' || !Number.isSafeInteger(upTo) || upTo < 0) {
       return c.json({ error: 'upTo must be the number of the last change seen' }, 400);
     }
-    const request = { target: chosen, action, upTo, ...(label && { labelId: label }) };
+    const request = {
+      target: chosen,
+      action,
+      upTo,
+      ...(label && { labelId: label }),
+      ...(body.undo === true && { undo: true as const }),
+    };
     const done = await act(db, c.var.user.id, request);
     if (!done) return c.json({ error: 'no such label' }, 404);
     const { cancelled, ...answer } = done;

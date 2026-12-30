@@ -495,7 +495,13 @@ describe('the same place in the other layout', () => {
 });
 
 describe('the layout', () => {
-  const fresh = { layout: 'desk', theme: 'system', signOnReplies: true, blockImages: true };
+  const fresh = {
+    layout: 'desk',
+    theme: 'system',
+    signOnReplies: true,
+    blockImages: true,
+    spam: 'mark',
+  };
 
   it('is kept for the account, beside whatever else it chose', async () => {
     expect(await get('/api/settings')).toEqual(fresh);

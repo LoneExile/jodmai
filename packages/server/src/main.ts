@@ -1,7 +1,7 @@
 /** Starts the server. */
 import type { Server } from 'node:http';
 import { serve } from '@hono/node-server';
-import { AUTH_SERV_ID } from '@jodmai/providers/cloudflare/inbound';
+import { AUTH_SERV_ID, cloudflareChecks } from '@jodmai/providers/cloudflare/inbound';
 import { endSingleSignOn } from './auth/sessions.ts';
 import { generateSetupCode, isClaimed } from './auth/setup.ts';
 import { openBlobStore } from './blobs/open.ts';
@@ -14,6 +14,7 @@ import { createPullStatus, openMailSource, runPuller } from './ingest/puller.ts'
 import { runIndexer } from './ingest/runner.ts';
 import { consoleLog as log } from './log.ts';
 import { createMailReader } from './mail/reader.ts';
+import { runSeeding } from './mail/spam.ts';
 import { runSweep } from './mail/sweep.ts';
 import { resolvePublic } from './net/public-address.ts';
 import { runEvents } from './outbox/events.ts';
@@ -130,10 +131,11 @@ try {
   );
   const sweep = runSweep({ db, blobs, log, clock }, stop.signal);
   const indexer = runIndexer(
-    { db, blobs, reader, log, trustedAuthServId: AUTH_SERV_ID },
+    { db, blobs, reader, log, trustedAuthServId: AUTH_SERV_ID, receivingChecks: cloudflareChecks },
     stop.signal,
   );
   const notifier = runNotifier({ db, log, clock, send }, stop.signal);
+  const seeding = runSeeding({ db, log }, stop.signal);
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, async () => {
       stop.abort();
@@ -144,6 +146,7 @@ try {
       await indexer;
       await sweep;
       await notifier;
+      await seeding;
       await reader.close();
       await db.destroy();
     });
