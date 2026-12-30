@@ -55,6 +55,10 @@ folder called Sent holds mail you wrote. Importing is safe to repeat and to resu
 twice. At the end it says what became of every message it found. Files and folders whose names start
 with a dot are left out.
 
+Lists date a mail by when it arrived: its `Received` line, or the date on its mbox `From ` line. A
+file with neither, often a saved copy of mail you wrote, is listed at the time of the import, not by
+its `Date` line.
+
 Take all of it out again at any time, as mbox files that other mail programs read:
 
 ```sh
