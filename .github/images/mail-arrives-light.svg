@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 443" width="420" height="547" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+<title id="t">What Jodmai does with a mail that has arrived</title>
+<desc id="d">In order. Jodmai keeps the original, so you can download or export it. It checks the sender; if that fails you see a warning and the links are off. It puts the mail in its conversation, so replies stay together. It looks for spam: such mail is marked with the reason and never deleted. It shows the mail with pictures from elsewhere held back, so opening it does not tell the sender.</desc>
+<text x="170.0" y="22" fill="#545c6b" font-size="13" font-weight="400" text-anchor="middle">A mail your server has fetched</text>
+<path d="M170.0 32V49.5" stroke="#545c6b" stroke-width="1.5" fill="none"/><path d="M165.0 46L170.0 53L175.0 46Z" fill="#545c6b"/>
+<rect x="12" y="56" width="316" height="55" rx="10" fill="#f4f5f8" stroke="#d0d7de" stroke-width="1"/>
+<text x="170.0" y="79" fill="#14171f" font-size="15" font-weight="700" text-anchor="middle">Keeps the original</text>
+<text x="170.0" y="99" fill="#545c6b" font-size="13.5" font-weight="400" text-anchor="middle">you can download it, or export it</text>
+<path d="M170.0 113V130.5" stroke="#545c6b" stroke-width="1.5" fill="none"/><path d="M165.0 127L170.0 134L175.0 127Z" fill="#545c6b"/>
+<rect x="12" y="137" width="316" height="55" rx="10" fill="#f4f5f8" stroke="#d0d7de" stroke-width="1"/>
+<text x="170.0" y="160" fill="#14171f" font-size="15" font-weight="700" text-anchor="middle">Checks the sender</text>
+<text x="170.0" y="180" fill="#545c6b" font-size="13.5" font-weight="400" text-anchor="middle">if that fails: a warning, links off</text>
+<path d="M170.0 194V211.5" stroke="#545c6b" stroke-width="1.5" fill="none"/><path d="M165.0 208L170.0 215L175.0 208Z" fill="#545c6b"/>
+<rect x="12" y="218" width="316" height="55" rx="10" fill="#f4f5f8" stroke="#d0d7de" stroke-width="1"/>
+<text x="170.0" y="241" fill="#14171f" font-size="15" font-weight="700" text-anchor="middle">Puts it in its conversation</text>
+<text x="170.0" y="261" fill="#545c6b" font-size="13.5" font-weight="400" text-anchor="middle">replies stay together</text>
+<path d="M170.0 275V292.5" stroke="#545c6b" stroke-width="1.5" fill="none"/><path d="M165.0 289L170.0 296L175.0 289Z" fill="#545c6b"/>
+<rect x="12" y="299" width="316" height="55" rx="10" fill="#f4f5f8" stroke="#d0d7de" stroke-width="1"/>
+<text x="170.0" y="322" fill="#14171f" font-size="15" font-weight="700" text-anchor="middle">Looks for spam</text>
+<text x="170.0" y="342" fill="#545c6b" font-size="13.5" font-weight="400" text-anchor="middle">marked with the reason, never deleted</text>
+<path d="M170.0 356V373.5" stroke="#545c6b" stroke-width="1.5" fill="none"/><path d="M165.0 370L170.0 377L175.0 370Z" fill="#545c6b"/>
+<rect x="12" y="380" width="316" height="55" rx="10" fill="#f4f5f8" stroke="#d0d7de" stroke-width="1"/>
+<text x="170.0" y="403" fill="#14171f" font-size="15" font-weight="700" text-anchor="middle">Shows it, outside pictures held back</text>
+<text x="170.0" y="423" fill="#545c6b" font-size="13.5" font-weight="400" text-anchor="middle">so opening it does not tell the sender</text>
+</svg>
