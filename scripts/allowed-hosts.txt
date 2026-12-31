@@ -6,3 +6,5 @@ www.apache.org
 api.cloudflare.com
 dash.cloudflare.com
 developers.cloudflare.com
+# The app as compose.yaml names it, which a tunnel is pointed at.
+app

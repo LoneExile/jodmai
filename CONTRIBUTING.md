@@ -15,27 +15,26 @@ You need Docker with Compose, and a browser that supports passkeys.
 In a clone of this repository:
 
 ```sh
-sh scripts/new-env.sh
-docker compose up -d --build --wait
+docker compose run --build --rm setup
+docker compose up -d --wait
 ```
 
-`scripts/new-env.sh` writes `.env` with three values and prints the last: `APP_KEY` (32 random
-bytes), `POSTGRES_PASSWORD` and `SETUP_CODE`. Only you can read the file. It needs openssl, and it
-leaves an `.env` that is already there as it is.
+`setup` writes `.env` beside `compose.yaml`, with new passwords, for <http://localhost:3000>, and
+shows your setup code. Only you can read the file, and one that is there already is left as it is.
 
 Open <http://localhost:3000>, enter the setup code, give your name and make a passkey. The app goes
 on to mail setup; choose **Not now, go to my mail**. Then:
 
 ```sh
-docker compose run --rm -v "$PWD/test/corpus/demo:/demo:ro" app sh -c 'jodmai address add arin@arin.example && jodmai import /demo'
+docker compose run --rm app sh -c 'jodmai address add arin@arin.example && jodmai import /app/demo'
 ```
 
 Reload the page to see the mail. To throw it all away:
 `docker compose down --volumes && rm .env`. The image stays until you remove it with
-`docker image rm ghcr.io/loneexile/jodmai`.
+`docker image rm jodmai:local`.
 
-If port 3000 is taken on your machine, add `JODMAI_PORT=3399` and `APP_URL=http://localhost:3399`
-to `.env` before `docker compose up`, and open that address.
+If port 3000 is taken on your machine, give `setup` another: `setup localhost:3399`, and open that
+address.
 
 ### Install
 
@@ -44,25 +43,44 @@ to `.env` before `docker compose up`, and open that address.
    tried it in: `docker compose down --volumes && rm .env`. Compose keeps the data under the
    folder's name, so another folder named `jodmai` would find the old database, which a new
    password does not open.
-2. Copy `.env.example` to `.env` and fill in `APP_KEY` and `POSTGRES_PASSWORD`; each line there says how.
-3. Decide now which address you will open, set `APP_URL` to it, and put your
-   [proxy or tunnel](#behind-a-proxy-or-tunnel) in front. A passkey belongs to the host name in
-   `APP_URL`: one made on `localhost` does not work at another address.
-4. `docker compose up -d --build --wait`
-5. Open your address (<http://localhost:3000> if you left `APP_URL` as it was). The setup code is in
-   `docker compose logs app`, unless you set `SETUP_CODE`. Enter it, give your name and make a
-   passkey. Then the app goes on to [set mail up](#set-mail-up-from-the-app). You can leave it at any
-   step: Settings and the empty inbox say where to go on.
+2. Decide now which address you will open. A passkey belongs to its host name: one made on
+   `localhost` does not work at another address.
+3. Choose your [way in](#other-ways-in). The one without further words is a Cloudflare Tunnel, and
+   needs no open port: in the Cloudflare dashboard, **Networking** → **Tunnels** → **Create a
+   tunnel**, and copy the command it shows (do not run it). On the tunnel's **Routes** tab: **Add
+   route** → **Published application**, your subdomain and domain, service URL `http://app:3000`.
+4. `docker compose run --build --rm setup mail.example.com`, with your address. Paste the command
+   from step 3 when it asks. It writes `.env` and shows your setup code, which also stays in that
+   file as `SETUP_CODE`.
+5. `docker compose up -d --build --wait`
+6. Open your address, enter the setup code, give your name and make a passkey. Then the app goes on
+   to [set mail up](#set-mail-up-from-the-app). You can leave it at any step: Settings and the empty
+   inbox say where to go on.
 
-### Behind a proxy or tunnel
+`docker compose up` stops with `run-setup-first` when there is no `.env`: make one with `setup`. It
+stops with `Pool overlaps` when another Docker network on the machine already uses
+`10.231.57.0/24`, the addresses of the two proxies.
 
-Jodmai listens on this machine only. To reach it from elsewhere, put your own HTTPS proxy or tunnel
-in front and set `APP_URL` to the address you then open: passkeys work on `localhost` or HTTPS alone.
-Behind a proxy, set `TRUSTED_PROXY` and `TRUSTED_PROXY_HEADER` too. A proxy on the same machine
-does not arrive from `127.0.0.1` but from the compose network's gateway: `.env.example` has the
-command that names it. That command needs the app running: start it first, then add the two lines
-and run `docker compose up -d --wait` again. Without them, everyone behind the proxy shares one limit
-on wrong setup codes.
+An installation made before `setup` existed keeps its `.env` and its mail: there is nothing to edit.
+
+### Other ways in
+
+Jodmai listens on this machine only, on port 3000. Passkeys work on `localhost` or HTTPS alone.
+
+- **Cloudflare Tunnel** (`setup mail.example.com`): a connector runs beside the app. If you pressed
+  Enter where `setup` asked for the token, set the four lines it printed in `.env` once you have it,
+  and run `docker compose up -d --wait`. Cloudflare sees the web traffic; it receives your mail
+  already.
+- **A certificate of its own** (`setup mail.example.com --https`): Caddy runs beside the app and gets
+  one for your address. It needs a public IPv4 address, ports 80 and 443 open, and an `A` record.
+  Behind Cloudflare's orange cloud, or with an `AAAA` record, all visitors share one limit on wrong
+  setup codes. Tried with a certificate Caddy signed itself, not yet with a public one.
+- **Your own proxy or tunnel** (`setup mail.example.com --proxy`): point it at `127.0.0.1:3000`,
+  then set `TRUSTED_PROXY` and `TRUSTED_PROXY_HEADER`. A proxy on the same machine does not arrive
+  from `127.0.0.1` but from the gateway of a compose network: `.env.example` has the command that
+  names it. That command needs the app running: start it first, then add the two lines and run
+  `docker compose up -d --wait` again. Without them, everyone behind the proxy shares one limit on
+  wrong setup codes.
 
 ### Settings
 
@@ -75,8 +93,9 @@ All of them go in `.env`, next to `compose.yaml`; `.env.example` explains each. 
 | `POSTGRES_PASSWORD` | The database password, letters and digits only. | Required |
 | `APP_URL` | The address you open. Anything but `localhost` must be HTTPS, with no path. | `http://localhost:3000` |
 | `JODMAI_PORT` | The port on this machine. | `3000` |
-| `JODMAI_VERSION` | The tag of the image Compose uses. None is published before 1.0, so build with `--build`. | `latest` |
-| `SETUP_CODE` | The code that claims a new server, 8 characters or more. | Printed in the log |
+| `COMPOSE_PROFILES` | What of `compose.yaml` stands [in front](#other-ways-in): `tunnel` or `https`. | Nothing |
+| `TUNNEL_TOKEN` | The token of your Cloudflare Tunnel, for `tunnel`. | The tunnel cannot start |
+| `SETUP_CODE` | The code that claims a new server, 8 characters or more. `setup` writes one. | Printed in the log |
 | `TRUSTED_PROXY`, `TRUSTED_PROXY_HEADER` | The addresses your proxy connects from, and the header it writes the client's address to. Both or neither. | No proxy trusted |
 | `POKE_SECRET` | Lets the Worker say that mail has come, 16 characters or more. | Looks every half minute |
 | `MAIL_BUCKET` | The bucket the mail Worker fills. | Mail is set up from the app |
@@ -376,21 +395,37 @@ The compose file keeps messages on a disk volume. Keeping them in S3 is not wire
 
 ### Back up and restore
 
-Both volumes hold your mail. Keep `.env` with the two files this writes:
-
 ```sh
-docker compose exec -T db pg_dump -U jodmai jodmai > jodmai.sql
-docker compose exec -T app tar -C /data -cf - . > jodmai-data.tar
+docker compose run --rm backup
 ```
 
-To restore, with the same `.env` and empty volumes:
+writes a folder into `backups/`, named after the time: the database, the original messages,
+`compose.yaml`, a copy of `.env` and their checksums. It holds your mail and your passwords: keep it
+private, and keep a copy on another machine.
+
+To go back to one, stop the app and name the folder:
 
 ```sh
-docker compose up -d --wait db
-docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U jodmai jodmai < jodmai.sql
-docker compose run --rm -T --no-deps app tar -C /data -xf - < jodmai-data.tar
+docker compose stop app
+docker compose run --rm restore 2026-12-31_120000
 docker compose up -d --wait
 ```
+
+`restore` first loads the backup beside what is there, and changes nothing if that fails. It refuses
+a backup that is not whole or does not match its checksums, and one made with another `APP_KEY` than
+the one in `.env`, because what Jodmai keeps sealed could not be read: copy the `APP_KEY` line of
+`backups/NAME/env` to `.env`, or say `--other-key` to go on without it. It brings back the database,
+the messages and `compose.yaml`; `.env` stays as it is.
+
+What it replaced is kept until you remove it, once the app is healthy:
+
+```sh
+docker compose run --rm restore --forget
+```
+
+or go back to it: `docker compose stop app && docker compose run --rm restore --undo`. If a restore
+is cut off half way, by a lost connection or a restart, the app does not start and says so:
+`docker compose run --rm restore --resume` finishes it.
 
 If you receive through Cloudflare, mail that arrived after the backup comes back by itself when the
 app starts, from the copies the bucket keeps for 30 days. `docker compose exec app jodmai resync`
@@ -403,15 +438,14 @@ before you send it.
 
 ### Update
 
-[Back up](#back-up-and-restore) first, then:
-
 ```sh
-git pull
-docker compose up -d --build --wait
+docker compose run --rm backup && git pull && docker compose up -d --build --wait
 ```
 
-The database is brought up to date when the app starts. If `/healthz` or the log says that the mail
-worker is older than the app expects, deploy it again (`pnpm run deploy` in `packages/worker`).
+The database is brought up to date when the app starts. An older version cannot open a newer
+database, so to go back, check out the commit you had, `docker compose build`, and restore the backup
+made before the update. If `/healthz` or the log says that the mail worker is older than the app
+expects, deploy it again (`pnpm run deploy` in `packages/worker`).
 
 ### Health checks
 
@@ -446,6 +480,8 @@ For a mail to you when the server is down, see the extras under
   big mail providers, and everyday use over weeks. Installing on a phone, notifications there, and
   what Cloudflare does when it gives up on a mail have not been tried.
 - Keeping messages in S3 is not wired in or tried yet (see [Storage](#storage)).
+- Not tried yet: a tunnel made in the Cloudflare dashboard, a public certificate with `--https`,
+  rootless Docker, hosts with SELinux, and Docker Desktop.
 - A conversation holds 200 messages; later ones start a new one.
 - A reply that names no earlier message is joined by its subject. After a large import of old mail
   such a reply can stay in a conversation of its own, and yours to somebody new may not join theirs.

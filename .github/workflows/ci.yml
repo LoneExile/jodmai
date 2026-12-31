@@ -157,11 +157,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Write a throwaway configuration
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+      - name: Build, write the settings as a reader does, start and wait until healthy
         run: |
-          printf 'APP_KEY=%s\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -hex 16)" > .env
-      - name: Build, start and wait until healthy
-        run: docker compose up -d --build --wait
+          docker compose run --build --rm -T setup
+          docker compose up -d --wait
       - name: Check health, user and root filesystem
         run: |
           curl -fsS http://127.0.0.1:3000/healthz
@@ -170,6 +172,10 @@ jobs:
       - name: Logs
         if: failure()
         run: docker compose logs
+      - name: Back up, restore, restore cut off and on a full disk, and who the proxy says is asking
+        run: |
+          docker compose down --volumes
+          node test/e2e/hosting.ts jodmai:local
 
   # The two jobs below write to the registry: for a commit on main that passed every check, and
   # nowhere else. A red one leaves main publishable: the ruleset asks only for the checks above.

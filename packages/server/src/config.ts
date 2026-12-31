@@ -184,7 +184,10 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const problems: string[] = [];
   const required = (name: string): string => {
     const value = env[name];
-    if (!value) problems.push(`${name} is not set`);
+    if (!value) {
+      const how = name === 'APP_KEY' ? ' (docker compose run --rm setup writes it)' : '';
+      problems.push(`${name} is not set${how}`);
+    }
     return value ?? '';
   };
 

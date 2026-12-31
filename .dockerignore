@@ -8,6 +8,7 @@
 !pnpm-workspace.yaml
 !tsconfig.base.json
 !packages
+!test/corpus/demo
 **/node_modules
 **/dist
 packages/*/test

@@ -1,16 +1,22 @@
-# Copy .env.example to .env, fill it in, then: docker compose up -d --build --wait
+# Jodmai on one server. Beside this file, `.env` holds your settings and passwords; write it once:
+#   docker compose run --rm setup mail.example.com
+#   docker compose up -d --wait
+# Without an address, setup is for trying it on this computer (http://localhost:3000).
+x-jodmai: &jodmai
+  image: jodmai:local
+  build: .
+
 services:
   app:
-    image: ghcr.io/loneexile/jodmai:${JODMAI_VERSION:-latest}
-    build: .
+    <<: *jodmai
     restart: unless-stopped
-    # Reachable from this machine only: put your own HTTPS proxy in front.
+    # Reachable from this machine only; `tunnel`, `https` or your own proxy stands in front.
     ports:
       - "127.0.0.1:${JODMAI_PORT:-3000}:3000"
     environment:
       APP_URL: ${APP_URL:-http://localhost:3000}
-      APP_KEY: ${APP_KEY:?set APP_KEY in .env (openssl rand -base64 32)}
-      DATABASE_URL: postgres://jodmai:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/jodmai
+      APP_KEY: ${APP_KEY:-}
+      DATABASE_URL: postgres://jodmai:${POSTGRES_PASSWORD:-}@db:5432/jodmai
       SETUP_CODE: ${SETUP_CODE:-}
       TRUSTED_PROXY: ${TRUSTED_PROXY:-}
       TRUSTED_PROXY_HEADER: ${TRUSTED_PROXY_HEADER:-}
@@ -40,13 +46,14 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    networks: [default, front]
 
   db:
     image: postgres:18
     restart: unless-stopped
     environment:
       POSTGRES_USER: jodmai
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: jodmai
     volumes:
       - db:/var/lib/postgresql
@@ -55,7 +62,454 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    depends_on:
+      run-setup-first:
+        condition: service_completed_successfully
+
+  # Stops `up` with a name that says what to do when there is no `.env` yet.
+  run-setup-first:
+    image: postgres:18
+    network_mode: none
+    environment:
+      APP_KEY: ${APP_KEY:-}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    entrypoint:
+      - sh
+      - -c
+      - |
+        test -n "$$APP_KEY" && test -n "$$POSTGRES_PASSWORD" && exit 0
+        echo "No settings yet. Run first: docker compose run --rm setup" >&2
+        exit 1
+
+  # docker compose run --rm setup [address] [--https | --proxy]
+  setup:
+    <<: *jodmai
+    profiles: [tools]
+    user: "0:0"
+    entrypoint: [jodmai, setup]
+    volumes:
+      - .:/here
+    network_mode: none
+    logging:
+      driver: none
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add: [CHOWN, DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges:true
+      - label=disable
+
+  # HTTPS with a certificate of its own: COMPOSE_PROFILES=https
+  https:
+    image: caddy:2.11-alpine
+    profiles: [https]
+    restart: unless-stopped
+    command:
+      - caddy
+      - reverse-proxy
+      - --from
+      - ${APP_URL:-}
+      - --to
+      - app:3000
+      - --header-up
+      - "CF-Connecting-IP: {http.request.remote.host}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy:/data
+    read_only: true
+    tmpfs:
+      - /config
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      front:
+        ipv4_address: 10.231.57.10
+
+  # Cloudflare Tunnel: COMPOSE_PROFILES=tunnel and TUNNEL_TOKEN
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      front:
+        ipv4_address: 10.231.57.11
+
+  # docker compose run --rm backup
+  backup:
+    image: postgres:18
+    profiles: [tools]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - data:/data:ro
+      - ./backups:/backups
+      - .:/here:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add: [CHOWN, DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges:true
+      - label=disable
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -euo pipefail
+        shopt -s nullglob
+        umask 077
+        fail() { echo "backup: $$*" >&2; exit 1; }
+        [ -f /here/.env ] || fail "there is no .env beside compose.yaml."
+        cd /backups
+        name=$$(date -u +%Y-%m-%d_%H%M%S)
+        [ ! -e "$$name" ] || fail "backups/$$name is there already: run it again in a second."
+        # Written under another name and renamed when whole, so that no half a backup looks like one.
+        rm -rf -- .partial-*
+        part=.partial-$$name
+        mkdir -- "$$part"
+        trap 'rm -rf -- "/backups/$$part"' EXIT
+        cp /here/compose.yaml "$$part/compose.yaml"
+        cp /here/.env "$$part/env"
+        pg_dump -h db -U jodmai -Fc -f "$$part/jodmai.dump" jodmai
+        psql -h db -U jodmai -d jodmai -qAt -v ON_ERROR_STOP=1 -c "select coalesce(max(name), '') from schema_migrations" >"$$part/migration"
+        # The app may write meanwhile: tar then ends with 1, and nothing it keeps is changed in place.
+        tar -C /data --exclude='*.tmp' --exclude=./.restoring --exclude=./.replaced --exclude=./.undone --exclude='./.restore-state*' -cf "$$part/data.tar" . || [ $$? = 1 ]
+        (cd "$$part" && sha256sum compose.yaml env jodmai.dump migration data.tar >SHA256SUMS)
+        sync
+        mv -T -- "$$part" "$$name"
+        trap - EXIT
+        owner=$$(stat -c %u:%g /here)
+        chown "$$owner" /backups
+        chown -R "$$owner" "$$name"
+        echo "Backup written: backups/$$name. It holds your mail and your passwords: keep it private."
+      - backup
+
+  # docker compose stop app && docker compose run --rm restore NAME
+  restore:
+    image: postgres:18
+    profiles: [tools]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - data:/data
+      - ./backups:/backups:ro
+      - .:/here
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+      - label=disable
+    entrypoint:
+      - bash
+      - -c
+      - |
+        # Loads a backup beside what is there, then swaps the two. Up to the swap nothing that runs is
+        # touched; a swap that is cut off is finished by the next run; what was replaced stays until
+        # --forget. The names at `checkpoint` are the places a test cuts it off.
+        set -euo pipefail
+        shopt -s dotglob nullglob
+        declare -F checkpoint >/dev/null || checkpoint() { :; }
+        export PGHOST=db PGUSER=jodmai
+        state=/data/.restore-state
+        phase='' name=''
+
+        fail() { echo "restore: $$*" >&2; exit 1; }
+        untouched() { fail "$$* Nothing was changed."; }
+        sql() { psql -qAt -v ON_ERROR_STOP=1 -d "$${2:-postgres}" -c "$$1"; }
+        # A database that does not answer is not a database that is not there.
+        has_db() {
+          local found
+          found=$$(sql "select count(*) from pg_database where datname = '$$1'") || fail "the database does not answer. Run this again once it does."
+          [ "$$found" = 1 ]
+        }
+        rename_db() {
+          sql "select pg_terminate_backend(pid) from pg_stat_activity where datname = '$$1' and pid <> pg_backend_pid()" >/dev/null
+          sql "alter database $$1 rename to $$2"
+        }
+        # Where the swap stands. The app does not start while it says `swap-` or `undo-`.
+        note() {
+          printf '%s %s\n' "$$1" "$$name" >"$$state.new"
+          mv -f -- "$$state.new" "$$state"
+          phase=$$1
+        }
+        health() { (exec 3<>/dev/tcp/app/3000 && printf 'GET /healthz HTTP/1.1\r\nHost: app\r\nConnection: close\r\n\r\n' >&3 && head -n 1 <&3) 2>/dev/null; }
+        move_all() {
+          local entry
+          for entry in "$$1"/*; do
+            case $${entry##*/} in .restoring | .replaced | .undone | .restore-state | .restore-state.new) continue ;; esac
+            mv -- "$$entry" "$$2/"
+            checkpoint moving
+          done
+        }
+
+        finish_restore() {
+          if [ "$$phase" = swap-db ]; then
+            has_db jodmai_restoring || has_db jodmai_replaced || fail "$$state speaks of a swap with nothing to swap in."
+            if has_db jodmai && ! has_db jodmai_replaced; then rename_db jodmai jodmai_replaced; fi
+            checkpoint db-aside
+            if has_db jodmai_restoring && ! has_db jodmai; then rename_db jodmai_restoring jodmai; fi
+            checkpoint db-in
+            note swap-data-out
+          fi
+          if [ "$$phase" = swap-data-out ]; then
+            mkdir -p /data/.replaced
+            move_all /data /data/.replaced
+            checkpoint data-out
+            note swap-data-in
+          fi
+          if [ "$$phase" = swap-data-in ]; then
+            move_all /data/.restoring /data
+            [ ! -d /data/.restoring ] || rmdir /data/.restoring
+            checkpoint data-in
+            note swap-compose
+          fi
+          if [ "$$phase" = swap-compose ]; then
+            if [ -f /here/compose.yaml.restoring ]; then
+              if [ ! -f /here/compose.yaml.replaced ]; then
+                rm -f /here/compose.yaml.replaced.new
+                cp /here/compose.yaml /here/compose.yaml.replaced.new
+                mv -f /here/compose.yaml.replaced.new /here/compose.yaml.replaced
+              fi
+              mv -f /here/compose.yaml.restoring /here/compose.yaml
+            fi
+            chown "$$(stat -c %u:%g /here)" /here/compose.yaml /here/compose.yaml.replaced
+            checkpoint compose
+            note swapped
+          fi
+        }
+
+        restored() {
+          echo "Restored from $$name. What was there is kept: the database jodmai_replaced, /data/.replaced and compose.yaml.replaced."
+          echo "Start it:  docker compose up -d --wait"
+          echo "When it is healthy and you have looked at your mail, remove what was replaced:"
+          echo "  docker compose run --rm restore --forget"
+          echo "Or go back to it:"
+          echo "  docker compose stop app && docker compose run --rm restore --undo"
+        }
+
+        finish_undo() {
+          if [ "$$phase" = undo-db ]; then
+            if has_db jodmai && has_db jodmai_replaced; then rename_db jodmai jodmai_undone; fi
+            checkpoint undo-db-aside
+            if has_db jodmai_replaced && ! has_db jodmai; then rename_db jodmai_replaced jodmai; fi
+            checkpoint undo-db-in
+            note undo-data-out
+          fi
+          if [ "$$phase" = undo-data-out ]; then
+            mkdir -p /data/.undone
+            move_all /data /data/.undone
+            checkpoint undo-data-out
+            note undo-data-in
+          fi
+          if [ "$$phase" = undo-data-in ]; then
+            move_all /data/.replaced /data
+            [ ! -d /data/.replaced ] || rmdir /data/.replaced
+            checkpoint undo-data-in
+            note undo-compose
+          fi
+          if [ "$$phase" = undo-compose ]; then
+            [ ! -f /here/compose.yaml.replaced ] || mv -f /here/compose.yaml.replaced /here/compose.yaml
+            checkpoint undo-compose
+            note undo-drop
+          fi
+          if [ "$$phase" = undo-drop ]; then
+            sql "drop database if exists jodmai_undone"
+            rm -rf /data/.undone
+            rm -f "$$state"
+          fi
+          echo "Back as it was before the restore. Start it: docker compose up -d --wait"
+          echo "Mail that arrived meanwhile comes back with: docker compose exec app jodmai resync"
+        }
+
+        finish_forget() {
+          sql "drop database if exists jodmai_replaced"
+          rm -rf /data/.replaced
+          rm -f /here/compose.yaml.replaced "$$state"
+          echo "What the restore replaced is removed."
+        }
+
+        clear_staging() {
+          sql "drop database if exists jodmai_restoring"
+          rm -rf /data/.restoring
+          rm -f /here/compose.yaml.restoring "$$state"
+        }
+
+        usage() {
+          echo "usage: docker compose run --rm restore NAME [--other-key] | --resume | --undo | --forget"
+          echo "Backups here:"
+          local folder
+          for folder in /backups/*/; do
+            folder=$${folder%/}
+            [[ $${folder##*/} == .* ]] || echo "  $${folder##*/}"
+          done
+        }
+
+        # After finishing what an earlier run began: a backup asked for by another name is not restored,
+        # and whatever was to follow (`&& docker compose up`) must not take it for done.
+        only_finished() {
+          [ -z "$$given" ] || [ "$$given" = "$$name" ] || fail "that is finished now; $$given was not restored. Run this again."
+        }
+
+        want='' given='' other_key=''
+        for word in "$$@"; do
+          case $$word in
+            --resume | --undo | --forget) want="$$want$${word#--}" ;;
+            --other-key) other_key=1 ;;
+            -*) usage >&2; exit 2 ;;
+            *)
+              [ -z "$$given" ] || { usage >&2; exit 2; }
+              given=$${word#backups/}
+              given=$${given%/}
+              ;;
+          esac
+        done
+        case "$$want/$$given" in
+          /?* | resume/ | undo/ | forget/) ;;
+          *) usage >&2; exit 2 ;;
+        esac
+
+        # The app can write into its data folder: nothing here is followed out of it.
+        for path in /data/.restoring /data/.replaced /data/.undone "$$state" "$$state.new"; do
+          [ ! -L "$$path" ] || untouched "$$path is a link: remove it first."
+        done
+        if [ -f "$$state" ]; then read -r phase name <"$$state" || true; fi
+
+        case $$phase in
+          staging)
+            clear_staging
+            echo "An earlier restore was cut off before anything was replaced. It is cleared away."
+            phase=''
+            ;;
+          swap-*)
+            echo "Finishing the restore of $$name, which was cut off."
+            finish_restore
+            restored
+            if [ "$$want" != undo ]; then
+              only_finished
+              exit 0
+            fi
+            ;;
+          undo-*)
+            echo "Finishing the undo, which was cut off."
+            finish_undo
+            only_finished
+            exit 0
+            ;;
+          forget)
+            finish_forget
+            [ -z "$$given" ] || fail "that is finished now; $$given was not restored. Run this again."
+            exit 0
+            ;;
+        esac
+
+        case $$want in
+          resume) echo "Nothing was cut off: there is nothing to finish."; exit 0 ;;
+          undo)
+            [ "$$phase" = swapped ] || fail "there is nothing to go back to: no restore is kept."
+            ! health >/dev/null || untouched "the app is running: stop it first with docker compose stop app."
+            note undo-db
+            finish_undo
+            exit 0
+            ;;
+          forget)
+            [ "$$phase" = swapped ] || fail "there is nothing to remove: no restore is kept."
+            case $$(health || true) in
+              *" 200 "*) ;;
+              *) fail "the app does not answer as healthy (docker compose up -d --wait). What was replaced is kept." ;;
+            esac
+            note forget
+            finish_forget
+            exit 0
+            ;;
+        esac
+
+        name=$$given
+        [[ $$name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$$ ]] || untouched "name a folder in backups, such as 2026-12-31_120000."
+        from=/backups/$$name
+        [ -d "$$from" ] && [ ! -L "$$from" ] || untouched "there is no backup called $$name."
+        for part in compose.yaml env jodmai.dump migration data.tar SHA256SUMS; do
+          [ -f "$$from/$$part" ] && [ ! -L "$$from/$$part" ] || untouched "the backup $$name is not complete: $$part is missing."
+        done
+        for part in compose.yaml env jodmai.dump migration data.tar; do
+          grep -q "  $$part\$$" "$$from/SHA256SUMS" || untouched "SHA256SUMS of $$name leaves $$part out."
+        done
+        (cd "$$from" && sha256sum --check --strict --status SHA256SUMS) || untouched "the backup $$name is damaged: a file does not match its checksum."
+        pg_restore --list "$$from/jodmai.dump" >/dev/null 2>&1 || untouched "the database in $$name cannot be read."
+        tar -tvf "$$from/data.tar" | awk '/^[lh]/ { links = 1 } END { exit links }' || untouched "the mail files in $$name cannot be read, or hold links."
+        [ -f /here/compose.yaml ] || untouched "there is no compose.yaml here."
+        [ -f /here/.env ] || untouched "there is no .env here: copy backups/$$name/env to .env first."
+        [ "$$phase" != swapped ] || untouched "what an earlier restore replaced is still kept: remove it with --forget, or go back to it with --undo."
+        ! has_db jodmai_replaced || untouched "a database jodmai_replaced is there, which no restore noted."
+        key_of() { { grep -E '^[[:space:]]*APP_KEY=' "$$1" || true; } | tail -n 1 | cut -d = -f 2- | tr -d "\"' \r"; }
+        if [ -z "$$other_key" ] && [ "$$(key_of /here/.env)" != "$$(key_of "$$from/env")" ]; then
+          untouched "the backup $$name was made with another APP_KEY than the one in .env: what Jodmai stores sealed (the keys of mail setup and notifications) could not be read. Copy the APP_KEY line of backups/$$name/env into .env and run this again, or add --other-key to restore without them."
+        fi
+        ! health >/dev/null || untouched "the app is running: stop it first with docker compose stop app."
+        made_by=$$(cat "$$from/migration")
+        runs=$$(sql "select coalesce(max(name), '') from schema_migrations" jodmai 2>/dev/null || true)
+        if [ -n "$$runs" ] && [[ $$made_by > $$runs ]]; then
+          ! grep -qE '^[[:space:]]+build:' "$$from/compose.yaml" || untouched "the backup $$name was made by a newer Jodmai than this one. Update first (git pull), then restore."
+          echo "The backup was made by a newer version: its compose.yaml comes back with it."
+        fi
+
+        echo "Reading $$name beside what is there."
+        trap 'clear_staging >/dev/null 2>&1 || true; echo "restore: it failed before anything was replaced. What was there is as it was; nothing was changed." >&2' EXIT
+        note staging
+        createdb -T template0 jodmai_restoring
+        checkpoint db-created
+        pg_restore --exit-on-error --no-owner -d jodmai_restoring "$$from/jodmai.dump"
+        checkpoint db-loaded
+        mkdir /data/.restoring
+        tar -C /data/.restoring -xf "$$from/data.tar"
+        checkpoint data-unpacked
+        rm -f /here/compose.yaml.restoring
+        cp "$$from/compose.yaml" /here/compose.yaml.restoring
+        chmod --reference=/here/compose.yaml /here/compose.yaml.restoring
+        sync
+        ! health >/dev/null || fail "the app was started meanwhile: stop it with docker compose stop app and run this again."
+        trap - EXIT
+        note swap-db
+        checkpoint swapping
+        finish_restore
+        restored
+      - restore
+
+networks:
+  # Fixed addresses for the two proxies, the only ones the app believes about a visitor.
+  front:
+    ipam:
+      config:
+        - subnet: 10.231.57.0/24
+          ip_range: 10.231.57.128/25
 
 volumes:
   data:
   db:
+  caddy:

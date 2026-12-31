@@ -25,7 +25,10 @@ test('recent mail is read with no network, and signing out forgets it', async ({
   } catch {}
   await receive(eml('Kept for the train', 'Platform four at nine.'));
   await page.goto('/inbox');
-  await expect(rows(page).filter({ hasText: 'Kept for the train' })).toBeVisible();
+  // The app fetches and indexes it after the poke: a busy machine takes more than a few seconds.
+  await expect(rows(page).filter({ hasText: 'Kept for the train' })).toBeVisible({
+    timeout: 20_000,
+  });
   // The copy is made once things are quiet; the worker keeps the app itself.
   await expect
     .poll(() => holding(page, 'Platform four at nine.'), { timeout: 30_000 })
