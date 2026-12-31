@@ -1,86 +1,95 @@
 name: release
 
+# Publishing a release builds nothing. It gives the version's names to the image that the release's
+# compose.yaml pins: the one main built from the tagged commit, after every check.
 on:
-  push:
-    tags: ['v*']
+  release:
+    types: [published]
 
 permissions:
   contents: read
-  packages: write
 
 env:
   IMAGE: ghcr.io/loneexile/jodmai
 
 jobs:
-  # Nothing is published from a commit that fails its checks.
-  ci:
-    uses: ./.github/workflows/ci.yml
-
-  # One native build per architecture, pushed by digest.
-  build:
-    needs: ci
-    strategy:
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            platform: linux/amd64
-          - runner: ubuntu-24.04-arm
-            platform: linux/arm64
-    runs-on: ${{ matrix.runner }}
+  name-image:
+    if: startsWith(github.event.release.tag_name, 'v') && github.repository == 'LoneExile/jodmai'
+    permissions:
+      contents: read
+      packages: write
+      attestations: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        id: build
-        with:
-          context: .
-          platforms: ${{ matrix.platform }}
-          sbom: true
-          provenance: mode=max
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-      - name: Keep the digest
+          fetch-depth: 0
+      - name: Read the image the release names
+        id: release
+        shell: bash
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: mkdir digests && touch "digests/${DIGEST#sha256:}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: digest-${{ matrix.runner }}
-          path: digests/*
-
-  # One manifest naming both, under the version tags.
-  publish:
-    needs: build
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: digest-*
-          merge-multiple: true
-          path: digests
+          GH_TOKEN: ${{ github.token }}
+          # Passed as data: nothing a tag or a release says is pasted into a script.
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          number='(0|[1-9][0-9]*)'
+          if ! [[ $TAG =~ ^v$number\.$number\.$number$ ]]; then
+            echo 'The tag is not vX.Y.Z.' >&2
+            exit 1
+          fi
+          version=${TAG#v}
+          packaged=$(jq -r .version packages/server/package.json)
+          if [ "$packaged" != "$version" ]; then
+            echo "The tag says $version, the tagged commit says $packaged." >&2
+            exit 1
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern compose.yaml --output "$RUNNER_TEMP/compose.yaml"
+          image=$(sed -n "s|^ *image: *\(${IMAGE}[^ #\"']*\).*|\1|p" "$RUNNER_TEMP/compose.yaml" | sort -u)
+          if ! [[ $image =~ ^${IMAGE}:${version}@(sha256:[0-9a-f]{64})$ ]]; then
+            echo "compose.yaml does not name one image of $version by digest." >&2
+            exit 1
+          fi
+          echo "digest=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        id: meta
-        with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-      - name: Create the manifest
-        working-directory: digests
+      - name: Check where the image was built, then add the version's names
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+          DIGEST: ${{ steps.release.outputs.digest }}
         run: |
-          tags=$(jq -r '.tags | map("-t " + .) | join(" ")' <<<"$DOCKER_METADATA_OUTPUT_JSON")
-          # Word splitting is intended: one argument per tag and per digest.
-          docker buildx imagetools create $tags $(printf "$IMAGE@sha256:%s " *)
+          # Built by ci.yml on main, from the very commit that is tagged.
+          gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+            --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --deny-self-hosted-runners
+          version=${TAG#v}
+          minor=${version%.*}
+          major=${version%%.*}
+          # The newest release among the tags that match, so that an older line is not moved back.
+          newest() { git tag -l "$1" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed -n 1p; }
+          names=("$version")
+          # A pre-release is named by its version alone.
+          if [ "$PRERELEASE" != true ]; then
+            if [ "$(newest "v$minor.*")" = "$TAG" ]; then names+=("$minor"); fi
+            # No tag "0": below 1.0 a minor version may break what the one before did.
+            if [ "$major" != 0 ] && [ "$(newest "v$major.*")" = "$TAG" ]; then names+=("$major"); fi
+            if [ "$(newest 'v*')" = "$TAG" ]; then names+=(latest); fi
+          fi
+          tags=()
+          for name in "${names[@]}"; do tags+=(-t "$IMAGE:$name"); done
+          docker buildx imagetools create --prefer-index=false "${tags[@]}" "$IMAGE@$DIGEST"
+          for name in "${names[@]}"; do
+            found=$(docker buildx imagetools inspect "$IMAGE:$name" --format '{{json .Manifest}}' | jq -r .digest)
+            [ "$found" = "$DIGEST" ] || { echo "$name is $found, not $DIGEST" >&2; exit 1; }
+          done
+          echo "\`$IMAGE@$DIGEST\` is now also named: ${names[*]}" >> "$GITHUB_STEP_SUMMARY"
