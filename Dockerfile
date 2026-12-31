@@ -28,7 +28,8 @@ COPY --from=build /app/packages/web/dist web
 COPY test/corpus/demo demo
 RUN printf '#!/bin/sh\nexec node /app/dist/cli.js "$@"\n' > /usr/local/bin/jodmai \
   && chmod 755 /usr/local/bin/jodmai \
-  && mkdir /data && chown node:node /data
+  && mkdir /data && chown node:node /data \
+  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 WEB_DIR=/app/web DATA_DIR=/data
 USER node
 EXPOSE 3000
