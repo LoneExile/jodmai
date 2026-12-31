@@ -6,10 +6,10 @@ import {
   EyeOff,
   Globe,
   MonitorSmartphone,
-  PanelLeft,
   Signature as Pen,
   ShieldAlert,
   ShieldBan,
+  SunMoon,
 } from 'lucide-react';
 import { fetchSetupState, type Me } from '../../api/auth.ts';
 import { NeedsServer } from '../../components/NeedsServer.tsx';
@@ -18,9 +18,9 @@ import { useLayout } from '../../layout.tsx';
 import { navigate } from '../../navigate.ts';
 import { Account } from '../desk/Rail.tsx';
 import { Addresses } from './Addresses.tsx';
+import { Appearance } from './Appearance.tsx';
 import { Blocked } from './Blocked.tsx';
 import { Devices } from './Devices.tsx';
-import { Layout } from './Layout.tsx';
 import { Notifications } from './Notifications.tsx';
 import { RemoteImages } from './RemoteImages.tsx';
 import { Signature } from './Signature.tsx';
@@ -40,14 +40,22 @@ const PAGES = [
     Page: Devices,
     alone: true,
   },
-  { path: '/settings/layout', name: 'Layout', Icon: PanelLeft, Page: Layout },
+  {
+    path: '/settings/appearance',
+    name: 'Appearance',
+    Icon: SunMoon,
+    Page: Appearance,
+    alone: true,
+  },
 ];
 
 export function Settings({ me, path }: { me: Me; path: string }) {
   const { mail } = useLayout();
   // Where the app sets mail up itself, this is the way back to it: to check it, or undo it.
   const setup = useQuery({ queryKey: ['setup'], queryFn: fetchSetupState });
-  const shown = PAGES.find((page) => page.path === path) ?? (PAGES[0] as (typeof PAGES)[number]);
+  // The page was called Layout: its old address still leads to it.
+  const at = path === '/settings/layout' ? '/settings/appearance' : path;
+  const shown = PAGES.find((page) => page.path === at) ?? (PAGES[0] as (typeof PAGES)[number]);
   return (
     <div className="flex h-full flex-col md:flex-row">
       <nav

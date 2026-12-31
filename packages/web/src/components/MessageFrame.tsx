@@ -1,6 +1,7 @@
 /** A sender's HTML, shut in a frame of its own, with an edge nothing inside can cross. */
-import { useEffect, useRef, useState } from 'react';
-import { frameDocument, SANDBOX } from './frame.ts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDark } from '../theme.ts';
+import { darkMedia, frameDocument, SANDBOX } from './frame.ts';
 
 /** Content that grows with its frame would otherwise do so for ever. */
 const MOST_FITS = 40;
@@ -21,12 +22,27 @@ export function MessageFrame({
   onShown,
 }: {
   html: string;
-  /** Follows a dark scheme; otherwise it is shown on white as sent. */
+  /** Follows the app into the dark; otherwise it is shown on white as sent. */
   themed: boolean;
   onShown: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [loaded, setLoaded] = useState(0);
+  const dark = useDark() && themed;
+  // Written into the frame as it is made. A later change of theme only switches a sheet there:
+  // writing the frame again would fetch its pictures again and lose the reader's place.
+  const atWriting = useRef(dark);
+  atWriting.current = dark;
+  const written = useMemo(
+    () => frameDocument(html, window.location.origin, themed, atWriting.current),
+    [html, themed],
+  );
+
+  useEffect(() => {
+    const sheet =
+      frame.current?.contentDocument?.head.querySelector<HTMLStyleElement>('style[media]');
+    if (loaded && sheet) sheet.media = darkMedia(dark);
+  }, [loaded, dark]);
 
   useEffect(() => {
     const element = frame.current;
@@ -113,7 +129,7 @@ export function MessageFrame({
         title="Message"
         sandbox={SANDBOX}
         referrerPolicy="no-referrer"
-        srcDoc={frameDocument(html, window.location.origin, themed)}
+        srcDoc={written}
         onLoad={() => setLoaded((count) => count + 1)}
         className="block w-full border-0"
       />

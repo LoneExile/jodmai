@@ -266,8 +266,10 @@ Nothing happens until you press it.
 A mail that would hold up the page, being very long or very elaborately built, is shown as its text,
 and styles that would do the same are ignored.
 
-On a dark screen a mail that sets no colour of its own is dark too, with a button to read it on
-white. One that sets any colour is shown on white, as sent.
+Jodmai is light or dark as your device is, or as you say under Settings, **Appearance** (also
+`Ctrl`/`Cmd` `K`, then "Theme"); each device keeps its own choice. In the dark, a mail that sets no
+colour of its own is dark too, with a button to read it on white. One that sets any colour is shown
+on white, as sent.
 
 Mail from a sender you block is still taken in and kept, in Spam. You can undo it at once, or later
 under Settings, Blocked senders.
