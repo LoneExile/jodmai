@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { localDrafts } from '../drafts/store.ts';
 import { forgetSetup } from '../views/setup/progress.ts';
 import { noteRemoval } from './removed.ts';
+import { stored } from './stored.ts';
 
 const STORE = 'jodmai-mail';
 const SAVED_AT = 'jodmai.savedAt';
@@ -25,10 +26,14 @@ export async function kept(path: string): Promise<unknown> {
 
 /** Nothing of his mail stays. Whoever is still writing into it writes into what is gone. */
 export async function wipe(): Promise<void> {
-  globalThis.localStorage?.removeItem(SAVED_AT);
-  // Nor words typed under a conversation that no draft holds yet.
-  for (const key of Object.keys(globalThis.localStorage ?? {})) {
-    if (key.startsWith('jodmai.line.')) localStorage.removeItem(key);
+  try {
+    localStorage.removeItem(SAVED_AT);
+    // Nor words typed under a conversation that no draft holds yet.
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('jodmai.line.')) localStorage.removeItem(key);
+    }
+  } catch {
+    // Blocked: nothing was ever kept there.
   }
   if ('caches' in globalThis) await caches.delete(STORE);
   // Drafts the server has too are copies of it. What is only here is his writing, and stays.
@@ -39,13 +44,17 @@ export async function wipe(): Promise<void> {
   }
 }
 
-export const contacted = () => localStorage.setItem(CONTACT, String(Date.now()));
+export const contacted = () => {
+  try {
+    localStorage.setItem(CONTACT, String(Date.now()));
+  } catch {
+    // A browser that blocks its storage keeps no mail either: there is nothing to age.
+  }
+};
 
 /** Whether the server has been out of reach too long for mail to stay here. */
 export function isStale(): boolean {
-  const last =
-    Number(globalThis.localStorage?.getItem(CONTACT)) ||
-    Date.parse(globalThis.localStorage?.getItem(SAVED_AT) ?? '');
+  const last = Number(stored(CONTACT)) || Date.parse(stored(SAVED_AT) ?? '');
   return Date.now() - last > ALONE_MS;
 }
 
@@ -73,7 +82,7 @@ export async function leaveBehind(ended: boolean): Promise<void> {
 
 /** Null until he has answered for this device. */
 export function keeping(): boolean | null {
-  const said = globalThis.localStorage?.getItem(KEEP) ?? null;
+  const said = stored(KEEP);
   return said === null ? null : said === 'yes';
 }
 
@@ -120,9 +129,7 @@ export const subscribe = (told: () => void) => {
 
 /** When the kept mail was saved, while the server does not answer; else null. */
 export const useOfflineSince = () =>
-  useSyncExternalStore(subscribe, () =>
-    reachable ? null : (localStorage.getItem(SAVED_AT) ?? ''),
-  );
+  useSyncExternalStore(subscribe, () => (reachable ? null : (stored(SAVED_AT) ?? '')));
 
 export const useOffline = () => useOfflineSince() !== null;
 export const useKeeping = () => useSyncExternalStore(subscribe, keeping);

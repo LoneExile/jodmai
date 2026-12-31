@@ -6,6 +6,15 @@
  */
 :root {
   color-scheme: light dark;
+}
+
+/*
+ * The colours, on the page and on whatever is drawn in a scheme of its own (`own-scheme`, the
+ * theme previews). The build turns `light-dark()` into variables that take their value where
+ * these are declared, so a part with another scheme has to declare them again.
+ */
+:root,
+.own-scheme {
   --bg: light-dark(#ffffff, #15171c);
   --bg-subtle: light-dark(#f4f5f8, #101216);
   --bg-raised: light-dark(#ffffff, #1d2027);

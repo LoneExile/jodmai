@@ -254,7 +254,7 @@ test('G then L changes the layout without a reload and stores only the choice', 
 test('the choice is made in the settings and is the account’s', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
   await page.getByRole('radio', { name: 'Talk' }).check();
   await expect(page.getByRole('radio', { name: 'Talk' })).toBeChecked();
   await page.getByRole('button', { name: 'Back to mail' }).click();

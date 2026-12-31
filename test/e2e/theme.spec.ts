@@ -7,7 +7,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
-import { eml, jodmai, mailbox, read, root, signIn } from './mail.ts';
+import { contrast, eml, jodmai, mailbox, read, root, signIn } from './mail.ts';
 
 const html = (subject: string, body: string) => eml(subject, body, { type: 'text/html' });
 
@@ -59,19 +59,6 @@ const painted = (themedOnly: boolean) => {
   }
   return found;
 };
-
-/** The contrast of two opaque colours as WCAG measures it. */
-function contrast(one: string, other: string): number {
-  const light = (colour: string) => {
-    const [r = 0, g = 0, b = 0] = (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map((part) => {
-      const value = Number(part) / 255;
-      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-    });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  };
-  const [high, low] = [light(one), light(other)].sort((a, b) => b - a) as [number, number];
-  return (high + 0.05) / (low + 0.05);
-}
 
 async function opened(page: Page, subject: string) {
   await page.goto('/inbox');

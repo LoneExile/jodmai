@@ -6,6 +6,7 @@ import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useLayout } from '../layout.tsx';
 import { navigate } from '../navigate.ts';
+import { chooseTheme, THEMES, type Theme } from '../theme.ts';
 import { held, TYPING, useKeys } from '../views/desk/keys.ts';
 import { Button } from './Button.tsx';
 import { useCompose } from './ComposeProvider.tsx';
@@ -228,6 +229,10 @@ export function Shortcuts() {
       name: layout === 'desk' ? 'Switch to Talk' : 'Switch to Desk',
       run: () => choose(layout === 'desk' ? 'talk' : 'desk'),
     },
+    ...(Object.keys(THEMES) as Theme[]).map((theme) => ({
+      name: `Theme: ${THEMES[theme].name}`,
+      run: () => chooseTheme(theme),
+    })),
     { name: 'Settings', run: () => navigate('/settings/notifications') },
     { name: 'Keyboard help', run: () => setOpen('help') },
   ];
