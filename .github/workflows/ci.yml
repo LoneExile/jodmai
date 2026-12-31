@@ -190,6 +190,15 @@ jobs:
             platform: linux/arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    # Others can read this repository's image, logs, artifacts and job summaries, and buildx by
+    # itself gives BuildKit the whole event of the run, with its addresses, to write into what it
+    # records about a build. So BuildKit is not given it, and there is no provenance or SBOM of
+    # buildx's own, no build record and no summary. The publish job's attestation says where the
+    # image was built.
+    env:
+      BUILDX_METADATA_PROVENANCE: disabled
+      DOCKER_BUILD_RECORD_UPLOAD: false
+      DOCKER_BUILD_SUMMARY: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,23 +206,104 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           version: v0.39.1
+          driver-opts: provenance-add-gha=false
+      - name: Build the image, publishing nothing yet
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          sbom: false
+          provenance: false
+          outputs: type=oci,dest=${{ runner.temp }}/image,tar=false
+      # Every file and document of the finished image, whatever is attached to it included. An
+      # address passes if it names nobody, or if one of the installed dependencies carries it (the
+      # bundles keep their authors' notices). The base image's own layers are not ours to check.
+      - name: Refuse an address the image has no business carrying
+        id: checked
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          cd "$RUNNER_TEMP"
+          docker buildx build --target build --load --quiet --tag dependencies "$GITHUB_WORKSPACE" > /dev/null
+          docker run --rm dependencies grep -rhoaE '[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}' /app/node_modules | sort -u > theirs
+          base=$(sed -n 's/^FROM \([^ ]*\)$/\1/p' "$GITHUB_WORKSPACE/Dockerfile" | tail -1)
+          manifest=$(docker buildx imagetools inspect --raw "$base" |
+            jq -r --arg arch "${PLATFORM#linux/}" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest')
+          docker buildx imagetools inspect --raw "${base%:*}@$manifest" | jq -r '.layers[].digest' > base-layers
+          python3 - image theirs base-layers <<'EOF'
+          import gzip, hashlib, io, os, re, sys, tarfile
+
+          layout, theirs, base_layers = sys.argv[1:]
+          ADDRESS = re.compile(rb'[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}')
+          NOBODY = re.compile(
+              r'(?:\d+\+)?[\w-]+(?:\[bot\])?@users\.noreply\.github\.com|noreply@github\.com'
+              r'|.*@(?:[\w.-]+\.)?(?:example\.(?:com|net|org)|example|test|invalid|localhost)'
+              r'|.*\.(?:png|jpe?g|gif|svg|webp|ico)'
+          )
+          known = {line.strip().lower() for line in open(theirs)}
+          skip = set(open(base_layers).read().split())
+          found = {}
+          looked = 0
+
+          def look(where, data):
+              global looked
+              looked += 1
+              if data[:2] == b'\x1f\x8b':
+                  data = gzip.decompress(data)
+              if data[:4] == b'\x28\xb5\x2f\xfd':
+                  sys.exit(f'refused: {where} is zstd, which this check cannot read')
+              if data[257:262] == b'ustar':
+                  with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                      for member in tar:
+                          look(member.path, f'{member.path} {member.linkpath}'.encode())
+                          if member.isfile():
+                              look(member.path, tar.extractfile(member).read())
+              # A tar is read as it lies too: owner names and PAX records are only in its headers.
+              for raw in ADDRESS.findall(data):
+                  address = raw.decode().lower()
+                  if address not in known and not NOBODY.fullmatch(address):
+                      found.setdefault(address, set()).add(where)
+
+          with open(os.path.join(layout, 'index.json'), 'rb') as file:
+              index = file.read()
+          look('index.json', index)
+          blobs = os.path.join(layout, 'blobs', 'sha256')
+          for name in os.listdir(blobs):
+              if f'sha256:{name}' not in skip:
+                  with open(os.path.join(blobs, name), 'rb') as file:
+                      look(name[:12], file.read())
+          # This log is public too: say which address by its hash, never by itself.
+          for address, where in sorted(found.items()):
+              places = ', '.join(sorted(ADDRESS.sub(b'<address>', w.encode()).decode() for w in where)[:5])
+              print(f'refused: address with sha256 {hashlib.sha256(address.encode()).hexdigest()[:16]} in {places}', file=sys.stderr)
+          if found:
+              sys.exit(1)
+          print(f'{looked} files and documents checked: no address but a dependency\'s own')
+          EOF
+          echo "digest=$(jq -r '.manifests[0].digest' image/index.json)" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      # From the cache of the build above: the same bytes, or the job fails here and the digest
+      # that was pushed gets no name.
+      - name: Push the image that was checked
         id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: ${{ matrix.platform }}
-          sbom: true
-          provenance: mode=max
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          sbom: false
+          provenance: false
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,oci-mediatypes=true,push=true
       - name: Keep the digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: mkdir digests && touch "digests/${DIGEST#sha256:}"
+          CHECKED: ${{ steps.checked.outputs.digest }}
+        run: |
+          [ "$DIGEST" = "$CHECKED" ] || { echo "Pushed $DIGEST, checked $CHECKED." >&2; exit 1; }
+          mkdir digests && touch "digests/${DIGEST#sha256:}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digest-${{ matrix.runner }}
@@ -239,6 +329,7 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           version: v0.39.1
+          driver-opts: provenance-add-gha=false
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
