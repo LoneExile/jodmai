@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 448" width="420" height="553" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+<title id="t">The way of a mail, in and out</title>
+<desc id="d">Another person writes to you. Cloudflare takes the mail in and keeps it, also while your server is off. Your server, running Jodmai, fetches it: nothing delivers mail to it. You read it in a browser over HTTPS. When you press Send, your server hands your mail to Cloudflare, which delivers it to the other person.</desc>
+<rect x="12" y="8" width="316" height="55" rx="10" fill="#1d2027" stroke="#3d444d" stroke-width="1"/>
+<text x="170.0" y="31" fill="#eceef3" font-size="15" font-weight="700" text-anchor="middle">Another person</text>
+<text x="170.0" y="51" fill="#a8afbd" font-size="13.5" font-weight="400" text-anchor="middle">needs no Jodmai: any mail program will do</text>
+<path d="M120 67V113.5" stroke="#a8afbd" stroke-width="1.5" fill="none"/><path d="M115 110L120 117L125 110Z" fill="#a8afbd"/>
+<path d="M220 117V70.5" stroke="#a8afbd" stroke-width="1.5" fill="none"/><path d="M215 74L220 67L225 74Z" fill="#a8afbd"/>
+<text x="108" y="88" fill="#eceef3" font-size="13" font-weight="400" text-anchor="end">writes</text>
+<text x="108" y="106" fill="#eceef3" font-size="13" font-weight="400" text-anchor="end">to you</text>
+<text x="232" y="88" fill="#eceef3" font-size="13" font-weight="400" text-anchor="start">Cloudflare</text>
+<text x="232" y="106" fill="#eceef3" font-size="13" font-weight="400" text-anchor="start">delivers it</text>
+<rect x="12" y="121" width="316" height="74" rx="10" fill="#1d2027" stroke="#3d444d" stroke-width="1"/>
+<text x="170.0" y="144" fill="#eceef3" font-size="15" font-weight="700" text-anchor="middle">Cloudflare</text>
+<text x="170.0" y="164" fill="#a8afbd" font-size="13.5" font-weight="400" text-anchor="middle">Takes your mail in and keeps it,</text>
+<text x="170.0" y="183" fill="#a8afbd" font-size="13.5" font-weight="400" text-anchor="middle">also while your server is off</text>
+<path d="M120 199V245.5" stroke="#93aeff" stroke-width="2" fill="none"/><path d="M115 242L120 249L125 242Z" fill="#93aeff"/>
+<path d="M220 249V202.5" stroke="#a8afbd" stroke-width="1.5" fill="none"/><path d="M215 206L220 199L225 206Z" fill="#a8afbd"/>
+<text x="108" y="220" fill="#93aeff" font-size="13" font-weight="700" text-anchor="end">your server</text>
+<text x="108" y="238" fill="#93aeff" font-size="13" font-weight="700" text-anchor="end">fetches it</text>
+<text x="232" y="220" fill="#eceef3" font-size="13" font-weight="400" text-anchor="start">your server</text>
+<text x="232" y="238" fill="#eceef3" font-size="13" font-weight="400" text-anchor="start">hands it over</text>
+<rect x="12" y="253" width="316" height="74" rx="10" fill="#1d2027" stroke="#93aeff" stroke-width="2"/>
+<text x="170.0" y="276" fill="#eceef3" font-size="15" font-weight="700" text-anchor="middle">Your server, running Jodmai</text>
+<text x="170.0" y="296" fill="#a8afbd" font-size="13.5" font-weight="400" text-anchor="middle">Fetches its mail itself.</text>
+<text x="170.0" y="315" fill="#a8afbd" font-size="13.5" font-weight="400" text-anchor="middle">Nothing delivers mail to it.</text>
+<path d="M120 331V377.5" stroke="#a8afbd" stroke-width="1.5" fill="none"/><path d="M115 374L120 381L125 374Z" fill="#a8afbd"/>
+<path d="M220 381V334.5" stroke="#a8afbd" stroke-width="1.5" fill="none"/><path d="M215 338L220 331L225 338Z" fill="#a8afbd"/>
+<text x="108" y="352" fill="#eceef3" font-size="13" font-weight="400" text-anchor="end">you read it</text>
+<text x="108" y="370" fill="#eceef3" font-size="13" font-weight="400" text-anchor="end">over HTTPS</text>
+<text x="232" y="352" fill="#eceef3" font-size="13" font-weight="400" text-anchor="start">you press</text>
+<text x="232" y="370" fill="#eceef3" font-size="13" font-weight="400" text-anchor="start">Send</text>
+<rect x="12" y="385" width="316" height="55" rx="10" fill="#1d2027" stroke="#3d444d" stroke-width="1"/>
+<text x="170.0" y="408" fill="#eceef3" font-size="15" font-weight="700" text-anchor="middle">You</text>
+<text x="170.0" y="428" fill="#a8afbd" font-size="13.5" font-weight="400" text-anchor="middle">in a browser, on a computer or a phone</text>
+</svg>
