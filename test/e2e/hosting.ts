@@ -5,7 +5,7 @@
  * Uses its own folders and compose projects, and removes them, volumes included.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   cpSync,
@@ -262,6 +262,79 @@ try {
   );
   for (const profile of ['https', 'tunnel']) main.ok(['--profile', profile, 'config', '-q']);
 
+  step('a tunnel without its token, or with one that gets nowhere, does not look started');
+  // Nothing leaves this machine: the proxies' network gets no way out, and the token is made up.
+  const override = readFileSync(join(main.dir, 'compose.override.yaml'), 'utf8');
+  appendFileSync(
+    join(main.dir, 'compose.override.yaml'),
+    'networks:\n  front:\n    internal: true\n',
+  );
+  main.ok(['down']);
+  const madeUp = { a: '0'.repeat(32), t: randomUUID(), s: randomBytes(32).toString('base64') };
+  for (const [what, token] of [
+    ['no token', ''],
+    ['a token that gets nowhere', Buffer.from(JSON.stringify(madeUp)).toString('base64')],
+  ] as const) {
+    writeFileSync(
+      join(main.dir, '.env'),
+      `${settings}COMPOSE_PROFILES=tunnel\nTUNNEL_TOKEN=${token}\nTRUSTED_PROXY=10.231.57.11\nTRUSTED_PROXY_HEADER=CF-Connecting-IP\n`,
+    );
+    const up = main.run(['up', '-d', '--wait', '--no-build']);
+    check(
+      up.status !== 0 && /tunnel-1 is unhealthy/.test(up.out),
+      `${what}: ${up.status}\n${up.out}`,
+    );
+    // What CONTRIBUTING tells him to look for.
+    const said = main.ok(['logs', 'tunnel']);
+    check(token !== '' || /requires the ID or name of the tunnel/.test(said), `${what}:\n${said}`);
+  }
+  // Connected cannot be had without Cloudflare: the health check itself is asked of a stand-in.
+  const { healthcheck, image: connector } = (
+    JSON.parse(main.ok(['--profile', 'tunnel', 'config', '--format', 'json'])) as {
+      services: { tunnel: { image: string; healthcheck: { test: string[] } } };
+    }
+  ).services.tunnel;
+  const [, command = '', ...args] = healthcheck.test;
+  for (const [answer, healthy] of [
+    [200, true],
+    [503, false],
+  ] as const) {
+    const stub = 'jodmai-hosting-ready';
+    const serve = `require('http').createServer((q,s)=>{s.statusCode=q.url==='/ready'?${answer}:404;s.end('{}')}).listen(2000,'127.0.0.1')`;
+    execFileSync('docker', [
+      'run',
+      '-d',
+      '--name',
+      stub,
+      '--network',
+      'none',
+      image,
+      'node',
+      '-e',
+      serve,
+    ]);
+    try {
+      execFileSync('sleep', ['1']);
+      const asked = spawnSync('docker', [
+        'run',
+        '--rm',
+        '--network',
+        `container:${stub}`,
+        '--entrypoint',
+        command,
+        connector,
+        ...args,
+      ]);
+      check((asked.status === 0) === healthy, `the health check says ${asked.status} to ${answer}`);
+    } finally {
+      execFileSync('docker', ['rm', '-f', stub]);
+    }
+  }
+  main.ok(['down']);
+  writeFileSync(join(main.dir, 'compose.override.yaml'), override);
+  writeFileSync(join(main.dir, '.env'), settings);
+  main.ok(['up', '-d', '--wait', '--no-build']);
+
   step('behind its own certificate, a forged header counts for nothing');
   appendFileSync(
     join(main.dir, '.env'),
@@ -311,11 +384,17 @@ try {
   const changed = held(main);
   check(changed !== saved, 'nothing changed');
 
+  const startAgain = 'start it again with: docker compose up -d --wait';
   const refused = (name: string, args: string[], why: RegExp) => {
     const before = held(main);
     const { status, out } = main.restore(...args);
     check(status !== 0 && why.test(out), `${name}: status ${status}\n${out}`);
     check(out.includes('Nothing was changed'), `${name} does not say nothing was changed:\n${out}`);
+    const stopped = !main
+      .ok(['ps', '--status', 'running', '--services'])
+      .split('\n')
+      .includes('app');
+    check(out.includes(startAgain) === stopped, `${name}, how to start again:\n${out}`);
     check(held(main) === before, `${name}: something changed`);
     clean(main, name);
     return out;
@@ -326,6 +405,8 @@ try {
   main.ok(['stop', 'app']);
 
   step('restore refuses what is not a whole, sound backup of this app and key');
+  const unnamed = main.restore();
+  check(unnamed.status === 2 && unnamed.out.includes(startAgain), `no name given:\n${unnamed.out}`);
   const truncate = (part: string) => (dir: string) => {
     const bytes = readFileSync(join(dir, part));
     writeFileSync(join(dir, part), bytes.subarray(0, bytes.length - 100));
@@ -609,7 +690,7 @@ ${small(volume, size)}`,
     ]);
     const out = full.restore(backup);
     check(
-      out.status !== 0 && /[Nn]othing was changed/.test(out.out),
+      out.status !== 0 && /[Nn]othing was changed/.test(out.out) && out.out.includes(startAgain),
       `full ${what}: ${out.status}\n${out.out}`,
     );
     // Room again: the database is as it was, and the next run clears what was left and works.

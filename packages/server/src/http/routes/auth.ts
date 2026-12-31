@@ -72,9 +72,15 @@ export function authRoutes(deps: Deps): Hono<Env> {
   };
 
   // `guided`: mail is not set up by the environment, so the app goes on to set it up.
+  // `codeInLog`: no code was given, so the one made at the start was printed there.
   // `sso`: a provider is configured, so signing in through it is offered.
   routes.get('/setup/state', async (c) =>
-    c.json({ claimed: await isClaimed(db), guided: !config.mail, sso: !!config.oidc }),
+    c.json({
+      claimed: await isClaimed(db),
+      guided: !config.mail,
+      sso: !!config.oidc,
+      codeInLog: !config.setupCode,
+    }),
   );
 
   routes.post('/setup/register/options', async (c) => {

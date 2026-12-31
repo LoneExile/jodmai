@@ -91,8 +91,8 @@ const secrets = () => ({
 });
 
 function envFile(at: Address, way: Way, token: string, made: ReturnType<typeof secrets>): string {
-  // A tunnel with no token yet would only restart for ever: it stays off.
-  const inFront = way === 'https' ? 'https' : token ? 'tunnel' : null;
+  // A tunnel stays on without its token: an address that cannot answer must not look started.
+  const inFront = way === 'https' || way === 'tunnel' ? way : null;
   return [
     '# Written by `docker compose run --rm setup`. Keep it private, and keep a copy:',
     '# without APP_KEY what Jodmai stores sealed cannot be read.',
@@ -213,11 +213,7 @@ export async function setup(folder: string, args: string[], io: Io): Promise<num
   say('Wrote .env in this folder.');
   say(`Your setup code: ${made.SETUP_CODE}`);
   if (way === 'tunnel' && !token) {
-    say(`The tunnel is off. When you have its token, set in .env:
-  COMPOSE_PROFILES=tunnel
-  TUNNEL_TOKEN=<the token>
-  TRUSTED_PROXY=${PROXY.tunnel}
-  TRUSTED_PROXY_HEADER=${HEADER}`);
+    say(`The tunnel has no token yet. Before you start, paste it in .env after TUNNEL_TOKEN=.`);
   }
   if (way === 'proxy') {
     say('Point your proxy at this computer’s port 3000. See "Other ways in" for TRUSTED_PROXY.');

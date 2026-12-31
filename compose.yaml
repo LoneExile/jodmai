@@ -137,9 +137,16 @@ services:
     image: cloudflare/cloudflared:2026.12.2
     profiles: [tunnel]
     restart: unless-stopped
-    command: tunnel --no-autoupdate run
+    command: tunnel --no-autoupdate --metrics 127.0.0.1:2000 run
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    # Healthy only while it is connected to Cloudflare; `docker compose logs tunnel` says why not.
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:2000", "ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     read_only: true
     cap_drop:
       - ALL
@@ -241,7 +248,9 @@ services:
         phase='' name=''
 
         fail() { echo "restore: $$*" >&2; exit 1; }
-        untouched() { fail "$$* Nothing was changed."; }
+        # What to type when a refusal leaves the app stopped, as the steps to restore do.
+        again() { health >/dev/null || printf ' Jodmai is stopped; start it again with: docker compose up -d --wait'; }
+        untouched() { fail "$$* Nothing was changed.$$(again)"; }
         sql() { psql -qAt -v ON_ERROR_STOP=1 -d "$${2:-postgres}" -c "$$1"; }
         # A database that does not answer is not a database that is not there.
         has_db() {
@@ -369,6 +378,9 @@ services:
             folder=$${folder%/}
             [[ $${folder##*/} == .* ]] || echo "  $${folder##*/}"
           done
+          local hint
+          hint=$$(again)
+          [ -z "$$hint" ] || echo "$${hint# }"
         }
 
         # After finishing what an earlier run began: a backup asked for by another name is not restored,
@@ -432,14 +444,14 @@ services:
         case $$want in
           resume) echo "Nothing was cut off: there is nothing to finish."; exit 0 ;;
           undo)
-            [ "$$phase" = swapped ] || fail "there is nothing to go back to: no restore is kept."
+            [ "$$phase" = swapped ] || fail "there is nothing to go back to: no restore is kept.$$(again)"
             ! health >/dev/null || untouched "the app is running: stop it first with docker compose stop app."
             note undo-db
             finish_undo
             exit 0
             ;;
           forget)
-            [ "$$phase" = swapped ] || fail "there is nothing to remove: no restore is kept."
+            [ "$$phase" = swapped ] || fail "there is nothing to remove: no restore is kept.$$(again)"
             case $$(health || true) in
               *" 200 "*) ;;
               *) fail "the app does not answer as healthy (docker compose up -d --wait). What was replaced is kept." ;;
@@ -480,7 +492,7 @@ services:
         fi
 
         echo "Reading $$name beside what is there."
-        trap 'clear_staging >/dev/null 2>&1 || true; echo "restore: it failed before anything was replaced. What was there is as it was; nothing was changed." >&2' EXIT
+        trap 'clear_staging >/dev/null 2>&1 || true; echo "restore: it failed before anything was replaced. What was there is as it was; nothing was changed.$$(again)" >&2' EXIT
         note staging
         createdb -T template0 jodmai_restoring
         checkpoint db-created

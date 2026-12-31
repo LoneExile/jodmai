@@ -9,7 +9,7 @@ import { get, post } from './client.ts';
 export type Me = { id: string; name: string; role: 'owner' | 'member' };
 
 export const fetchSetupState = () =>
-  get<{ claimed: boolean; guided: boolean; sso: boolean }>('/setup/state');
+  get<{ claimed: boolean; guided: boolean; sso: boolean; codeInLog: boolean }>('/setup/state');
 export const fetchMe = () => get<Me>('/me');
 export const signOut = () => post('/auth/logout');
 

@@ -62,16 +62,18 @@ function SignedIn({
       navigator.serviceWorker?.removeEventListener('message', clicked);
     };
   }, [setFirstRun]);
+  const settingUp = path === '/setup' || firstRun;
   return (
     <LayoutProvider path={path}>
-      {path === '/setup' || firstRun ? (
+      {settingUp ? (
         <MailSetup me={me} />
       ) : path.startsWith('/settings') ? (
         <Settings me={me} path={path} />
       ) : (
         <Mail me={me} />
       )}
-      <KeepChoice />
+      {/* Asked in the mail, not over setup: it would cover the way out of each step. */}
+      {!settingUp && <KeepChoice />}
     </LayoutProvider>
   );
 }
@@ -87,7 +89,8 @@ export function App() {
   });
 
   if (setup.data?.claimed === false) {
-    return <Setup guided={setup.data.guided} onClaimed={() => setFirstRun(true)} />;
+    const { guided, codeInLog } = setup.data;
+    return <Setup guided={guided} codeInLog={codeInLog} onClaimed={() => setFirstRun(true)} />;
   }
   if (recovering) return <Recover onDone={() => setRecovering(false)} />;
   if (me.error instanceof ApiError && me.error.status === 401) return <SignIn />;

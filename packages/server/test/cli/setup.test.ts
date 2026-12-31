@@ -206,11 +206,16 @@ describe('setup', () => {
     expect(shown).not.toContain(pasted);
   });
 
-  it('leaves the tunnel off when nothing is pasted, and says how to turn it on', async () => {
+  it('keeps the tunnel on when nothing is pasted, so that a missing token cannot look healthy', async () => {
     const { code, shown } = await run(['mail.example.com']);
     expect(code).toBe(0);
-    expect(await written()).toMatchObject({ COMPOSE_PROFILES: '', TUNNEL_TOKEN: '' });
-    expect(shown).toContain('COMPOSE_PROFILES=tunnel');
+    expect(await written()).toMatchObject({
+      COMPOSE_PROFILES: 'tunnel',
+      TUNNEL_TOKEN: '',
+      TRUSTED_PROXY: '10.231.57.11',
+      TRUSTED_PROXY_HEADER: 'CF-Connecting-IP',
+    });
+    expect(shown).toContain('TUNNEL_TOKEN=');
   });
 
   it('sets its own certificate up with --https, asking nothing', async () => {
