@@ -69,8 +69,8 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   await press(page, 'Create passkey');
 
   await expect(page.getByRole('heading', { name: 'Which domain is your mail on?' })).toBeVisible();
-  // The question about keeping mail on this device comes first on a new one.
-  await press(page, 'Do not keep it');
+  // The question about keeping mail on this device waits for the mail: it would cover "Not now".
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 
   // Somebody who tries the app first is not held: the first run stays on the start address, so a
   // reload there shows the mail, which says where setup goes on.
@@ -78,6 +78,7 @@ test('shows before it makes, waits for the step by hand, and tests mail both way
   const pending = page.getByRole('region', { name: 'Mail setup' });
   const goOn = () => press(page, 'Continue setup');
   await page.reload();
+  await press(page, 'Do not keep it');
   await expect(inbox).toBeVisible();
   await expect(pending).toContainText('Mail setup is not finished.');
   await goOn();

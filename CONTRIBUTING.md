@@ -8,7 +8,7 @@ The [README](README.md) says what Jodmai is. This file holds the details, in two
 
 ## Running Jodmai in detail
 
-You need Docker with Compose, and a browser that supports passkeys.
+You need Docker with Compose 2.26.1 or newer, and a browser that supports passkeys.
 
 ### Try it with made-up mail
 
@@ -31,10 +31,12 @@ docker compose run --rm app sh -c 'jodmai address add arin@arin.example && jodma
 
 Reload the page to see the mail. To throw it all away:
 `docker compose down --volumes && rm .env`. The image stays until you remove it with
-`docker image rm jodmai:local`.
+`docker image rm jodmai:local`, and so does `backups/` if you made a backup: it holds mail and
+passwords.
 
-If port 3000 is taken on your machine, give `setup` another: `setup localhost:3399`, and open that
-address.
+If port 3000 is taken on your machine, give `setup` another: `setup localhost:3399`. Where `.env` is
+there already, add `JODMAI_PORT=3399` and `APP_URL=http://localhost:3399` to it instead, and run
+`docker compose up -d --wait` again. Then open that address.
 
 ### Install
 
@@ -67,10 +69,15 @@ An installation made before `setup` existed keeps its `.env` and its mail: there
 
 Jodmai listens on this machine only, on port 3000. Passkeys work on `localhost` or HTTPS alone.
 
-- **Cloudflare Tunnel** (`setup mail.example.com`): a connector runs beside the app. If you pressed
-  Enter where `setup` asked for the token, set the four lines it printed in `.env` once you have it,
-  and run `docker compose up -d --wait`. Cloudflare sees the web traffic; it receives your mail
-  already.
+- **Cloudflare Tunnel** (`setup mail.example.com`): a connector runs beside the app, and is healthy
+  only while it is connected. Until then `docker compose up -d --wait` ends with
+  `container …-tunnel-1 is unhealthy`, and `docker compose logs tunnel` says why:
+  - `Failed to get tunnel`: Cloudflare refused the token. Copy the command from the dashboard again,
+    put the token at its end after `TUNNEL_TOKEN=` in `.env`, and run `docker compose up -d --wait`.
+  - `requires the ID or name of the tunnel`: `TUNNEL_TOKEN=` is empty, as after pressing Enter where
+    `setup` asked. Paste the token there and start again.
+
+  Cloudflare sees the web traffic; it receives your mail already.
 - **A certificate of its own** (`setup mail.example.com --https`): Caddy runs beside the app and gets
   one for your address. It needs a public IPv4 address, ports 80 and 443 open, and an `A` record.
   Behind Cloudflare's orange cloud, or with an `AAAA` record, all visitors share one limit on wrong
@@ -410,6 +417,8 @@ docker compose stop app
 docker compose run --rm restore 2026-12-31_120000
 docker compose up -d --wait
 ```
+
+A `restore` that refuses changes nothing, and says how to start Jodmai again.
 
 `restore` first loads the backup beside what is there, and changes nothing if that fails. It refuses
 a backup that is not whole or does not match its checksums, and one made with another `APP_KEY` than

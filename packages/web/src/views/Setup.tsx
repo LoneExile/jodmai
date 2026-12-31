@@ -8,8 +8,19 @@ import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
 import { SetupFrame, STEPS } from '../components/SetupFrame.tsx';
 
-/** `guided`: once claimed, setup goes on to the mail itself. */
-export function Setup({ guided, onClaimed }: { guided: boolean; onClaimed(): void }) {
+/**
+ * `guided`: once claimed, setup goes on to the mail itself. `codeInLog`: the settings named no code,
+ * so the one made at the start is in the server log, and nowhere else.
+ */
+export function Setup({
+  guided,
+  codeInLog,
+  onClaimed,
+}: {
+  guided: boolean;
+  codeInLog: boolean;
+  onClaimed(): void;
+}) {
   const queryClient = useQueryClient();
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -40,12 +51,26 @@ export function Setup({ guided, onClaimed }: { guided: boolean; onClaimed(): voi
           <>
             <h1 className="text-display font-bold">Enter the setup code</h1>
             <p className="text-body text-text-muted">
-              Only someone who can read your server log can set this up. The app printed a code when
-              it started.
+              {codeInLog ? (
+                <>
+                  Only someone who can read your server log can set this up. The app printed a code
+                  when it started.
+                </>
+              ) : (
+                <>
+                  Only someone who runs this server can set this up. Enter the code that{' '}
+                  <code>setup</code> showed when it made your settings. Lost it? Run{' '}
+                  <code>grep SETUP_CODE .env</code> beside <code>compose.yaml</code>.
+                </>
+              )}
             </p>
             <Field
               label="Setup code"
-              hint="Or set SETUP_CODE before the first start."
+              hint={
+                codeInLog
+                  ? 'Or set SETUP_CODE before the first start.'
+                  : 'The SETUP_CODE line in .env.'
+              }
               value={code}
               onChange={(event) => setCode(event.target.value)}
               autoComplete="one-time-code"

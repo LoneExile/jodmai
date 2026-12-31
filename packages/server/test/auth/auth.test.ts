@@ -31,8 +31,19 @@ describe('a server nobody has claimed', () => {
     expect((await browser.post('/api/auth/passkey/options')).status).toBe(403);
     expect((await browser.post('/api/auth/recover', { token: 'x' })).status).toBe(403);
     const state = await browser.request('/api/setup/state');
-    expect(await state.json()).toEqual({ claimed: false, guided: true, sso: false });
+    expect(await state.json()).toEqual({
+      claimed: false,
+      guided: true,
+      sso: false,
+      codeInLog: true,
+    });
     expect((await browser.request('/healthz')).status).toBe(200);
+  });
+
+  it('says that the setup code is not in the log when the settings name one', async () => {
+    const browser = (await open({ SETUP_CODE: CODE })).browser();
+    const state = await browser.request('/api/setup/state');
+    expect(await state.json()).toMatchObject({ claimed: false, codeInLog: false });
   });
 
   it('gives nothing without the setup code', async () => {
@@ -101,6 +112,7 @@ describe('claiming', () => {
       claimed: true,
       guided: true,
       sso: false,
+      codeInLog: true,
     });
     expect((await other.post('/api/setup/register/options', { code: CODE })).status).toBe(403);
     expect((await other.claim('Eve')).response.status).toBe(403);

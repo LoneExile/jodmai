@@ -17,6 +17,9 @@ test('claims a new server with a passkey, signs out and back in', async ({ page 
   await virtualAuthenticator(page);
   await page.goto('/');
 
+  // This server was given its code: the page sends nobody to a log that does not hold it.
+  await expect(page.getByText('grep SETUP_CODE .env')).toBeVisible();
+  await expect(page.getByText('server log')).toHaveCount(0);
   await page.getByLabel('Setup code').fill('WRONG-CODE');
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('alert')).toBeVisible();

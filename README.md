@@ -13,8 +13,7 @@ Your mail stays on a server that is yours. You read and write it in a web browse
 a phone. Mail comes and goes through Cloudflare, so your server does not have to take mail from the
 internet itself.
 
-**Jodmai is not released yet.** There is no version 1.0. Try it with a spare address before you
-rely on it.
+**This is Jodmai 0.1.0, an early version.** Try it with a spare address before you rely on it.
 
 ## What you can do with it
 
