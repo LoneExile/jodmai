@@ -120,7 +120,7 @@ before you start Jodmai.
 
 Ready for your own mail?
 
-1. [Install it](CONTRIBUTING.md#install) on your server, [behind HTTPS](CONTRIBUTING.md#behind-a-proxy-or-tunnel).
+1. [Install it](CONTRIBUTING.md#install) on your server, [behind HTTPS](CONTRIBUTING.md#other-ways-in).
    Choose your address before you make a passkey: the passkey only works at that address.
 2. [Set mail up from the app](CONTRIBUTING.md#set-mail-up-from-the-app).
    **Turning on Cloudflare's Email Routing for a domain that already receives mail stops that mail

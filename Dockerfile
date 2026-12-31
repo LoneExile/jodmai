@@ -24,6 +24,8 @@ COPY LICENSE NOTICE ./
 # The bundles carry their dependencies: no node_modules in the image.
 COPY --from=build /app/dist dist
 COPY --from=build /app/packages/web/dist web
+# Made-up mail to try it with: jodmai import /app/demo
+COPY test/corpus/demo demo
 RUN printf '#!/bin/sh\nexec node /app/dist/cli.js "$@"\n' > /usr/local/bin/jodmai \
   && chmod 755 /usr/local/bin/jodmai \
   && mkdir /data && chown node:node /data

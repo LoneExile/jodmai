@@ -23,11 +23,14 @@ import { runSender } from './outbox/sender.ts';
 import { vapidKeys } from './push/keys.ts';
 import { runNotifier } from './push/queue.ts';
 import { pushSender } from './push/send.ts';
+import { halfRestored } from './restore-state.ts';
 import { mailConnection } from './setup/mail.ts';
 import { oneAfterAnother } from './turns.ts';
 
 try {
   const config = loadConfig(process.env);
+  const cutOff = config.storage.kind === 'fs' && (await halfRestored(config.storage.dataDir));
+  if (cutOff) throw new ConfigError(cutOff);
   const db = createDb(config.databaseUrl);
   await migrate(db);
   // Single sign-on switched off or moved: what it had let in is signed out.

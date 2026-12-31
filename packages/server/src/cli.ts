@@ -10,6 +10,7 @@ import { recover } from './cli/recover.ts';
 import { reindexMail } from './cli/reindex.ts';
 import { resyncCommand } from './cli/resync.ts';
 import { sessionsEnd } from './cli/sessions.ts';
+import { setup } from './cli/setup.ts';
 import { type Config, ConfigError, loadConfig } from './config.ts';
 import { createDb, type Db } from './db/client.ts';
 import { migrate } from './db/migrate.ts';
@@ -17,9 +18,12 @@ import type { IndexDeps } from './ingest/index-message.ts';
 import { openMailSource } from './ingest/puller.ts';
 import { consoleLog as log } from './log.ts';
 import { createMailReader } from './mail/reader.ts';
+import { halfRestored } from './restore-state.ts';
 import { mailConnection } from './setup/mail.ts';
 
 const USAGE = `usage:
+  jodmai setup [address] [--https | --proxy]
+                                            write .env (docker compose run --rm setup)
   jodmai recover                            a one-time sign-in link for the owner
   jodmai sessions end                       sign out every device
   jodmai passkey list                       the passkeys that can sign in
@@ -108,6 +112,9 @@ const COMMANDS = new Map<string, Command>([
 
 async function run(): Promise<number> {
   const argv = process.argv.slice(2);
+  // Before there are any settings to load: it writes them, into the folder mounted for it.
+  if (argv[0] === 'setup')
+    return setup('/here', argv.slice(1), { input: process.stdin, output: process.stdout });
   // A passkey id may begin with a dash: what follows these two words is never an option.
   if (argv[0] === 'passkey' && argv[1] === 'remove' && argv[2] !== '--') argv.splice(2, 0, '--');
   const { values, positionals } = parseArgs({
@@ -129,6 +136,8 @@ async function run(): Promise<number> {
     return 2;
   }
   const config = loadConfig(process.env);
+  const cutOff = config.storage.kind === 'fs' && (await halfRestored(config.storage.dataDir));
+  if (cutOff) throw new ConfigError(cutOff);
   const db = createDb(config.databaseUrl);
   try {
     await migrate(db);

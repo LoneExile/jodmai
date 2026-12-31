@@ -24,6 +24,10 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...env, [name]: '' })).toThrow(ConfigError);
   });
 
+  it('says how to make the key that is missing', () => {
+    expect(() => loadConfig({ ...env, APP_KEY: '' })).toThrow('docker compose run --rm setup');
+  });
+
   it('wants a key of 32 bytes and never repeats it', () => {
     for (const bad of [randomBytes(16).toString('base64'), 'not base64 at all!', `${key}AAAA`]) {
       let message = '';
