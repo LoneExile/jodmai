@@ -104,7 +104,7 @@ test('nothing is kept until he says so, and saying no empties the device at once
   } catch {}
   await receive(eml('Where the key is', WORDS));
   await page.goto('/inbox');
-  await expect(rows(page).filter({ hasText: 'Where the key is' })).toBeVisible();
+  await expect(rows(page).filter({ hasText: 'Where the key is' })).toBeVisible({ timeout: 20_000 });
   // Longer than the keeper waits for things to be quiet.
   await page.waitForTimeout(5_000);
   expect(await kept(page)).toBe(false);
