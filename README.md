@@ -5,9 +5,9 @@
   </picture>
 </p>
 
-<p align="center">A mail app you run on your own server, for your own mail, in Thai as well as English.</p>
+<p align="center">A mail app you run on your own server, for your own mail.</p>
 
-![Jodmai on a computer. Folders on the left, the inbox in the middle, and on the right a conversation about a New Year trip with three attached files.](.github/images/desk.webp)
+![Jodmai on a computer. Folders on the left, the inbox in the middle, and on the right a conversation about a New Year weekend at the lake, with three attached files.](.github/images/desk.webp)
 
 Your mail stays on a server that is yours. You read and write it in a web browser, on a computer or
 a phone. Mail comes and goes through Cloudflare, so your server does not have to take mail from the
@@ -19,13 +19,14 @@ rely on it.
 ## What you can do with it
 
 **See your mail two ways.** *Desk* puts folders, the list and the mail side by side. *Talk* shows
-each person as a conversation, like a chat. Switch whenever you like: it is the same mail.
+each person as a conversation, like a chat. Switch whenever you like: it is the same mail. Choose
+light or dark too, or let it follow your device.
 
-![The Talk layout in dark mode. A conversation with Noi and Theo as chat bubbles, and a line to write back.](.github/images/talk.webp)
+![The Talk layout in dark mode. A conversation with Ben and Maya as chat bubbles, and a line to write back.](.github/images/talk.webp)
 
-**Find it again, in Thai too.** Type any part of a word. Thai needs no spaces.
+**Find it again.** Type any part of a word.
 
-![A search for the Thai word for mango. One conversation is found and open, a mail in Thai from the reader's dad and the answer to it.](.github/images/search.webp)
+![A search for "book" finds three conversations. The open one has the letters marked inside the word "books" in its subject.](.github/images/search.webp)
 
 And also:
 
@@ -41,6 +42,26 @@ And also:
 - **Care with strangers.** Pictures from elsewhere stay unloaded until you ask, and a mail that
   looks like a trick has its links switched off.
 
+## How it works
+
+The way of a mail, to you and from you:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/images/mail-travels-dark.svg">
+    <img alt="Another person writes to you. Cloudflare takes the mail in and keeps it. Your server fetches it, and you read it over HTTPS. Your answer goes from you to your server, to Cloudflare, to the other person." src=".github/images/mail-travels-light.svg" width="420">
+  </picture>
+</p>
+
+What Jodmai does with each mail it has fetched:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/images/mail-arrives-dark.svg">
+    <img alt="In order: the original is kept, to download or export. The sender is checked; if that fails, you see a warning and links are off. The mail joins its conversation. Spam is marked with the reason, never deleted. The mail is shown with outside pictures held back, so opening it does not tell the sender." src=".github/images/mail-arrives-light.svg" width="420">
+  </picture>
+</p>
+
 ## On your phone
 
 <img src="packages/web/public/icons/jodmai-app.svg" alt="The Jodmai app icon: a folded letter J, white on blue." width="72" align="left">
@@ -52,7 +73,7 @@ phone, and notifications there, have not been tried yet.
 
 <p align="center">
   <img src=".github/images/phone.webp" alt="The inbox on a phone, with tabs for Inbox, Updates, Search, Write and More along the bottom." width="270">
-  <img src=".github/images/phone-thai.webp" alt="A conversation in Thai on a phone in dark mode: a mail from dad about the mango tree, and the reply." width="270">
+  <img src=".github/images/phone-talk.webp" alt="A conversation on a phone in dark mode: Mum writes about the lemon tree and sends two photos, and the answer goes back." width="270">
 </p>
 
 ## What you need
