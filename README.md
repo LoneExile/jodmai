@@ -78,7 +78,7 @@ phone, and notifications there, have not been tried yet.
 ## What you need
 
 - A domain whose DNS is at Cloudflare.
-- A small server with Docker and Compose.
+- A small server with Docker and Compose 2.26.1 or newer.
 - A browser that supports passkeys. So far Jodmai has only been tried in Chromium.
 - To write to anyone, Cloudflare's paid Workers plan. On the free plan your mail only reaches
   addresses you have verified with Cloudflare.
@@ -115,6 +115,9 @@ One way, to try it and to keep it. To try it, your own computer with Docker and 
    ```
 
    The first time, steps 3 and 4 download a few hundred megabytes, so give them a few minutes.
+
+   If it says the tunnel is unhealthy, `docker compose logs tunnel` says why;
+   [Other ways in](CONTRIBUTING.md#other-ways-in) explains.
 
    Port 3000 taken (`address already in use`)? Add the line `JODMAI_PORT=3399` to `.env`, when only
    trying also change `APP_URL` there to `http://localhost:3399`, and run this step again.
