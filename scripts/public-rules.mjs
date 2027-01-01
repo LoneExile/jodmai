@@ -50,7 +50,6 @@ const FILES = new Set([
   'NOTICE',
   'scripts/licences.mjs',
   'scripts/licences.test.mjs',
-  'scripts/new-env.sh',
 ]);
 
 const ICON = /^packages\/web\/public\/icons\/[^/]+\.(png|svg|ico|webp)$/;

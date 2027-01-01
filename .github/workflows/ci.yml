@@ -33,6 +33,14 @@ jobs:
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Test the checker
         run: node --test "scripts/*.test.mjs"
+      - name: The release that README.md downloads is the version packaged
+        run: |
+          wanted="releases/download/v$(jq -r .version packages/server/package.json)/compose.yaml"
+          found=$(grep -oE 'releases/download/[^/ )]+/compose\.yaml' README.md | sort -u)
+          if [ "$found" != "$wanted" ]; then
+            echo "README.md downloads '$found', the packaged version is at '$wanted'." >&2
+            exit 1
+          fi
       - name: Public rules and secrets
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}

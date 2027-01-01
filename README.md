@@ -78,54 +78,84 @@ phone, and notifications there, have not been tried yet.
 ## What you need
 
 - A domain whose DNS is at Cloudflare.
-- A small server with Docker and Compose. The steps below also use git and openssl.
+- A small server with Docker and Compose 2.26.1 or newer.
 - A browser that supports passkeys. So far Jodmai has only been tried in Chromium.
 - To write to anyone, Cloudflare's paid Workers plan. On the free plan your mail only reaches
   addresses you have verified with Cloudflare.
 
 ## Get started
 
-Try it on your own computer first, with made-up mail. You need no domain for this.
+One way, to try it and to keep it. To try it, your own computer with Docker and Compose is enough.
 
-1. Get the code:
-
-   ```sh
-   git clone https://github.com/LoneExile/jodmai.git
-   cd jodmai
-   ```
-
-2. Make your settings, then start Jodmai:
+1. Get the file:
 
    ```sh
-   sh scripts/new-env.sh
-   docker compose up -d --build --wait
+   mkdir jodmai && cd jodmai
+   curl -fsSLO https://github.com/LoneExile/jodmai/releases/download/v0.1.0/compose.yaml
    ```
 
-   The first line puts new passwords into a file called `.env` and prints your setup code; keep the
-   code for the next step. The second builds Jodmai and starts it. The first time it downloads a few
-   hundred megabytes, so give it a few minutes.
-
-3. Open <http://localhost:3000>, enter the setup code, give your name and make a passkey. When
-   Jodmai asks about your mail domain, choose **Not now, go to my mail**.
-4. Add the made-up mail, then reload the page:
+2. For your own mail, open a way in (only trying? skip this). In the Cloudflare dashboard:
+   **Networking** → **Tunnels** → **Create a tunnel**, and copy the command it shows (do not run
+   it). On the tunnel's **Routes** tab: **Add route** → **Published application**, your subdomain
+   and domain, service URL `http://app:3000`. You open no port. For your own certificate or proxy,
+   see [Other ways in](CONTRIBUTING.md#other-ways-in) instead.
+3. Make your settings, with your address (only trying? leave the address out):
 
    ```sh
-   docker compose run --rm -v "$PWD/test/corpus/demo:/demo:ro" app sh -c 'jodmai address add arin@arin.example && jodmai import /demo'
+   docker compose run --rm setup mail.example.com
    ```
 
-To throw it all away again: `docker compose down --volumes && rm .env`. The image Docker built stays
-until you remove it. If port 3000 is taken, [choose another](CONTRIBUTING.md#try-it-with-made-up-mail)
-before you start Jodmai.
+   Paste the command from step 2 when it asks. It writes your passwords into a file called `.env`
+   and shows your **setup code**.
 
-Ready for your own mail?
+4. Start Jodmai:
 
-1. [Install it](CONTRIBUTING.md#install) on your server, [behind HTTPS](CONTRIBUTING.md#other-ways-in).
-   Choose your address before you make a passkey: the passkey only works at that address.
-2. [Set mail up from the app](CONTRIBUTING.md#set-mail-up-from-the-app).
-   **Turning on Cloudflare's Email Routing for a domain that already receives mail stops that mail
-   where it goes now.** Start with a domain or subdomain that receives none.
-3. [Bring your old mail](CONTRIBUTING.md#your-mail).
-4. [Back it up](CONTRIBUTING.md#back-up-and-restore).
+   ```sh
+   docker compose up -d --wait
+   ```
+
+   The first time, steps 3 and 4 download a few hundred megabytes, so give them a few minutes.
+
+   If it says the tunnel is unhealthy, `docker compose logs tunnel` says why;
+   [Other ways in](CONTRIBUTING.md#other-ways-in) explains.
+
+   Port 3000 taken (`address already in use`)? Add the line `JODMAI_PORT=3399` to `.env`, when only
+   trying also change `APP_URL` there to `http://localhost:3399`, and run this step again.
+
+5. Open your address (trying: <http://localhost:3000>), enter the setup code, give your name and
+   make a passkey. The passkey only works at that address.
+6. Set up mail; the app leads you. **Turning on Cloudflare's Email Routing for a domain that
+   already receives mail stops that mail where it goes now.** Start with a domain or subdomain that
+   receives none. Then [bring your old mail](CONTRIBUTING.md#your-mail), if you like.
+
+   Only trying? Choose **Not now, go to my mail** instead, add made-up mail and reload the page:
+
+   ```sh
+   docker compose exec app sh -c 'jodmai address add arin@arin.example && jodmai import /app/demo'
+   ```
+
+   `docker compose down --volumes && rm .env` throws it away again; do that before you set up your
+   own address. The downloaded images stay, and so does `backups/` if you made one: it holds mail
+   and passwords, so delete it too.
+
+7. Keep a copy: `docker compose run --rm backup` writes one into `backups/`. Keep it private, as it
+   holds your mail and your passwords, and put a second copy on another machine.
+
+**Update:** make a backup, get the new release's `compose.yaml` into the same folder (the `curl` of
+step 1, with the new version), then `docker compose up -d --wait`.
+
+**Go back** to a backup, by the name of its folder in `backups/`:
+
+```sh
+docker compose stop app && docker compose run --rm restore FOLDER && docker compose up -d --wait
+```
+
+If `restore` refuses a backup, it changes nothing, but Jodmai is still stopped: start it again with
+`docker compose up -d --wait`.
+
+When all is well, `docker compose run --rm restore --forget` removes what was replaced; it will not
+restore again before that. To take the restore back instead, see
+[Back up and restore](CONTRIBUTING.md#back-up-and-restore).
 
 ## What it does not do yet
 
