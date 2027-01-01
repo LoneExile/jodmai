@@ -116,6 +116,9 @@ One way, to try it and to keep it. To try it, your own computer with Docker and 
 
    The first time, steps 3 and 4 download a few hundred megabytes, so give them a few minutes.
 
+   Port 3000 taken (`address already in use`)? Add the line `JODMAI_PORT=3399` to `.env`, when only
+   trying also change `APP_URL` there to `http://localhost:3399`, and run this step again.
+
 5. Open your address (trying: <http://localhost:3000>), enter the setup code, give your name and
    make a passkey. The passkey only works at that address.
 6. Set up mail; the app leads you. **Turning on Cloudflare's Email Routing for a domain that
@@ -128,8 +131,9 @@ One way, to try it and to keep it. To try it, your own computer with Docker and 
    docker compose exec app sh -c 'jodmai address add arin@arin.example && jodmai import /app/demo'
    ```
 
-   `docker compose down --volumes && rm .env` throws it all away again. Do that before you set up
-   your own address.
+   `docker compose down --volumes && rm .env` throws it away again; do that before you set up your
+   own address. The downloaded images stay, and so does `backups/` if you made one: it holds mail
+   and passwords, so delete it too.
 
 7. Keep a copy: `docker compose run --rm backup` writes one into `backups/`. Keep it private, as it
    holds your mail and your passwords, and put a second copy on another machine.
@@ -142,6 +146,9 @@ step 1, with the new version), then `docker compose up -d --wait`.
 ```sh
 docker compose stop app && docker compose run --rm restore FOLDER && docker compose up -d --wait
 ```
+
+If `restore` refuses a backup, it changes nothing, but Jodmai is still stopped: start it again with
+`docker compose up -d --wait`.
 
 When all is well, `docker compose run --rm restore --forget` removes what was replaced; it will not
 restore again before that. To take the restore back instead, see
