@@ -79,7 +79,6 @@ describe('checkTree', () => {
       '.github/workflows/ci.yml',
       'scripts/public-rules.mjs',
       'scripts/allowed-hosts.txt',
-      'scripts/new-env.sh',
       'packages/core/src/mime.ts',
       'packages/server/package.json',
       'packages/web/index.html',

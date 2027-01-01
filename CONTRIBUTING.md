@@ -456,6 +456,17 @@ database, so to go back, check out the commit you had, `docker compose build`, a
 made before the update. If `/healthz` or the log says that the mail worker is older than the app
 expects, deploy it again (`pnpm run deploy` in `packages/worker`).
 
+### The image of a release
+
+A release's `compose.yaml` names its image by digest. To check that this repository's CI built that
+image from `main`, with the GitHub CLI signed in and the `sha256:` of the `image:` line:
+
+```sh
+gh attestation verify oci://ghcr.io/loneexile/jodmai@sha256:… --repo LoneExile/jodmai \
+  --signer-workflow LoneExile/jodmai/.github/workflows/ci.yml \
+  --source-ref refs/heads/main --deny-self-hosted-runners
+```
+
 ### Health checks
 
 `/healthz` answers 503 if Jodmai has not managed to fetch mail for ten minutes. It tells whoever can
